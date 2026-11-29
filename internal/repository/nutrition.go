@@ -186,7 +186,9 @@ func (r *Repository) searchNutritionFoods(normalized string, limit int, gramScal
 		return scanNutritionFoods(rows)
 	}
 	out, err := run(false)
-	if err != nil || len(out) >= limit {
+	// A query of only spaces, hyphens or apostrophes compacts to "", and
+	// LIKE '%%' would match every food.
+	if err != nil || len(out) >= limit || compactQuery(normalized) == "" {
 		return out, err
 	}
 	return run(true)

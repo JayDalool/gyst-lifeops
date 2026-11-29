@@ -63,6 +63,14 @@ func TestPhotoMatchTakesOnlyACloseNameMatch(t *testing.T) {
 	if m := photoMatchFor(t, h, "pasta"); m == nil || m.Name != "Pasta, nfs" { // "nfs" is "not further specified", never the raw row
 		t.Fatalf("pasta: %+v", m)
 	}
+	// The raw rule covers the item as typed too: a vision name that already says ", raw".
+	seedDatabaseFood(t, h, "usda_fdc", "12", "Banana, raw", 89)
+	if m := photoMatchFor(t, h, "chicken breast, raw"); m != nil {
+		t.Errorf("a raw chicken row was offered for a typed raw name: %+v", m)
+	}
+	if m := photoMatchFor(t, h, "banana, raw"); m == nil || m.Name != "Banana, raw" {
+		t.Errorf("a raw-eaten food keeps its raw row: %+v", m)
+	}
 	// None of these may fill in a food that is not what the photo shows.
 	for _, item := range []string{"egg", "milk", "rice", "chicken breast", "white rice", "unknown mystery dish"} {
 		if m := photoMatchFor(t, h, item); m != nil {

@@ -231,15 +231,22 @@ func matchNames(item string) []string {
 	}
 	var out []string
 	for _, suffix := range []string{"", ", nfs", ", raw"} {
-		if suffix == ", raw" && !rawOK[one] {
-			continue
-		}
 		for _, f := range forms {
+			if rawName(f + suffix) {
+				// Any candidate that names a raw row, the item as typed included,
+				// needs a raw-eaten food: "chicken breast, raw" from a vision model
+				// must not prefill raw values for a cooked plate.
+				if stem := strings.TrimSuffix(f+suffix, ", raw"); !rawOK[stem] && !rawOK[singularOf(stem)] {
+					continue
+				}
+			}
 			out = append(out, f+suffix)
 		}
 	}
 	return out
 }
+
+func rawName(n string) bool { return strings.HasSuffix(n, ", raw") }
 
 // matchFood prefills nutrition only from a database row whose whole name is the
 // item (or its nfs/raw form, see matchNames). The old rule took the first

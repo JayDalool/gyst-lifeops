@@ -41,12 +41,7 @@ type fdcFood struct {
 
 // parseFDC streams the one JSON member of the zip a food at a time: SR Legacy
 // is 210 MB unzipped and must not be held in memory.
-func parseFDC(path string, src Source) (*parsed, error) {
-	zr, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrWrongShape, err)
-	}
-	defer zr.Close()
+func parseFDC(zr *zip.Reader, src Source) (*parsed, error) {
 	var entry *zip.File
 	for _, f := range zr.File {
 		if strings.HasSuffix(strings.ToLower(f.Name), ".json") {
@@ -88,15 +83,27 @@ func parseFDC(path string, src Source) (*parsed, error) {
 			return nil, fmt.Errorf("%w: %s is not a list", ErrWrongShape, want)
 		}
 		for dec.More() {
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrWrongShape, err)
+			}
 			var f *fdcFood // a JSON null leaves nil: counted as malformed
-			err := dec.Decode(&f)
+			err := json.Unmarshal(raw, &f)
 			var typeErr *json.UnmarshalTypeError
-			switch {
-			case errors.As(err, &typeErr):
-				// The decoder has consumed the whole entry, so it can go on.
-				p.add(models.NutritionFood{}, "", "malformed")
+			if errors.As(err, &typeErr) {
+				// A food whose id is readable is recorded as seen, so a later release
+				// that cannot decode it does not archive the stored copy as missing.
+				var idOnly struct {
+					FdcID *int64 `json:"fdcId"`
+				}
+				id := ""
+				if json.Unmarshal(raw, &idOnly) == nil && idOnly.FdcID != nil && *idOnly.FdcID > 0 {
+					id = strconv.FormatInt(*idOnly.FdcID, 10)
+				}
+				p.add(models.NutritionFood{}, id, "malformed")
 				continue
-			case err != nil:
+			}
+			if err != nil {
 				return nil, fmt.Errorf("%w: %v", ErrWrongShape, err)
 			}
 			mapFDC(src, f, p)

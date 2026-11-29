@@ -96,7 +96,10 @@ current foods.
 ## Jay: production import
 
 Only Jay runs `--apply`, after a verified backup. Agents never run it against
-`data/` or production. Run it on the host, outside the repository.
+`data/` or production. Run it on the host. Run every `docker compose` command
+from the deploy directory, `cd /srv/server/repos/gyst-lifeops` (or pass `-f
+/srv/server/repos/gyst-lifeops/docker-compose.yml`). Keep the downloads in a
+scratch folder outside that checkout, for example `~/foods-import`.
 
 1. Download the four files from the URLs above into a scratch folder and check
    each with `sha256sum` against the table. (`lifeops` checks again and refuses a

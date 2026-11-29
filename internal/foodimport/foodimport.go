@@ -9,12 +9,13 @@
 package foodimport
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"sort"
 	"strings"
@@ -157,10 +158,9 @@ func newParsed() *parsed {
 // writes nothing; its counts are the ones an apply would report.
 func Run(ctx context.Context, repo *repository.Repository, opt Options) (Result, error) {
 	res := Result{Source: opt.Source, Applied: opt.Apply, Skipped: map[string]int{}}
-	if !opt.SkipHash {
-		if err := verifyFile(opt.File, opt.Source); err != nil {
-			return res, err
-		}
+	data, err := readVerified(opt.File, opt.Source, opt.SkipHash)
+	if err != nil {
+		return res, err
 	}
 	res.HashOK = true
 	ok, err := repo.MigrationApplied(ctx, RequiredMigration)
@@ -171,7 +171,7 @@ func Run(ctx context.Context, repo *repository.Repository, opt Options) (Result,
 		return res, ErrMigrationMissing
 	}
 
-	p, err := parseFile(opt.File, opt.Source)
+	p, err := parseData(data, opt.Source)
 	if err != nil {
 		return res, err
 	}
@@ -220,31 +220,40 @@ func Run(ctx context.Context, repo *repository.Repository, opt Options) (Result,
 	return res, err
 }
 
-// verifyFile checks the pin before a single byte is parsed: a file that is not
-// the pinned release is never imported.
-func verifyFile(path string, src Source) error {
-	f, err := os.Open(path)
+// afterVerify is a test hook that runs between hashing and parsing, to prove
+// the bytes parsed are the bytes hashed.
+var afterVerify func()
+
+// readVerified reads the file once and checks the pin on those bytes. Parsing
+// the same bytes means the file cannot be swapped between the hash check and
+// the read; the original path is never opened again (GYST-194 review).
+func readVerified(path string, src Source, skipHash bool) ([]byte, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil {
-		return err
+	if !skipHash {
+		sum := sha256.Sum256(data)
+		if got := hex.EncodeToString(sum[:]); got != src.SHA256 || int64(len(data)) != src.Bytes {
+			return nil, fmt.Errorf("%w (%s: want %s, %d bytes; got %s, %d bytes)", ErrHashMismatch, src.Key, src.SHA256, src.Bytes, got, len(data))
+		}
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != src.SHA256 || n != src.Bytes {
-		return fmt.Errorf("%w (%s: want %s, %d bytes; got %s, %d bytes)", ErrHashMismatch, src.Key, src.SHA256, src.Bytes, got, n)
+	if afterVerify != nil {
+		afterVerify()
 	}
-	return nil
+	return data, nil
 }
 
-func parseFile(path string, src Source) (*parsed, error) {
+func parseData(data []byte, src Source) (*parsed, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrWrongShape, err)
+	}
 	switch src.Kind {
 	case "foundation", "sr_legacy", "survey":
-		return parseFDC(path, src)
+		return parseFDC(zr, src)
 	case "cnf":
-		return parseCNF(path, src)
+		return parseCNF(zr, src)
 	}
 	return nil, fmt.Errorf("%w: unknown kind %q", ErrWrongShape, src.Kind)
 }

@@ -230,3 +230,20 @@ func TestGramScalableFoodsByNameIsExactAndBestSourceFirst(t *testing.T) {
 		t.Fatal("no names, no rows")
 	}
 }
+
+// Review finding: a query of only separators compacts to "" and must not run
+// LIKE '%%', which matches every food.
+func TestSearchOfOnlySeparatorsReturnsOnlyLiteralMatches(t *testing.T) {
+	r := testRepository(t)
+	seed(t, r, seedFood{provider: "usda_fdc", id: "1", name: "Test one", dataset: dsSR}, seedFood{provider: "usda_fdc", id: "2", name: "Test two", dataset: dsSR},
+		seedFood{provider: "usda_fdc", id: "3", name: "Test-three", dataset: dsSR})
+	for _, q := range []string{"-", "'", " - "} {
+		got := search(t, r, strings.Join(strings.Fields(q), " "), 20)
+		if len(got) > 1 {
+			t.Errorf("%q matched %q", q, got)
+		}
+	}
+	if got := search(t, r, "-", 20); fmt.Sprint(got) != "[Test-three]" {
+		t.Fatalf("%q", got)
+	}
+}

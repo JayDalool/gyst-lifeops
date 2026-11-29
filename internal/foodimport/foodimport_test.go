@@ -569,3 +569,47 @@ func TestInstantStampIsTheRunsOwn(t *testing.T) {
 		t.Fatal("created_at is not the run instant")
 	}
 }
+
+// Review finding: the bytes that are parsed are the bytes that were hashed. A
+// file swapped after the check must not be what is imported.
+func TestParsedBytesAreTheHashedBytes(t *testing.T) {
+	repo, d := testRepo(t, true)
+	good := fdcZip(t, "FoundationFoods", fdcFoodJSON(1, "Test hashed", "", nut{1008, 1}))
+	other := fdcZip(t, "FoundationFoods", fdcFoodJSON(2, "Test swapped", "", nut{1008, 2}))
+	raw, _ := os.ReadFile(good)
+	sum := sha256.Sum256(raw)
+	src := foundationSrc
+	src.SHA256, src.Bytes = hex.EncodeToString(sum[:]), int64(len(raw))
+	afterVerify = func() {
+		b, _ := os.ReadFile(other)
+		os.WriteFile(good, b, 0o600)
+	}
+	defer func() { afterVerify = nil }()
+	if _, err := Run(context.Background(), repo, Options{Source: src, File: good, Apply: true, At: at1}); err != nil {
+		t.Fatal(err)
+	}
+	if rowCount(t, d, `provider_id = '1'`) != 1 || rowCount(t, d, `provider_id = '2'`) != 0 {
+		t.Fatal("the file read after the hash check was imported")
+	}
+}
+
+// Review finding: a food whose record cannot be decoded, but whose id can be
+// read, counts as seen, so the stored copy is not archived as dropped.
+func TestUndecodableFoodWithAnIdIsNotArchived(t *testing.T) {
+	repo, d := testRepo(t, true)
+	var foods []any
+	for i := 1; i <= 4; i++ {
+		foods = append(foods, fdcFoodJSON(int64(i), fmt.Sprintf("Test food %d", i), "", nut{1008, float64(i)}))
+	}
+	mustRun(t, repo, srSrc, fdcZip(t, "SRLegacyFoods", foods...), true, at1)
+	// Food 1 has a wrong-typed field before its id; food 2 after it.
+	zipFile := writeZip(t, map[string]string{"x.json": `{"SRLegacyFoods":[
+ {"description":{"bad":1},"fdcId":1,"foodNutrients":[]},
+ {"fdcId":2,"description":"Test food 2","foodNutrients":"bad"},
+ {"fdcId":3,"description":"Test food 3","foodNutrients":[{"nutrient":{"id":1008},"amount":3}]},
+ {"fdcId":4,"description":"Test food 4","foodNutrients":[{"nutrient":{"id":1008},"amount":4}]}]}`})
+	res := mustRun(t, repo, srSrc, zipFile, true, at2)
+	if res.Archived != 0 || res.Skipped["malformed"] != 2 || rowCount(t, d, `archived_at IS NOT NULL`) != 0 {
+		t.Fatalf("%+v", res)
+	}
+}

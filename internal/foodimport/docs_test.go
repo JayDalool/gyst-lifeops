@@ -43,6 +43,8 @@ func TestDataSourcesDocCarriesTheLicenceText(t *testing.T) {
 		"CC0 1.0",
 		"Canadian Nutrient File\" in the app",
 		"verified:    integrity_check ok",
+		"cd /srv/server/repos/gyst-lifeops",
+		"outside that checkout",
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("docs/DATA_SOURCES.md lacks %q", want)

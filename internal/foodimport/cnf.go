@@ -35,7 +35,7 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // csvFromZip opens one CSV by base name and returns a reader positioned after
 // the BOM, with the header's column indexes.
-func csvFromZip(zr *zip.ReadCloser, name string, need ...string) (*csv.Reader, io.Closer, map[string]int, error) {
+func csvFromZip(zr *zip.Reader, name string, need ...string) (*csv.Reader, io.Closer, map[string]int, error) {
 	var entry *zip.File
 	for _, f := range zr.File {
 		if path.Base(f.Name) == name {
@@ -101,12 +101,7 @@ type cnfAmounts struct {
 	bad       bool
 }
 
-func parseCNF(path string, src Source) (*parsed, error) {
-	zr, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrWrongShape, err)
-	}
-	defer zr.Close()
+func parseCNF(zr *zip.Reader, src Source) (*parsed, error) {
 
 	// Amounts first: 565,000 rows, but only the five wanted codes are kept.
 	cr, closer, cols, err := csvFromZip(zr, "Nutrient_Amount.csv", "Food_Code", "Nutrient_Code", "Nutrient_Amount")
