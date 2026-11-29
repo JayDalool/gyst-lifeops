@@ -196,6 +196,15 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 		} else {
 			detail += " · kcal unknown"
 		}
+		// The Canadian licence asks that the source be named, and Jay can tell a
+		// database food from his own (GYST-194). Text only; the diary item keeps
+		// the plain name.
+		switch f.Provider {
+		case "usda_fdc":
+			detail += " · USDA"
+		case "cnf":
+			detail += " · Canadian Nutrient File"
+		}
 		d.Results = append(d.Results, diaryResultView{Ref: f.Ref, Name: f.Name, Detail: detail, Key: newDiaryKey(), UnitName: name, Default: def})
 	}
 	return ""

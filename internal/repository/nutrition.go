@@ -91,20 +91,108 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-// SearchNutritionFoods finds current, not archived foods whose normalized
-// name contains the (already normalized) query. Names that start with it
-// come first. LIKE is the first implementation; full-text search (#208) can
-// replace this one function.
-func (r *Repository) SearchNutritionFoods(normalized string, limit int) ([]models.NutritionFood, error) {
-	like := escapeLike(normalized)
-	rows, err := r.db.Query(`SELECT `+nutritionFoodColumns+` FROM nutrition_foods
- WHERE superseded_at IS NULL AND archived_at IS NULL AND normalized_name LIKE ? ESCAPE '\'
- ORDER BY (normalized_name LIKE ? ESCAPE '\') DESC, length(normalized_name), name, id
- LIMIT ?`, "%"+like+"%", like+"%", limit)
-	if err != nil {
-		return nil, err
+// compactNameSQL removes the characters people leave out when they type a
+// brand: "kitkat" must find "KIT KAT" (GYST-194). Spaces, hyphens and both
+// apostrophes only; commas stay so "chicken breast" cannot match "chicken,
+// breast" by accident.
+const compactNameSQL = `replace(replace(replace(replace(normalized_name, ' ', ''), '-', ''), '''', ''), '’', '')`
+
+// sourceRankSQL prefers My foods and recipes, then USDA Foundation, Canadian
+// Nutrient File, USDA FNDDS and USDA SR Legacy. Foundation rows are analysed
+// data; SR Legacy is the oldest.
+const sourceRankSQL = `CASE
+ WHEN provider IN ('user', 'recipe') THEN 0
+ WHEN provider = 'usda_fdc' AND dataset_version LIKE 'fdc-foundation-%' THEN 1
+ WHEN provider = 'cnf' THEN 2
+ WHEN provider = 'usda_fdc' AND dataset_version LIKE 'fdc-fndds-%' THEN 3
+ WHEN provider = 'usda_fdc' THEN 4
+ ELSE 5 END`
+
+// gramScalableSQL limits a search, before the LIMIT, to foods a gram row can be
+// scaled from: per 100 g, or per serving with a gram weight, with at least one
+// nutrient, and not the mirror of a My food. Filtering after the LIMIT let
+// ineligible matches hide eligible ones (GYST-179).
+const gramScalableSQL = `
+ AND NOT (provider = 'user' AND provider_id LIKE 'health\_food:%' ESCAPE '\')
+ AND (basis = 'per_100g' OR (basis = 'per_serving' AND serving_grams IS NOT NULL AND serving_grams > 0))
+ AND (kcal IS NOT NULL OR protein_g IS NOT NULL OR carbs_g IS NOT NULL OR fat_g IS NOT NULL OR fiber_g IS NOT NULL)`
+
+// nutritionSearchSQL is the one search both entry points share (GYST-194).
+//
+//	?1 escaped LIKE text of the query
+//	?2 the same with spaces, hyphens and apostrophes removed
+//	?3 the query itself   ?4 LIMIT
+//
+// Rank tiers: the exact name; the query as a whole first word ("egg, whole",
+// "eggs", never "eggnog"); any other prefix; a later word starting with it;
+// anything else that contains it; and last, names that match only once spaces
+// are ignored ("kitkat"). Then the source preference, shorter names, name and
+// id.
+//
+// compact adds that last kind of match. Removing characters from every name
+// costs about 20 ms on the 16,000-row catalogue, so searchNutritionFoods asks
+// for it only when the plain search came back short; since those matches rank
+// last, a full plain page could not have held one anyway.
+//
+// Rows with the same normalized_name collapse to the preferred source with
+// ROW_NUMBER() before the LIMIT, so USDA and Canadian copies of "Banana, raw"
+// do not fill two of the 20 slots. My foods and recipe rows are exempt so an
+// own food is never hidden behind a database row of the same name.
+func nutritionSearchSQL(gramScalable, compact bool) string {
+	extra, compactTest := "", ""
+	if gramScalable {
+		extra = gramScalableSQL
 	}
-	defer rows.Close()
+	if compact {
+		compactTest = ` OR ` + compactNameSQL + ` LIKE '%' || ?2 || '%' ESCAPE '\'`
+	}
+	return `WITH hit AS (
+ SELECT ` + nutritionFoodColumns + `,
+ CASE
+  WHEN normalized_name = ?3 THEN 0
+  WHEN normalized_name LIKE ?1 || ',%' ESCAPE '\' OR normalized_name LIKE ?1 || ' %' ESCAPE '\'
+   OR normalized_name = ?3 || 's' OR normalized_name LIKE ?1 || 's,%' ESCAPE '\' OR normalized_name LIKE ?1 || 's %' ESCAPE '\' THEN 1
+  WHEN normalized_name LIKE ?1 || '%' ESCAPE '\' THEN 2
+  WHEN normalized_name LIKE '% ' || ?1 || '%' ESCAPE '\' OR normalized_name LIKE '%-' || ?1 || '%' ESCAPE '\' THEN 3
+  WHEN normalized_name LIKE '%' || ?1 || '%' ESCAPE '\' THEN 4
+  ELSE 5 END AS tier,
+ ` + sourceRankSQL + ` AS src
+ FROM nutrition_foods
+ WHERE superseded_at IS NULL AND archived_at IS NULL
+ AND (normalized_name LIKE '%' || ?1 || '%' ESCAPE '\'` + compactTest + `)` + extra + `
+), ranked AS (
+ SELECT *, ROW_NUMBER() OVER (
+  PARTITION BY CASE WHEN provider IN ('user', 'recipe') THEN provider || ':' || provider_id ELSE normalized_name END
+  ORDER BY tier, src, length(normalized_name), id) AS rn
+ FROM hit
+)
+SELECT ` + nutritionFoodColumns + ` FROM ranked WHERE rn = 1
+ ORDER BY tier, src, length(normalized_name), name, id
+ LIMIT ?4`
+}
+
+// compactQuery is the query without the characters compactNameSQL removes.
+func compactQuery(normalized string) string {
+	return strings.NewReplacer(" ", "", "-", "", "'", "", "’", "").Replace(normalized)
+}
+
+func (r *Repository) searchNutritionFoods(normalized string, limit int, gramScalable bool) ([]models.NutritionFood, error) {
+	run := func(compact bool) ([]models.NutritionFood, error) {
+		rows, err := r.db.Query(nutritionSearchSQL(gramScalable, compact), escapeLike(normalized), escapeLike(compactQuery(normalized)), normalized, limit)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		return scanNutritionFoods(rows)
+	}
+	out, err := run(false)
+	if err != nil || len(out) >= limit {
+		return out, err
+	}
+	return run(true)
+}
+
+func scanNutritionFoods(rows *sql.Rows) ([]models.NutritionFood, error) {
 	out := []models.NutritionFood{}
 	for rows.Next() {
 		f, err := scanNutritionFood(rows)
@@ -116,32 +204,41 @@ func (r *Repository) SearchNutritionFoods(normalized string, limit int) ([]model
 	return out, rows.Err()
 }
 
+// SearchNutritionFoods finds current, not archived foods whose normalized
+// name contains the (already normalized) query, or matches it once spaces and
+// hyphens are ignored. See nutritionSearchSQL for the order. Full-text search
+// (#208) can replace this one function.
+func (r *Repository) SearchNutritionFoods(normalized string, limit int) ([]models.NutritionFood, error) {
+	return r.searchNutritionFoods(normalized, limit, false)
+}
+
 // SearchGramScalableFoods is SearchNutritionFoods limited, before the LIMIT, to
-// foods a gram row can be scaled from: per 100 g, or per serving with a gram
-// weight, with at least one nutrient, and not the mirror of a My food. Filtering
-// after the LIMIT let ineligible matches hide eligible ones (GYST-179).
+// foods a gram row can be scaled from (see gramScalableSQL).
 func (r *Repository) SearchGramScalableFoods(normalized string, limit int) ([]models.NutritionFood, error) {
-	like := escapeLike(normalized)
+	return r.searchNutritionFoods(normalized, limit, true)
+}
+
+// GramScalableFoodsByName returns the current gram-scalable foods whose
+// normalized name is exactly one of names, best source first. The photo match
+// asks for exact names directly: a search page of 20 can hold none of them
+// (GYST-194).
+func (r *Repository) GramScalableFoodsByName(names []string) ([]models.NutritionFood, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(names)), ",")
+	args := make([]any, len(names))
+	for i, n := range names {
+		args[i] = n
+	}
 	rows, err := r.db.Query(`SELECT `+nutritionFoodColumns+` FROM nutrition_foods
- WHERE superseded_at IS NULL AND archived_at IS NULL AND normalized_name LIKE ? ESCAPE '\'
- AND NOT (provider = 'user' AND provider_id LIKE 'health\_food:%' ESCAPE '\')
- AND (basis = 'per_100g' OR (basis = 'per_serving' AND serving_grams IS NOT NULL AND serving_grams > 0))
- AND (kcal IS NOT NULL OR protein_g IS NOT NULL OR carbs_g IS NOT NULL OR fat_g IS NOT NULL OR fiber_g IS NOT NULL)
- ORDER BY (normalized_name LIKE ? ESCAPE '\') DESC, length(normalized_name), name, id
- LIMIT ?`, "%"+like+"%", like+"%", limit)
+ WHERE superseded_at IS NULL AND archived_at IS NULL AND normalized_name IN (`+marks+`)`+gramScalableSQL+`
+ ORDER BY `+sourceRankSQL+`, id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []models.NutritionFood{}
-	for rows.Next() {
-		f, err := scanNutritionFood(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
+	return scanNutritionFoods(rows)
 }
 
 func sameFloat(a, b *float64) bool {
@@ -192,6 +289,12 @@ func upsertNutritionFoodTx(ctx context.Context, conn *sql.Conn, f models.Nutriti
 	default:
 		return cur, err
 	}
+	return insertNutritionFoodTx(ctx, conn, f, version, at, cur)
+}
+
+// insertNutritionFoodTx writes f as the given version and reads it back. cur is
+// returned with the error so callers keep their existing failure behaviour.
+func insertNutritionFoodTx(ctx context.Context, conn *sql.Conn, f models.NutritionFood, version int64, at string, cur models.NutritionFood) (models.NutritionFood, error) {
 	res, err := conn.ExecContext(ctx, `INSERT INTO nutrition_foods (provider, provider_id, version, name, brand, normalized_name, basis, serving_label, serving_grams,
  kcal, protein_g, carbs_g, fat_g, fiber_g, data_provenance, dataset_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		f.Provider, f.ProviderID, version, f.Name, f.Brand, f.NormalizedName, f.Basis, f.ServingLabel, f.ServingGrams,

@@ -139,6 +139,22 @@ func (s *Service) SearchCatalogueFoods(ctx context.Context, query string) ([]Foo
 	return out, nil
 }
 
+// CatalogueFoodsByName returns the catalogue foods a gram row can be scaled
+// from whose normalized name is exactly one of names, best source first. It
+// serves the photo review's auto-match, which asks for exact names rather than
+// reading the top of a search page (GYST-194). It only reads.
+func (s *Service) CatalogueFoodsByName(ctx context.Context, names []string) ([]FoodChoice, error) {
+	found, err := s.Repo.GramScalableFoodsByName(names)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FoodChoice, 0, len(found))
+	for _, f := range found {
+		out = append(out, FoodChoice{Ref: "nf:" + strconv.FormatInt(f.ID, 10), NutritionFood: f})
+	}
+	return out, nil
+}
+
 // checkScaled refuses a scaled entry that the database limits would reject,
 // with a message instead of a constraint error.
 func checkScaled(n models.Nutrients, grams *float64) error {

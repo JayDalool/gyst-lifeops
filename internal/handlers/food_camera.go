@@ -187,20 +187,82 @@ func per100Of(f models.NutritionFood) (models.Nutrients, bool) {
 	return per, per.Any()
 }
 
+// rawOK lists the foods people eat raw, where a database row named "<item>,
+// raw" describes what is on the plate. For anything else (rice, chicken, beef,
+// pasta) a photo shows a cooked food, and the raw row has about a third of the
+// calories: it is never offered (GYST-194, Jay's answer to Q3).
+var rawOK = map[string]bool{
+	"apple": true, "apricot": true, "avocado": true, "banana": true, "blackberry": true, "blueberry": true,
+	"cantaloupe": true, "carrot": true, "celery": true, "cherry": true, "cucumber": true, "grape": true, "grapefruit": true,
+	"honeydew": true, "kiwi": true, "lemon": true, "lettuce": true, "lime": true, "mango": true, "melon": true,
+	"nectarine": true, "orange": true, "peach": true, "pear": true, "pineapple": true, "plum": true, "pomegranate": true,
+	"raspberry": true, "spinach": true, "strawberry": true, "tomato": true, "watermelon": true,
+}
+
+// singularOf is a rough English singular, enough for the food words the
+// databases use ("bananas", "strawberries", "tomatoes").
+func singularOf(w string) string {
+	switch {
+	case strings.HasSuffix(w, "ies"):
+		return strings.TrimSuffix(w, "ies") + "y"
+	case strings.HasSuffix(w, "oes"):
+		return strings.TrimSuffix(w, "es")
+	case strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss"):
+		return strings.TrimSuffix(w, "s")
+	}
+	return w
+}
+
+// matchNames lists the exact catalogue names a photo item may take its
+// nutrition from, best first: the item itself, "<item>, nfs" (FNDDS "not
+// further specified"), and "<item>, raw" only for rawOK foods. Singular and
+// plural both count, since the databases use "Banana, raw" and "Bananas, raw".
+func matchNames(item string) []string {
+	base := services.NormalizeFoodName(item)
+	if base == "" {
+		return nil
+	}
+	one := singularOf(base)
+	forms := []string{base}
+	if one != base {
+		forms = append(forms, one)
+	} else {
+		forms = append(forms, base+"s")
+	}
+	var out []string
+	for _, suffix := range []string{"", ", nfs", ", raw"} {
+		if suffix == ", raw" && !rawOK[one] {
+			continue
+		}
+		for _, f := range forms {
+			out = append(out, f+suffix)
+		}
+	}
+	return out
+}
+
+// matchFood prefills nutrition only from a database row whose whole name is the
+// item (or its nfs/raw form, see matchNames). The old rule took the first
+// search hit, which with a full catalogue turns "egg" into "Eggnog" and "milk"
+// into "Milk, human". With no such row there is no match: Jay picks with Swap.
 func (h *Handler) matchFood(r *http.Request, name string) *photoMatch {
-	foods, err := h.Service.SearchFoods(r.Context(), name)
+	names := matchNames(name)
+	if len(names) == 0 {
+		return nil
+	}
+	foods, err := h.Service.CatalogueFoodsByName(r.Context(), names)
 	if err != nil {
 		return nil
 	}
-	for _, f := range foods {
-		if !strings.HasPrefix(f.Ref, "nf:") { // only rows a diary item can point at
-			continue
+	for _, want := range names { // names are in preference order
+		for _, f := range foods { // foods are in source order
+			if f.NormalizedName != want {
+				continue
+			}
+			if per, ok := per100Of(f.NutritionFood); ok {
+				return &photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per}
+			}
 		}
-		per, ok := per100Of(f.NutritionFood)
-		if !ok {
-			continue
-		}
-		return &photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per}
 	}
 	return nil
 }
