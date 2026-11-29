@@ -50,10 +50,13 @@ type NutritionDayTotals struct {
 }
 
 // EstimatedIntake is the part of a GYST day's total that comes from AI macro
-// estimates: the live items whose nutrition_provenance is "ai_estimate"
-// (GYST-180). It is a subset of Counted, never added to it. Kcal and ProteinG
-// are nil when no such item has the value. It is the single source every
-// screen, the Coach and the Secretary label from; nothing recounts provenance.
+// estimates (GYST-180). The rule is per value (EstimateHolds): a saved value
+// counts while it still equals the AI's estimate scaled to the saved grams and
+// rounded to 0.1, so a partly edited item still counts for the values left as
+// estimated. Items counts every live item with at least one still-estimated
+// value; Kcal and ProteinG sum only the values that still are, and are nil when
+// none is. It is a subset of Counted, never added to it, and the single source
+// every screen, the Coach and the Secretary label from.
 type EstimatedIntake struct {
 	Items    int      `json:"items"`
 	Kcal     *float64 `json:"kcal"`

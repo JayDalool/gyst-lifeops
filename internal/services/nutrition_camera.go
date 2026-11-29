@@ -15,8 +15,10 @@ import (
 
 // AI food camera save (Issue #211). Jay has reviewed and edited every item;
 // this writes one camera meal. Items are free-form (no catalogue row): the
-// nutrition values are the ones Jay confirmed, so their provenance is "user".
-// The model never supplies nutrient values.
+// nutrition values are the ones Jay confirmed, so their provenance is "user",
+// except when they are exactly the photo AI's own estimate scaled to the grams
+// shown (ai_estimate) or a catalogue food's data. The AI's estimate is held
+// server-side and kept in ai_est_*, never taken from the browser.
 
 const maxCameraItems = 20
 
@@ -27,8 +29,8 @@ type CameraItem struct {
 	Grams      float64
 	AIEstGrams *float64
 	// AIEstNutrients is the AI's own nutrition at AIEstGrams, held server-side
-	// per nonce; nil until the photo AI supplies any (GYST-180). Never from the
-	// browser.
+	// per nonce; nil when the AI gave none or the food matched the catalogue.
+	// Never from the browser.
 	AIEstNutrients *models.Nutrients
 	Nutrients      models.Nutrients
 	// FoodID/FoodVersion/NutritionProv are set only when the values are the
