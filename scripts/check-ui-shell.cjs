@@ -782,23 +782,34 @@ function signinChecks() {
   const code = fs.readFileSync('web/static/js/signin.js', 'utf8');
   for (const bad of [/\bfetch\b/, /XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /localStorage|sessionStorage|indexedDB/, /document\.cookie/, /innerHTML|outerHTML|insertAdjacentHTML/, /document\.write/, /\beval\b|\bFunction\s*\(/, /setTimeout|setInterval|requestAnimationFrame/, /import\s*\(|importScripts/, /location\s*[.=]|history\./])
     assert(!bad.test(code), 'signin.js must not use ' + bad);
-  assert(code.split('\n').length <= 16, 'signin.js stays about ten lines');
+  assert(code.split('\n').length <= 19, 'signin.js stays short enough to read line by line');
+  // GYST-188 review finding: a readable password reached the Chromium profile (Sessions files) and Back.
+  // So: autocomplete off while shown; masked again on submit and pagehide, before anything is sent or kept.
   function run(present) {
-    const events = {}, clicks = {};
+    const events = {}, clicks = {}, formEvents = {}, winEvents = {};
     const button = {hidden: true, attrs: {'aria-pressed': 'false'}, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(n, f) { clicks[n] = f; }};
-    const input = {type: 'password'};
-    vm.runInNewContext(code, {document: {
-      addEventListener: (n, f) => { events[n] = f; },
-      querySelector: sel => { assert.equal(sel, '[data-signin-show]'); return present ? button : null; },
-      getElementById: id => { assert.equal(id, 'password'); return input; },
-    }});
+    const input = {type: 'password', autocomplete: 'current-password', form: {addEventListener: (n, f) => { formEvents[n] = f; }}};
+    vm.runInNewContext(code, {
+      document: {
+        addEventListener: (n, f) => { events[n] = f; },
+        querySelector: sel => { assert.equal(sel, '[data-signin-show]'); return present ? button : null; },
+        getElementById: id => { assert.equal(id, 'password'); return input; },
+      },
+      window: {addEventListener: (n, f) => { winEvents[n] = f; }},
+    });
     events.DOMContentLoaded();
-    return {button, input, click: () => clicks.click()};
+    return {button, input, click: () => clicks.click(), submit: () => formEvents.submit(), pagehide: () => winEvents.pagehide(), formEvents, winEvents};
   }
+  const masked = s => { assert.equal(s.input.type, 'password'); assert.equal(s.input.autocomplete, 'current-password'); assert.equal(s.button.attrs['aria-pressed'], 'false'); };
   const s = run(true);
   assert.equal(s.button.hidden, false, 'the button is unhidden when the script runs');
-  s.click(); assert.equal(s.input.type, 'text'); assert.equal(s.button.attrs['aria-pressed'], 'true');
-  s.click(); assert.equal(s.input.type, 'password'); assert.equal(s.button.attrs['aria-pressed'], 'false');
+  s.click(); assert.equal(s.input.type, 'text'); assert.equal(s.input.autocomplete, 'off', 'autocomplete is off while shown'); assert.equal(s.button.attrs['aria-pressed'], 'true');
+  s.click(); masked(s);
+  const sub = run(true); sub.click(); sub.submit(); masked(sub);
+  const hide = run(true); hide.click(); hide.pagehide(); masked(hide);
+  const idle = run(true); idle.submit(); idle.pagehide(); masked(idle);
   const none = run(false); assert.equal(none.button.hidden, true, 'no button: nothing happens');
+  assert.deepEqual([Object.keys(none.formEvents), Object.keys(none.winEvents)], [[], []], 'no button: no listeners');
+  masked(none);
 }
 (async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter and day reload passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});

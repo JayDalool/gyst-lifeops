@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func TestLoginPageFollowsTheThemeAndHasNoInlineScript(t *testing.T) {
 		`<html lang="en" data-theme="light" data-gyst-theme="light">`,
 		`<meta name="theme-color" content="#F1EFF9" data-light="#F1EFF9" data-dark="#09080F">`,
 		`<link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-1">`,
-		`<script defer src="/static/js/signin.js?v=signin-1"></script>`,
+		`<script defer src="/static/js/signin.js?v=signin-2"></script>`,
 		`<h1 class="gyst-signin-title">Sign in</h1>`,
 		`<p class="gyst-signin-brand">GYST</p>`,
 		`<input class="gyst-signin-input" id="password" name="password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" required autofocus>`,
@@ -292,5 +293,37 @@ func TestLoginErrorPagesDifferOnlyInTheBanner(t *testing.T) {
 	strip := func(s string) string { return invalidRE.ReplaceAllString(bannerRE.ReplaceAllString(s, ""), "") }
 	if strip(wrong.Body.String()) != strip(throttled.Body.String()) {
 		t.Error("the 401 and 429 pages differ by more than the banner and aria-invalid")
+	}
+}
+
+// GYST-188 review: the Show password button sits inside the sign-in form, so type="submit" (or no type,
+// which defaults to submit) would send the form when someone only wanted to look at the field.
+func TestLoginShowButtonNeverSubmits(t *testing.T) {
+	b, err := os.ReadFile("../../web/templates/login.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buttons := regexp.MustCompile(`<button[^>]*data-signin-show[^>]*>`).FindAllString(string(b), -1)
+	if len(buttons) != 1 {
+		t.Fatalf("want one show button, found %d", len(buttons))
+	}
+	if !strings.Contains(buttons[0], ` type="button"`) {
+		t.Errorf("the show button must be type=button: %s", buttons[0])
+	}
+}
+
+// GYST-188 review: the worker's cache name must never go back to the v88 of master, or installed
+// phones would keep the old shell. This ticket's worker is v91 (never live), so v91 is the floor.
+func TestServiceWorkerCacheIsNotOlderThanV91(t *testing.T) {
+	b, err := os.ReadFile("../../web/static/service-worker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`const CACHE = "lifeops-shell-v(\d+)`).FindStringSubmatch(string(b))
+	if m == nil {
+		t.Fatal("no CACHE constant in service-worker.js")
+	}
+	if n, _ := strconv.Atoi(m[1]); n < 91 {
+		t.Errorf("CACHE is v%d; it must be at least v91", n)
 	}
 }
