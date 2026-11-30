@@ -148,6 +148,10 @@ for (const r of rows) {
 // (handlers.estimateNote, formatThousands).
 const notes = [[0, 410, ''], [2, 410, 'Includes AI estimates: 2 items, about 410 kcal'], [1, 1234.5, 'Includes AI estimates: 1 item, about 1,235 kcal'], [3, null, 'Includes AI estimates: 3 items'], [2, 0.4, 'Includes AI estimates: 2 items, about 0 kcal']];
 for (const [n, k, want] of notes) { const got = M.estimateNote(n, k); if (got !== want) { bad++; console.log('NOTE', n, k, got, want); } }
+// GYST-180: the spoken sentence labels kcal only while it is still the AI's.
+const said = [['Rice', 150, 195, true, 'Rice: 150 grams, 195 kcal, AI estimate'], ['Rice', 150, 195, false, 'Rice: 150 grams, 195 kcal'],
+  ['Rice', 150, null, true, 'Rice: 150 grams'], ['Rice', 0, 195, true, ''], ['Rice', 150.04, 195.04, true, 'Rice: 150 grams, 195 kcal, AI estimate']];
+for (const [n, g, k, a, want] of said) { const got = M.spokenFood(n, g, k, a); if (got !== want) { bad++; console.log('SPOKEN', n, g, k, a, got, want); } }
 console.log(bad === 0 ? 'ok ' + rows.length : 'bad ' + bad);
 process.exit(bad === 0 ? 0 : 1);
 `

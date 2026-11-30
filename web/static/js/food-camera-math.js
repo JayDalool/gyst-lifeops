@@ -56,6 +56,16 @@
     if (kcal != null) n += ', about ' + whole(kcal) + ' kcal';
     return n;
   }
+  // spokenFood is the sentence the live region speaks after a grams change:
+  // "Rice: 150 grams, 195 kcal, AI estimate". GYST-180: kcal still showing the
+  // AI's figure (aiKcal) is said to be an estimate, as the written chip and the
+  // meal total do, so a screen reader user never hears an AI number as measured;
+  // a food-list or typed kcal gets no label. No grams: nothing to say ('').
+  function spokenFood(name, g, kcal, aiKcal) {
+    if (!(g > 0)) return '';
+    var has = kcal != null && !isNaN(kcal);
+    return name + ': ' + num(g) + ' grams' + (has ? ', ' + num(kcal) + ' kcal' + (aiKcal ? ', AI estimate' : '') : '');
+  }
   // parseAmount reads a typed amount: digits with an optional decimal part,
   // comma or point. NaN for anything else (including blank).
   function parseAmount(v) {
@@ -96,7 +106,7 @@
     var n = 0;
     return {next: function () { return ++n; }, invalidate: function () { n++; }, isCurrent: function (id) { return id === n; }};
   }
-  var api = {num: num, prefill: prefill, prefillEst: prefillEst, followAI: followAI, estimateHolds: estimateHolds, whole: whole, estimateNote: estimateNote, parseAmount: parseAmount, typedRatio: typedRatio, captureRatios: captureRatios, followValues: followValues, latest: latest};
+  var api = {num: num, prefill: prefill, prefillEst: prefillEst, followAI: followAI, estimateHolds: estimateHolds, whole: whole, estimateNote: estimateNote, spokenFood: spokenFood, parseAmount: parseAmount, typedRatio: typedRatio, captureRatios: captureRatios, followValues: followValues, latest: latest};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FoodCameraMath = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -348,10 +348,10 @@
       if (!quiet) speak();
     }
     function speak() {
-      var g = gramsNow();
-      if (!(g > 0)) return;
-      var k = macroVal('kcal');
-      announce(label() + ': ' + num(g) + ' grams' + (k != null && !isNaN(k) ? ', ' + num(k) + ' kcal' : ''));
+      // GYST-180: the label is decided from the same field value that is spoken
+      // (followGrams has already run in refresh), never from an earlier state.
+      var t = M.spokenFood(label(), gramsNow(), macroVal('kcal'), aiField('kcal'));
+      if (t) announce(t);
     }
     // setShown writes grams the user (or the slider) chose and keeps base in step.
     function setShown(g, fromSlider) {
