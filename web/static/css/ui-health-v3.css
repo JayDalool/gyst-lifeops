@@ -602,3 +602,9 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 .hv3-cam-results { display: grid; gap: var(--vn-s1); list-style: none; margin: 0; padding: 0; }
 .hv3-cam-result { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 44px; padding: var(--vn-s2) var(--vn-s3); border: 0; border-radius: var(--vn-r-sm); background: var(--vn-surface); color: var(--vn-ink); font: inherit; text-align: left; cursor: pointer; }
 @media (min-width: 600px) { .hv3-cam-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } .hv3-cam-grid .wide { grid-column: span 4; } }
+
+.hv3-cam-src { display: flex; gap: var(--vn-s2); flex-wrap: wrap; }
+.hv3-cam-src button[aria-pressed="true"] { background: var(--vn-accent); color: var(--vn-on-accent); }
+.hv3-cam-extra { display: grid; gap: var(--vn-s2); }
+.hv3-cam-extra textarea { width: 100%; min-height: 44px; font: inherit; }
+.hv3-cam-save { display: flex; align-items: center; gap: var(--vn-s2); min-height: 44px; }

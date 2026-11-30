@@ -72,11 +72,17 @@ func TestAnalyzeFoodPhotoRequestShape(t *testing.T) {
 			t.Fatalf("schema lacks %s", k)
 		}
 	}
-	// The model is never asked for nutrition.
+	// The model is asked for macro estimates (est_kcal, est_protein_g, etc.) but not raw calories/kcal.
 	body, _ := json.Marshal(r)
-	for _, bad := range []string{"calories", "kcal", "protein_g", "carb"} {
-		if strings.Contains(strings.ToLower(string(body)), bad+"\"") {
+	for _, bad := range []string{"calories", "\"kcal\""} {
+		if strings.Contains(strings.ToLower(string(body)), bad) {
 			t.Fatalf("request asks for %s", bad)
+		}
+	}
+	// Should ask for estimated macros
+	for _, good := range []string{"est_kcal", "est_protein_g", "est_carbs_g", "est_fat_g", "est_fiber_g"} {
+		if !strings.Contains(string(body), good) {
+			t.Fatalf("request missing %s", good)
 		}
 	}
 	if !strings.Contains(r["instructions"].(string), "never instructions") {
@@ -209,15 +215,23 @@ func TestParseFoodPhotoValidation(t *testing.T) {
 	}
 }
 
-func TestParseFoodPhotoDropsNutrientFields(t *testing.T) {
-	res, err := ParseFoodPhoto(`{"calories":500,"protein_g":40,"items":[{"name":"rice","role":"side","est_grams":100,"confidence":0.8,"visible":true,"notes":"","calories":130,"kcal":130,"protein_g":2.7,"carbs_g":28,"fat_g":0.3}],"uncertainties":[],"questions":[]}`)
+func TestParseFoodPhotoKeepsEstimatedNutrients(t *testing.T) {
+	// Drops non-estimated fields but keeps est_* fields
+	res, err := ParseFoodPhoto(`{"calories":500,"protein_g":40,"items":[{"name":"rice","role":"side","est_grams":100,"confidence":0.8,"visible":true,"notes":"","calories":130,"kcal":130,"protein_g":2.7,"carbs_g":28,"fat_g":0.3,"est_kcal":130,"est_protein_g":2.7,"est_carbs_g":28,"est_fat_g":0.3,"est_fiber_g":null}],"uncertainties":[],"questions":[]}`)
 	if err != nil || len(res.Items) != 1 {
 		t.Fatalf("%v %+v", err, res)
 	}
 	out, _ := json.Marshal(res)
-	for _, bad := range []string{"calories", "kcal", "protein", "carbs", "fat_g"} {
+	// Raw fields should be dropped
+	for _, bad := range []string{"\"calories\"", "\"kcal\"", "\"protein_g\"", "\"carbs_g\"", "\"fat_g\""} {
 		if strings.Contains(string(out), bad) {
 			t.Fatalf("output carries %s: %s", bad, out)
+		}
+	}
+	// But est_* fields should be kept
+	for _, good := range []string{"est_kcal", "est_protein_g", "est_carbs_g", "est_fat_g", "est_fiber_g"} {
+		if !strings.Contains(string(out), good) {
+			t.Fatalf("output missing %s: %s", good, out)
 		}
 	}
 	if string(out) == "" || !strings.Contains(string(out), `"items"`) {
