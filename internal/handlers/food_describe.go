@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/models"
@@ -16,7 +17,8 @@ import (
 // Describe-a-food estimate: POST /health/nutrition/photo/describe takes the
 // owner's own words about an uncertain food and returns estimated macros for
 // the grams given. The values are suggestions only; the owner reviews and
-// saves them, so they are stored as the owner's entry.
+// saves them, so they are held server-side under the review's nonce and saved labelled as an estimate
+// unless the owner edits them.
 
 const describeBytes = 4 << 10
 
@@ -47,13 +49,19 @@ func (h *Handler) healthFoodPhotoDescribe(w http.ResponseWriter, r *http.Request
 		Name  string  `json:"name"`
 		Notes string  `json:"notes"`
 		Grams float64 `json:"grams"`
+		Nonce string  `json:"nonce"`
+		Idx   int     `json:"idx"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, describeBytes)
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "That description could not be read.")
 		return
 	}
-	name, notes := strings.TrimSpace(in.Name), strings.TrimSpace(in.Notes)
+	name, notes := strings.Join(strings.Fields(in.Name), " "), strings.Join(strings.Fields(in.Notes), " ")
+	if strings.IndexFunc(name+notes, unicode.IsControl) >= 0 {
+		writeJSONError(w, http.StatusBadRequest, "Use plain text only.")
+		return
+	}
 	if name == "" || len([]rune(name)) > 120 || len([]rune(notes)) > 500 || !(in.Grams > 0 && in.Grams <= 3000) {
 		writeJSONError(w, http.StatusBadRequest, "Enter a food name, a description of up to 500 characters and grams.")
 		return
@@ -91,9 +99,18 @@ func (h *Handler) healthFoodPhotoDescribe(w http.ResponseWriter, r *http.Request
 		}
 		return v
 	}
+	if n.Kcal != nil && *n.Kcal > 9*in.Grams+1 { // fat is ~9 kcal/g, the densest food
+		n.Kcal = nil
+	}
 	n = models.Nutrients{Kcal: ok(n.Kcal), ProteinG: ok(n.ProteinG), CarbsG: ok(n.CarbsG), FatG: ok(n.FatG), FiberG: ok(n.FiberG)}
 	if !n.Any() {
 		writeJSONError(w, http.StatusBadGateway, healthcoach.ErrPhotoUnreadable.Error())
+		return
+	}
+	// Held on the server under the review's nonce: only an unedited value is
+	// then saved as an estimate; the browser cannot claim that label itself.
+	if !h.camera.setDescribed(in.Nonce, sessionToken(r), in.Idx, n, in.Grams, h.Service.Now()) {
+		writeJSONError(w, http.StatusGone, "This review expired. Take the photo again.")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

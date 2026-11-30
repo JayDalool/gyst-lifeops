@@ -45,7 +45,9 @@ type cameraNonce struct {
 	// estNut is the AI's own nutrition per item (for its estimated grams),
 	// parallel to est. Nil where the AI gave none or the food matched GYST data.
 	estNut []*models.Nutrients
-	state  int
+	// estNutG is the amount a described food's estNut entry is for.
+	estNutG []*float64
+	state   int
 }
 
 // cameraStore holds issued nonces in memory. The zero value is ready. A
@@ -121,6 +123,26 @@ func (c *cameraStore) claim(nonce, session string, now time.Time) (*cameraNonce,
 	}
 	n.state = nonceInflight
 	return n, claimOK
+}
+
+// setDescribed keeps the AI's estimate for a food Jay described, server-side,
+// so an unedited value is saved labelled as an estimate. It reports whether
+// the nonce is fresh, his, and has that item.
+func (c *cameraStore) setDescribed(nonce, session string, idx int, n models.Nutrients, grams float64, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v := c.m[nonce]
+	if v == nil || now.After(v.expires) || v.session != sessionKey(session) || v.state != nonceFresh || idx < 0 || idx >= len(v.est) {
+		return false
+	}
+	for len(v.estNut) < len(v.est) {
+		v.estNut = append(v.estNut, nil)
+	}
+	for len(v.estNutG) < len(v.est) {
+		v.estNutG = append(v.estNutG, nil)
+	}
+	v.estNut[idx], v.estNutG[idx] = &n, &grams
+	return true
 }
 
 func (c *cameraStore) finish(nonce string, saved bool) {
@@ -320,6 +342,9 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 			ci.AIEstGrams = n.est[*it.Idx]
 			if *it.Idx < len(n.estNut) {
 				ci.AIEstNutrients = n.estNut[*it.Idx]
+			}
+			if *it.Idx < len(n.estNutG) {
+				ci.AIEstNutGrams = n.estNutG[*it.Idx]
 			}
 		}
 		if err := h.linkPrefill(&ci, it.FoodRef); err != nil {

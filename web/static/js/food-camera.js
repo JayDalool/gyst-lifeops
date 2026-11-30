@@ -391,14 +391,14 @@
       ask.disabled = true; announce('Asking the AI…');
       fetch('/health/nutrition/photo/describe', {
         method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: name.input.value.trim(), notes: notes.value.trim(), grams: g})
+        body: JSON.stringify({name: name.input.value.trim(), notes: notes.value.trim(), grams: g, nonce: nonce, idx: li._idx})
       }).then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (d) {
           if (!res.ok) throw new Error(d.error || 'The AI could not estimate this. Enter the values yourself.');
           return d;
         });
       }).then(function (d) {
-        nutMode = 'own'; srcAi.setAttribute('aria-pressed', 'false'); srcOwn.setAttribute('aria-pressed', 'true');
+        nutMode = 'ai'; srcAi.setAttribute('aria-pressed', 'true'); srcOwn.setAttribute('aria-pressed', 'false');
         ratio = {};
         FIELDS.forEach(function (f) {
           var v = d[f[0]];
@@ -448,6 +448,7 @@
     if (base != null && portion !== 1) { gi.value = num(round1(base * portion)); }
     buildMacros(); relabel(); refresh(true);
     srcBar.hidden = !(aiM && !match);
+    extra.hidden = !!match || li._idx == null;
     if (aiM && !match) setSource('ai', true);
     list.appendChild(li);
     updateTotal();
