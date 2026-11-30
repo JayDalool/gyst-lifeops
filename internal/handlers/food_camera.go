@@ -151,6 +151,16 @@ type photoReviewItem struct {
 	// AskGrams: low confidence or likely hidden. The review leaves grams
 	// blank so Jay must type a value; the estimate is still kept server-side.
 	AskGrams bool `json:"ask_grams"`
+	// AIEstMacros holds the AI's macro estimates for this item
+	AIEstMacros *photoMacroEstimate `json:"ai_macros"`
+}
+
+type photoMacroEstimate struct {
+	Kcal      *float64 `json:"kcal"`
+	ProteinG  *float64 `json:"protein_g"`
+	CarbsG    *float64 `json:"carbs_g"`
+	FatG      *float64 `json:"fat_g"`
+	FiberG    *float64 `json:"fiber_g"`
 }
 
 type photoReview struct {
@@ -168,7 +178,24 @@ func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoRes
 	est := make([]*float64, len(res.Items))
 	for i, it := range res.Items {
 		est[i] = it.EstGrams
-		out.Items = append(out.Items, photoReviewItem{FoodPhotoItem: it, Idx: i, Match: h.matchFood(r, it.Name), AskGrams: it.Confidence < 0.5 || !it.Visible})
+		match := h.matchFood(r, it.Name)
+		item := photoReviewItem{
+			FoodPhotoItem: it,
+			Idx:           i,
+			Match:         match,
+			AskGrams:      it.Confidence < 0.5 || !it.Visible,
+		}
+		// Include AI macro estimates only if there's no database match
+		if match == nil && (it.EstKcal != nil || it.EstProteinG != nil || it.EstCarbsG != nil || it.EstFatG != nil || it.EstFiberG != nil) {
+			item.AIEstMacros = &photoMacroEstimate{
+				Kcal:     it.EstKcal,
+				ProteinG: it.EstProteinG,
+				CarbsG:   it.EstCarbsG,
+				FatG:     it.EstFatG,
+				FiberG:   it.EstFiberG,
+			}
+		}
+		out.Items = append(out.Items, item)
 	}
 	out.Nonce = h.camera.issue(sessionToken(r), est, h.Service.Now())
 	return out
