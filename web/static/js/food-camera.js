@@ -384,7 +384,9 @@
     var saveL = el('label', 'hv3-cam-save');
     var save = document.createElement('input'); save.type = 'checkbox'; save.name = 'save_food';
     saveL.appendChild(save); saveL.appendChild(el('span', '', ' Save to my foods'));
-    extra.appendChild(nl); extra.appendChild(ask); extra.appendChild(saveL);
+    var aiBits = el('div', 'hv3-cam-extra');
+    aiBits.appendChild(nl); aiBits.appendChild(ask);
+    extra.appendChild(aiBits); extra.appendChild(saveL);
     ask.addEventListener('click', function () {
       var g = gramsNow();
       if (!(g > 0)) { announce('Enter grams first'); gi.focus(); return; }
@@ -448,7 +450,8 @@
     if (base != null && portion !== 1) { gi.value = num(round1(base * portion)); }
     buildMacros(); relabel(); refresh(true);
     srcBar.hidden = !(aiM && !match);
-    extra.hidden = !!match || li._idx == null;
+    extra.hidden = !!match;
+    aiBits.hidden = li._idx == null;
     if (aiM && !match) setSource('ai', true);
     list.appendChild(li);
     updateTotal();
