@@ -42,17 +42,17 @@ const (
 
 // FoodPhotoItem is one identified food.
 type FoodPhotoItem struct {
-	Name         string   `json:"name"`
-	Role         string   `json:"role"`
-	EstGrams     *float64 `json:"est_grams"` // nil: no scale reference, not "0"
-	Confidence   float64  `json:"confidence"`
-	Visible      bool     `json:"visible"` // false: likely hidden (oil, sauce), not seen
-	Notes        string   `json:"notes"`
-	EstKcal      *float64 `json:"est_kcal"`      // nil: no macro estimate
-	EstProteinG  *float64 `json:"est_protein_g"`
-	EstCarbsG    *float64 `json:"est_carbs_g"`
-	EstFatG      *float64 `json:"est_fat_g"`
-	EstFiberG    *float64 `json:"est_fiber_g"`
+	Name        string   `json:"name"`
+	Role        string   `json:"role"`
+	EstGrams    *float64 `json:"est_grams"` // nil: no scale reference, not "0"
+	Confidence  float64  `json:"confidence"`
+	Visible     bool     `json:"visible"` // false: likely hidden (oil, sauce), not seen
+	Notes       string   `json:"notes"`
+	EstKcal     *float64 `json:"est_kcal"` // nil: no macro estimate
+	EstProteinG *float64 `json:"est_protein_g"`
+	EstCarbsG   *float64 `json:"est_carbs_g"`
+	EstFatG     *float64 `json:"est_fat_g"`
+	EstFiberG   *float64 `json:"est_fiber_g"`
 }
 
 // FoodPhotoResult is the validated analysis. Slices are never nil.

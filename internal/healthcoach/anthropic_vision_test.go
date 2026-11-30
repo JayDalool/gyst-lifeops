@@ -137,15 +137,19 @@ func TestAnthropicFoodPhotoMatchesOpenAI(t *testing.T) {
 }
 
 func TestAnthropicFoodPhotoUnreadable(t *testing.T) {
-	// Nutrient fields in the reply are dropped, the items are kept.
-	withNutrients := `{"items":[{"name":"test stew","role":"main","est_grams":200,"confidence":0.8,"visible":true,"notes":"","calories":999,"protein_g":77}],"uncertainties":[],"questions":[]}`
+	// Raw nutrient fields are dropped, but est_* fields are kept.
+	withNutrients := `{"items":[{"name":"test stew","role":"main","est_grams":200,"confidence":0.8,"visible":true,"notes":"","calories":999,"protein_g":77,"est_kcal":250,"est_protein_g":25}],"uncertainties":[],"questions":[]}`
 	a, _ := newFake(t, textMessage("end_turn", withNutrients))
 	res, err := a.AnalyzeFoodPhoto(context.Background(), fakeJPEG)
 	if err != nil || len(res.Items) != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if raw, _ := json.Marshal(res); strings.Contains(string(raw), "999") || strings.Contains(string(raw), "calories") {
-		t.Fatalf("nutrient field survived: %s", raw)
+	if raw, _ := json.Marshal(res); strings.Contains(string(raw), "999") || strings.Contains(string(raw), "\"calories\"") || strings.Contains(string(raw), "\"protein_g\"") {
+		t.Fatalf("raw nutrient field survived: %s", raw)
+	}
+	// But est_* fields should be kept
+	if raw, _ := json.Marshal(res); !strings.Contains(string(raw), "est_kcal") || !strings.Contains(string(raw), "est_protein_g") {
+		t.Fatalf("est_* fields missing: %s", raw)
 	}
 	for name, reply := range map[string]func(http.ResponseWriter){
 		"malformed":  textMessage("end_turn", `{"items":[`),

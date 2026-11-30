@@ -31,6 +31,9 @@ type CameraItem struct {
 	// browser.
 	AIEstNutrients *models.Nutrients
 	Nutrients      models.Nutrients
+	// SaveFood asks to keep this free-form food in the catalogue (provider
+	// "user", per 100 g) so it can be found and matched again.
+	SaveFood bool
 	// FoodID/FoodVersion/NutritionProv are set only when the values are the
 	// untouched data of that catalogue row; otherwise the item is Jay's own.
 	FoodID, FoodVersion *int64
@@ -189,6 +192,18 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 		// the table's CHECKs, so a value that crossed them is the review's 400.
 		if err := checkScaled(row.Nutrients, row.Grams); err != nil {
 			return DiaryResult{}, err
+		}
+		if it.SaveFood && !matched && row.Nutrients.Any() && grams > 0 {
+			per := RoundNutrients(CameraScale(row.Nutrients, 100, grams))
+			if checkScaled(per, nil) == nil {
+				norm := NormalizeFoodName(name)
+				if _, err := s.Repo.UpsertNutritionFoodVersion(ctx, models.NutritionFood{
+					Provider: "user", ProviderID: "photo:" + norm, Name: name, NormalizedName: norm,
+					Basis: "per_100g", Nutrients: per, DataProvenance: "user",
+				}, clock.FormatInstant(s.Now())); err != nil {
+					return DiaryResult{}, err
+				}
+			}
 		}
 		rows = append(rows, row)
 	}

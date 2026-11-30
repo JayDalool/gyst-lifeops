@@ -42,8 +42,8 @@ type cameraNonce struct {
 	session string
 	expires time.Time
 	est     []*float64
-	// estNut is the AI's own nutrition per item, parallel to est. Always nil
-	// today: the photo AI supplies none until GYST-180.
+	// estNut is the AI's own nutrition per item (for its estimated grams),
+	// parallel to est. Nil where the AI gave none or the food matched GYST data.
 	estNut []*models.Nutrients
 	state  int
 }
@@ -156,11 +156,11 @@ type photoReviewItem struct {
 }
 
 type photoMacroEstimate struct {
-	Kcal      *float64 `json:"kcal"`
-	ProteinG  *float64 `json:"protein_g"`
-	CarbsG    *float64 `json:"carbs_g"`
-	FatG      *float64 `json:"fat_g"`
-	FiberG    *float64 `json:"fiber_g"`
+	Kcal     *float64 `json:"kcal"`
+	ProteinG *float64 `json:"protein_g"`
+	CarbsG   *float64 `json:"carbs_g"`
+	FatG     *float64 `json:"fat_g"`
+	FiberG   *float64 `json:"fiber_g"`
 }
 
 type photoReview struct {
@@ -176,6 +176,7 @@ type photoReview struct {
 func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoResult) photoReview {
 	out := photoReview{Items: make([]photoReviewItem, 0, len(res.Items)), Uncertainties: res.Uncertainties, Questions: res.Questions}
 	est := make([]*float64, len(res.Items))
+	estNut := make([]*models.Nutrients, len(res.Items))
 	for i, it := range res.Items {
 		est[i] = it.EstGrams
 		match := h.matchFood(r, it.Name)
@@ -185,8 +186,9 @@ func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoRes
 			Match:         match,
 			AskGrams:      it.Confidence < 0.5 || !it.Visible,
 		}
-		// Include AI macro estimates only if there's no database match
-		if match == nil && (it.EstKcal != nil || it.EstProteinG != nil || it.EstCarbsG != nil || it.EstFatG != nil || it.EstFiberG != nil) {
+		// AI macros are per the estimated grams, so they need that estimate and
+		// are offered only when GYST has no database match.
+		if match == nil && it.EstGrams != nil && *it.EstGrams > 0 && (it.EstKcal != nil || it.EstProteinG != nil || it.EstCarbsG != nil || it.EstFatG != nil || it.EstFiberG != nil) {
 			item.AIEstMacros = &photoMacroEstimate{
 				Kcal:     it.EstKcal,
 				ProteinG: it.EstProteinG,
@@ -194,10 +196,11 @@ func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoRes
 				FatG:     it.EstFatG,
 				FiberG:   it.EstFiberG,
 			}
+			estNut[i] = &models.Nutrients{Kcal: it.EstKcal, ProteinG: it.EstProteinG, CarbsG: it.EstCarbsG, FatG: it.EstFatG, FiberG: it.EstFiberG}
 		}
 		out.Items = append(out.Items, item)
 	}
-	out.Nonce = h.camera.issue(sessionToken(r), est, h.Service.Now())
+	out.Nonce = h.camera.issueWithNutrition(sessionToken(r), est, estNut, h.Service.Now())
 	return out
 }
 
@@ -227,7 +230,7 @@ func (h *Handler) matchFood(r *http.Request, name string) *photoMatch {
 		if !ok {
 			continue
 		}
-		return &photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per}
+		return &photoMatch{Ref: f.Ref, Name: f.Name, Source: foodSource(f.NutritionFood), Per100: per}
 	}
 	return nil
 }
@@ -253,6 +256,7 @@ type cameraConfirmItem struct {
 	C       *float64 `json:"carbs_g"`
 	F       *float64 `json:"fat_g"`
 	Fib     *float64 `json:"fiber_g"`
+	Save    bool     `json:"save_food"`
 }
 
 type cameraConfirm struct {
@@ -310,7 +314,7 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 			}
 			seen[*it.Idx] = true
 		}
-		ci := services.CameraItem{Name: it.Name, Grams: it.Grams,
+		ci := services.CameraItem{Name: it.Name, Grams: it.Grams, SaveFood: it.Save,
 			Nutrients: models.Nutrients{Kcal: it.Kcal, ProteinG: it.P, CarbsG: it.C, FatG: it.F, FiberG: it.Fib}}
 		if it.Idx != nil && *it.Idx >= 0 && *it.Idx < len(n.est) {
 			ci.AIEstGrams = n.est[*it.Idx]
@@ -434,7 +438,7 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		out = append(out, photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per})
+		out = append(out, photoMatch{Ref: f.Ref, Name: f.Name, Source: foodSource(f.NutritionFood), Per100: per})
 		if len(out) == photoFoodsResults {
 			break
 		}
