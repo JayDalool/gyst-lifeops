@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/services"
 )
@@ -145,8 +147,42 @@ func TestEstimateLabelComesFromOneSourceOnEverySurface(t *testing.T) {
 
 // The Coach and the brief get aggregates only: exactly these keys, absent when
 // there is no estimate, and no food name, id, date or photo byte.
+//
+// GYST-180: the Health sync stamps LastSyncedAt in UTC, so after 19:00 Winnipeg
+// the struct's AsOf carries tomorrow's date. The Coach and brief send it as local
+// time (secretary asOf), so the test checks that sent form and keeps the raw
+// instant out of the date scan. The clock is pinned, at noon and at 23:30, so the
+// result never depends on the hour the suite runs.
 func TestEstimateCoachAndBriefGetAggregatesOnly(t *testing.T) {
-	h, _ := diaryHandlerWithSyncedDay(t)
+	for _, hm := range [][2]int{{12, 0}, {23, 30}} {
+		t.Run(fmt.Sprintf("%02d%02d", hm[0], hm[1]), func(t *testing.T) { estimateAggregatesOnly(t, hm[0], hm[1]) })
+	}
+}
+
+// The date scan itself: a seeded extra date is found, the day itself is not.
+func TestEstimateDateScanCatchesAPlantedDate(t *testing.T) {
+	if !leakedDate(`{"x":"2031-02-03"}`, "2026-11-29") || !leakedDate(`{"x":"2026-11-30T04:19"}`, "2026-11-29") {
+		t.Error("planted date not caught")
+	}
+	if leakedDate(`{"x":"2026-11-29T23:30"}`, "2026-11-29") {
+		t.Error("the day itself flagged")
+	}
+}
+
+func leakedDate(s, day string) bool {
+	return regexp.MustCompile(`20\d\d-\d\d-\d\d`).MatchString(strings.ReplaceAll(s, day, ""))
+}
+
+func estimateAggregatesOnly(t *testing.T, hour, minute int) {
+	h, date := diaryHandlerWithSyncedDay(t)
+	loc := h.Service.Location()
+	day, _ := time.ParseInLocation("2006-01-02", date, loc)
+	now := time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, loc)
+	h.Service.Clock = clock.Clock{Now: func() time.Time { return now }, Loc: loc}
+	if _, err := h.Service.SyncHealth(models.HealthSyncRequest{Date: date, Source: "apple_shortcuts", HealthMetrics: models.HealthMetrics{
+		DietaryCalories: viewFloat(1800), ProteinG: viewFloat(90), StepsWatch: viewInt(900), ActiveEnergyKcal: viewFloat(300), RestingEnergyKcal: viewFloat(1700)}}); err != nil {
+		t.Fatal(err)
+	}
 	addTestOats(t, h, "a", viewFloat(13), 40)
 
 	none := coachToday(HealthData{Today: estTodayView(t, h)})["calories_kcal"].(map[string]any)
@@ -178,8 +214,13 @@ func TestEstimateCoachAndBriefGetAggregatesOnly(t *testing.T) {
 	if !reflect.DeepEqual(keysOf(cal), baseline) {
 		t.Fatalf("other calories keys moved: %v", keysOf(cal))
 	}
-	raw, _ := json.Marshal(all)
 	bb, _ := briefOf(t, h).BriefHealth()
+	// What is sent shows the sync as local time (secretary asOf); it must be the day itself.
+	if sent := bb.AsOf.In(loc).Format("2006-01-02"); sent != view.Date {
+		t.Errorf("brief as_of date %s, want %s", sent, view.Date)
+	}
+	bb.AsOf = time.Time{} // the raw UTC instant is not what is sent
+	raw, _ := json.Marshal(all)
 	rawBrief, _ := json.Marshal(bb)
 	for _, s := range []string{string(raw), string(rawBrief)} {
 		for _, bad := range []string{"Test stew", "photo", "base64", "nonce", "ai_est_"} {
@@ -187,7 +228,7 @@ func TestEstimateCoachAndBriefGetAggregatesOnly(t *testing.T) {
 				t.Errorf("%q leaked into context", bad)
 			}
 		}
-		if regexp.MustCompile(`20\d\d-\d\d-\d\d`).MatchString(strings.ReplaceAll(s, view.Date, "")) {
+		if leakedDate(s, view.Date) {
 			t.Error("a date leaked into context besides the day itself")
 		}
 	}
