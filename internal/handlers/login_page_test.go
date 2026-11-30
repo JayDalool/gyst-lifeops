@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -14,11 +15,12 @@ import (
 // GYST-188 (spec a3): the rebuilt sign-in page. Every value is fictional.
 
 var (
-	bannerRE   = regexp.MustCompile(`(?s)\s*<div class="gyst-banner".*?</div>`)
-	invalidRE  = regexp.MustCompile(` aria-invalid="true"`)
-	mainTagRE  = regexp.MustCompile(`<main[ >]`)
-	onAttrRE   = regexp.MustCompile(`(?i)\son[a-z]+\s*=`)
-	scriptTags = regexp.MustCompile(`(?i)<script[^>]*>`)
+	passwordInputRE = regexp.MustCompile(`(?s)<input[^>]*type="password"[^>]*>`)
+	bannerRE        = regexp.MustCompile(`(?s)\s*<div class="gyst-banner".*?</div>`)
+	invalidRE       = regexp.MustCompile(` aria-invalid="true"`)
+	mainTagRE       = regexp.MustCompile(`<main[ >]`)
+	onAttrRE        = regexp.MustCompile(`(?i)\son[a-z]+\s*=`)
+	scriptTags      = regexp.MustCompile(`(?i)<script[^>]*>`)
 )
 
 func loginGet(h *Handler, query string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -45,7 +47,7 @@ func TestLoginPageFollowsTheThemeAndHasNoInlineScript(t *testing.T) {
 		`<script defer src="/static/js/signin.js?v=signin-1"></script>`,
 		`<h1 class="gyst-signin-title">Sign in</h1>`,
 		`<p class="gyst-signin-brand">GYST</p>`,
-		`<input class="gyst-signin-input" id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="go" required autofocus>`,
+		`<input class="gyst-signin-input" id="password" name="password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" required autofocus>`,
 		`<button class="gyst-signin-submit" type="submit">Sign in</button>`,
 		`data-signin-show aria-pressed="false" aria-label="Show password" hidden>`,
 	} {
@@ -81,6 +83,26 @@ func TestLoginPageFollowsTheThemeAndHasNoInlineScript(t *testing.T) {
 	}
 	if strings.Contains(body, "aria-describedby") || strings.Contains(body, "aria-invalid") {
 		t.Error("the empty state has no description or invalid mark")
+	}
+}
+
+// GYST-188: the show button turns the field into plain text, so on iOS and Android it must not
+// autocorrect, autocapitalise or spell-check (and so leak) the password. Applies to every password input.
+func TestLoginPasswordInputsAreNotCorrectedOrSpellChecked(t *testing.T) {
+	b, err := os.ReadFile("../../web/templates/login.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := passwordInputRE.FindAllString(string(b), -1)
+	if len(inputs) == 0 {
+		t.Fatal("no password input found in login.html")
+	}
+	for _, in := range inputs {
+		for _, want := range []string{`spellcheck="false"`, `autocapitalize="off"`, `autocorrect="off"`} {
+			if !strings.Contains(in, want) {
+				t.Errorf("password input lacks %s: %s", want, in)
+			}
+		}
 	}
 }
 

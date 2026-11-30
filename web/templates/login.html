@@ -38,7 +38,7 @@
       <div class="gyst-signin-field">
         <label class="gyst-signin-label" for="password">Password</label>
         <div class="gyst-signin-row">
-          <input class="gyst-signin-input" id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="go" required autofocus{{if .Error}} aria-describedby="login-error"{{end}}{{if eq .Kind "wrong"}} aria-invalid="true"{{end}}>
+          <input class="gyst-signin-input" id="password" name="password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" required autofocus{{if .Error}} aria-describedby="login-error"{{end}}{{if eq .Kind "wrong"}} aria-invalid="true"{{end}}>
           <button class="gyst-signin-show" type="button" data-signin-show aria-pressed="false" aria-label="Show password" hidden>
             <svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-eye"/></svg>
           </button>
