@@ -319,7 +319,7 @@ func briefHealth(h HealthBrief, ok, today bool, asOf func(time.Time) any) json.R
 	food := map[string]any{"eaten": h.FoodEatenKcal, "target": h.FoodTargetKcal, "left": h.FoodBudgetLeftKcal, "over_by": h.FoodOverBudgetByKcal}
 	if h.FoodAIEstimatedItems != nil && *h.FoodAIEstimatedItems > 0 {
 		food["ai_estimated"] = map[string]any{"items": *h.FoodAIEstimatedItems, "kcal": h.FoodAIEstimatedKcal, "protein_g": h.FoodAIEstimatedProteinG,
-			"note": "eaten and balance include AI photo estimates; approximate"}
+			"note": "eaten, left, over_by, protein and balance include AI photo estimates; call them an AI estimate, approximate"}
 	}
 	return mustJSON(map[string]any{
 		"as_of": asOf(h.AsOf), "stale": h.Stale || h.AsOf.IsZero(), "available": true,

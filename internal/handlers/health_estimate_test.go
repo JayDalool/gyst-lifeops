@@ -395,3 +395,44 @@ func mustChecklist(t *testing.T, h *Handler) map[string]any {
 	}
 	return out.(map[string]any)
 }
+
+// GYST-180 IN-1: with kcal and protein typed over and carbs and fat left as the
+// AI's, the Coach's aggregate still counts the item but has no kcal or protein.
+// The macro totals must then be named in its note, or the Coach would read
+// carbs and fat as measured.
+func TestEstimateCoachNoteNamesMacrosWhenOnlyCarbsAndFatAreEstimated(t *testing.T) {
+	h, _ := diaryHandlerWithSyncedDay(t)
+	est := &models.Nutrients{Kcal: estCP(200), ProteinG: estCP(10), CarbsG: estCP(20), FatG: estCP(5)}
+	edited := models.Nutrients{Kcal: estCP(250), ProteinG: estCP(12), CarbsG: estCP(20), FatG: estCP(5)}
+	if _, err := h.Service.AddCameraMeal(context.Background(), services.DiaryActor{}, services.CameraMeal{IdempotencyKey: strings.Repeat("f", 32), MealSlot: "dinner",
+		Items: []services.CameraItem{{Name: "Test stew", Grams: 100, AIEstGrams: estCP(100), AIEstNutrients: est, Nutrients: edited}}}); err != nil {
+		t.Fatal(err)
+	}
+	cal := coachToday(HealthData{Today: estTodayView(t, h)})["calories_kcal"].(map[string]any)
+	ai, ok := cal["ai_estimated"].(map[string]any)
+	if !ok || ai["items"] != 1 || ai["kcal"] != nil || ai["protein_g"] != nil {
+		t.Fatalf("ai_estimated: %v", cal["ai_estimated"])
+	}
+	note, _ := ai["note"].(string)
+	for _, w := range []string{"carbs", "fat", "protein", "macros", "AI estimate"} {
+		if !strings.Contains(note, w) {
+			t.Errorf("note %q does not name %q", note, w)
+		}
+	}
+}
+
+// GYST-180 IN-2: the Coach is told to say "AI estimate" with any figure that
+// ai_estimated covers, and the Secretary's tool text and brief note say the same.
+func TestCoachPromptAndSecretaryTextsSayAIEstimate(t *testing.T) {
+	p := coachSystemPrompt(nil, map[string]any{})
+	for _, w := range []string{"ai_estimated", `say "AI estimate"`, "budget", "macro", "checklist protein"} {
+		if !strings.Contains(p, w) {
+			t.Errorf("system prompt lacks %q", w)
+		}
+	}
+	for _, n := range []string{aiEstimatedCoachNote, aiChecklistCoachNote} {
+		if !strings.Contains(n, "an AI estimate") {
+			t.Errorf("note %q lacks the words AI estimate", n)
+		}
+	}
+}

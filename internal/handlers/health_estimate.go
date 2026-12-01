@@ -88,8 +88,8 @@ func (e HealthEstimateView) aiEstimated(note string) map[string]any {
 
 // aiChecklistCoachNote is the note of the checklist tool's ai_estimated: its
 // measured protein row includes AI estimates.
-const aiChecklistCoachNote = "The protein value in this checklist includes AI estimates from meal photos; treat it as approximate, not measured."
+const aiChecklistCoachNote = "The protein value in this checklist includes AI estimates from meal photos; treat it as approximate, not measured, and call it an AI estimate."
 
 // aiEstimatedCoachNote tells the model how to treat the numbers. The totals it
 // sends (eaten, budget, energy balance) all use the same intake.
-const aiEstimatedCoachNote = "These totals include AI estimates from meal photos; treat as approximate, not measured. energy_balance_so_far and budget use the same total."
+const aiEstimatedCoachNote = "These totals include AI estimates from meal photos: eaten calories, the budget, energy_balance_so_far and the carbs, fat and protein totals in macros. items counts the estimated foods even when kcal or protein_g here is null. Treat all of them as approximate, not measured, and call them an AI estimate."
