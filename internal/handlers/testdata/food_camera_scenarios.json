@@ -702,5 +702,220 @@
    ],
    "portion": 1
   }
+ },
+ {
+  "id": "partial_protein",
+  "note": "IN-A: two-decimal grams, protein typed over, the other three stay the AI s",
+  "eg": 50,
+  "est": {
+   "kcal": 240.0,
+   "protein_g": 11.9,
+   "carbs_g": 15.3,
+   "fat_g": 16.4
+  },
+  "ops": [
+   [
+    "g",
+    "104.44"
+   ],
+   [
+    "type",
+    "protein_g",
+    "1"
+   ]
+  ],
+  "want": {
+   "grams": 104.44,
+   "kcal": 501.3,
+   "protein_g": 1,
+   "carbs_g": 32.0,
+   "fat_g": 34.3,
+   "label": [
+    true,
+    false,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "partial_kcal",
+  "note": "IN-A: two-decimal grams, kcal typed over, the other three stay the AI s",
+  "eg": 50,
+  "est": {
+   "kcal": 240.0,
+   "protein_g": 11.9,
+   "carbs_g": 15.3,
+   "fat_g": 16.4
+  },
+  "ops": [
+   [
+    "g",
+    "104.44"
+   ],
+   [
+    "type",
+    "kcal",
+    "7"
+   ]
+  ],
+  "want": {
+   "grams": 104.44,
+   "kcal": 7,
+   "protein_g": 24.9,
+   "carbs_g": 32.0,
+   "fat_g": 34.3,
+   "label": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "cleared_g",
+  "note": "IN-B: carbs cleared, grams typed: carbs stay empty (NULL is not 0)",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "type",
+    "carbs_g",
+    ""
+   ],
+   [
+    "g",
+    "150"
+   ]
+  ],
+  "want": {
+   "grams": 150,
+   "kcal": 50.0,
+   "protein_g": 5.0,
+   "carbs_g": null,
+   "fat_g": 2.5,
+   "label": [
+    true,
+    true,
+    false,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "cleared_gc",
+  "note": "IN-B: carbs cleared, grams committed",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "type",
+    "carbs_g",
+    ""
+   ],
+   [
+    "gc",
+    "150"
+   ]
+  ],
+  "want": {
+   "grams": 150,
+   "kcal": 50.0,
+   "protein_g": 5.0,
+   "carbs_g": null,
+   "fat_g": 2.5,
+   "label": [
+    true,
+    true,
+    false,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "cleared_step",
+  "note": "IN-B: carbs cleared, +10 g step",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "type",
+    "carbs_g",
+    ""
+   ],
+   [
+    "step"
+   ]
+  ],
+  "want": {
+   "grams": 310,
+   "kcal": 103.3,
+   "protein_g": 10.3,
+   "carbs_g": null,
+   "fat_g": 5.2,
+   "label": [
+    true,
+    true,
+    false,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "cleared_slider",
+  "note": "IN-B: carbs cleared, slider x1.25",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "type",
+    "carbs_g",
+    ""
+   ],
+   [
+    "x",
+    "1.25"
+   ]
+  ],
+  "want": {
+   "grams": 375,
+   "kcal": 125.0,
+   "protein_g": 12.5,
+   "carbs_g": null,
+   "fat_g": 6.3,
+   "label": [
+    true,
+    true,
+    false,
+    true
+   ],
+   "portion": 1.25
+  }
  }
 ]

@@ -20,13 +20,14 @@ import (
 // check would have let a wrong fix through.
 
 type scenarioWant struct {
-	Grams    float64 `json:"grams"`
-	Kcal     float64 `json:"kcal"`
-	ProteinG float64 `json:"protein_g"`
-	CarbsG   float64 `json:"carbs_g"`
-	FatG     float64 `json:"fat_g"`
-	Label    []bool  `json:"label"` // kcal, protein, carbs, fat: still the AI's after the save
-	Portion  float64 `json:"portion"`
+	Grams float64 `json:"grams"`
+	// null in the file: the owner cleared the field, so NULL is posted and stored, never 0.
+	Kcal     *float64 `json:"kcal"`
+	ProteinG *float64 `json:"protein_g"`
+	CarbsG   *float64 `json:"carbs_g"`
+	FatG     *float64 `json:"fat_g"`
+	Label    []bool   `json:"label"` // kcal, protein, carbs, fat: still the AI's after the save
+	Portion  float64  `json:"portion"`
 }
 
 type scenario struct {
@@ -122,12 +123,26 @@ func TestCameraScenariosPostAndLabelThroughConfirm(t *testing.T) {
 		if math.Abs(p.Portion-w.Portion) > 1e-9 {
 			t.Errorf("%s: portion %v, want %v", s.ID, p.Portion, w.Portion)
 		}
-		for k, want := range map[string]float64{"kcal": w.Kcal, "protein_g": w.ProteinG, "carbs_g": w.CarbsG, "fat_g": w.FatG} {
-			if v := postedNum(t, s.ID, p.Item, k); math.Abs(v-want) > 1e-9 {
-				t.Errorf("%s (%s): posted %s = %v, want %v", s.ID, s.Note, k, v, want)
+		for k, want := range map[string]*float64{"kcal": w.Kcal, "protein_g": w.ProteinG, "carbs_g": w.CarbsG, "fat_g": w.FatG} {
+			if want == nil {
+				if v, ok := p.Item[k]; !ok || v != nil {
+					t.Errorf("%s (%s): posted %s = %v, want null", s.ID, s.Note, k, v)
+				}
+				continue
+			}
+			if v := postedNum(t, s.ID, p.Item, k); math.Abs(v-*want) > 1e-9 {
+				t.Errorf("%s (%s): posted %s = %v, want %v", s.ID, s.Note, k, v, *want)
 			}
 		}
 		it := confirmStored(t, s.ID, s.Eg, s.Est, p)
+		for _, c := range []struct {
+			name         string
+			want, stored *float64
+		}{{"kcal", w.Kcal, it.Kcal}, {"protein_g", w.ProteinG, it.ProteinG}, {"carbs_g", w.CarbsG, it.CarbsG}, {"fat_g", w.FatG, it.FatG}} {
+			if (c.want == nil) != (c.stored == nil) {
+				t.Errorf("%s (%s): stored %s NULL = %v, want %v", s.ID, s.Note, c.name, c.stored == nil, c.want == nil)
+			}
+		}
 		lab := it.Estimated()
 		have := []bool{lab.Kcal, lab.ProteinG, lab.CarbsG, lab.FatG}
 		for i, name := range []string{"kcal", "protein_g", "carbs_g", "fat_g"} {
