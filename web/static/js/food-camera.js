@@ -184,8 +184,13 @@
     var base = null;               // grams at x1
     var ratio = {};                // free-form: nutrient per gram when last set
     // GYST-180: the AI's own nutrition for this food at `est` grams, only for a
-    // food with no database match. aiKeys marks the fields still showing it;
-    // typing in a field hands that field to the owner for good.
+    // food with no database match. aiKeys marks the fields still showing it.
+    // Typing in a field hands it to the owner, except that a field which shows
+    // the estimate for the grams (typed back, or kept through blank grams) and
+    // has no per-gram ratio follows the estimate again: when the grams are
+    // committed, before a step or the slider moves them (followEstimateAgain),
+    // and when the text equals the estimate as it is typed. Without that an AI
+    // number the owner re-entered would be saved as theirs (RULES 3.2, GYST-180).
     var aiEst = !match && est != null && it && it.est_nutrition ? it.est_nutrition : null;
     var aiKeys = {};
     if (aiEst) AI_FIELDS.forEach(function (k) { if (aiEst[k] != null) aiKeys[k] = true; });
@@ -246,8 +251,10 @@
         FIELDS.forEach(function (f) {
           var x = field(f[1], f[0], 'num');
           nut[f[0]] = x.input;
-          // The owner's typing is never rewritten: only the ratio is noted, and
-          // the other fields move when the grams or the portion change.
+          // A number the owner types is never rewritten while they type: its
+          // ratio is noted and the field moves with the grams. The one exception
+          // is text that equals the estimate for these grams, which goes back to
+          // following the estimate (below).
           x.input.addEventListener('input', function () {
             // GYST-180 TR1: text equal to the number shown for these grams is the
             // AI's again (a value typed back), so it keeps following the estimate
@@ -286,8 +293,22 @@
     }
     // captureNow fixes a ratio for nutrients typed before any grams, at the
     // grams as they stand now (before a step or the slider moves them).
+    // followEstimateAgain: a field with no ratio that shows the estimate for the
+    // grams as they stand is the AI's again (the owner cleared the grams, typed
+    // the same number, put the grams back). Never a field that has a ratio: that
+    // is the owner's own per-gram number, even if it equals the estimate here.
+    // Called only when the grams are committed or a step or the slider is about
+    // to move them, never per keystroke of the grams, which cannot tell typing
+    // through from typing back (GYST-180, review of GYST-195 B3).
+    function followEstimateAgain() {
+      if (match || aiEst == null) return;
+      AI_FIELDS.forEach(function (k) {
+        if (!aiKeys[k] && ratio[k] == null && aiField(k)) aiKeys[k] = true;
+      });
+    }
     function captureNow() {
       if (match) return;
+      followEstimateAgain();
       var texts = {};
       // A field still showing the AI estimate follows the estimate, not a ratio.
       FIELDS.forEach(function (f) { if (!aiKeys[f[0]]) texts[f[0]] = nut[f[0]].value; });
@@ -373,6 +394,8 @@
     function typed(g) { base = g > 0 ? g / portion : null; }
 
     gi.addEventListener('input', function () { typed(gramsNow()); refresh(false); });
+    // Grams committed (the field is left): the same rule as before a step.
+    gi.addEventListener('change', function () { followEstimateAgain(); refresh(true); });
     gi.addEventListener('keydown', function (ev) {
       if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
       ev.preventDefault();
