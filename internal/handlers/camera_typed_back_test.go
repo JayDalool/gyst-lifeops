@@ -68,7 +68,7 @@ func TestCameraTypedBackAINumberKeepsItsLabel(t *testing.T) {
 		// stored, not from the posted numbers.
 		stored := confirmStored(t, c.name, c.estG, c.est, scriptPost{Item: g.Item, Portion: 1})
 		if held := stored.Estimated().Kcal; held != c.labelled {
-			t.Errorf("%s: stored kcal %v labelled as the AI's = %v, want %v", c.name, stored.Kcal, held, c.labelled)
+			t.Errorf("%s: stored kcal labelled as the AI's = %v, want %v", c.name, held, c.labelled)
 		}
 		if // The meal total counts the kcal as the AI's only while it is (the
 		// other three values stay the AI's here, so the share is a number or null).

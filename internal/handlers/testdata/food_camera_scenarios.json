@@ -219,7 +219,7 @@
  },
  {
   "id": "slider_out",
-  "note": "B2: slider left at x1.35",
+  "note": "B2: slider left at x2 (typed-back 33.3 must not become a ratio: 66.6)",
   "eg": 300,
   "est": {
    "kcal": 100,
@@ -238,22 +238,22 @@
    ],
    [
     "x",
-    "1.35"
+    "2"
    ]
   ],
   "want": {
-   "grams": 135,
-   "kcal": 45,
-   "protein_g": 4.5,
-   "carbs_g": 9,
-   "fat_g": 2.3,
+   "grams": 200,
+   "kcal": 66.7,
+   "protein_g": 6.7,
+   "carbs_g": 13.3,
+   "fat_g": 3.3,
    "label": [
     true,
     true,
     true,
     true
    ],
-   "portion": 1.35
+   "portion": 2
   }
  },
  {
