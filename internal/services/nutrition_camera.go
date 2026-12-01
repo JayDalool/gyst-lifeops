@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"log/slog"
 	"math"
 	"strconv"
 	"strings"
@@ -31,13 +30,7 @@ type CameraItem struct {
 	// per nonce; nil until the photo AI supplies any (GYST-180). Never from the
 	// browser.
 	AIEstNutrients *models.Nutrients
-	// AIEstNutGrams is the amount AIEstNutrients is for when it differs from
-	// AIEstGrams (a described food has nutrition but no photo gram estimate).
-	AIEstNutGrams *float64
-	Nutrients     models.Nutrients
-	// SaveFood asks to keep this free-form food in the catalogue (provider
-	// "user", per 100 g) so it can be found and matched again.
-	SaveFood bool
+	Nutrients      models.Nutrients
 	// FoodID/FoodVersion/NutritionProv are set only when the values are the
 	// untouched data of that catalogue row; otherwise the item is Jay's own.
 	FoodID, FoodVersion *int64
@@ -145,7 +138,6 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 		return DiaryResult{}, healthInvalid("portion must be between x0.5 and x2 in 5% steps")
 	}
 	rows := make([]repository.DiaryItemInsert, 0, len(in.Items))
-	var saves []models.NutritionFood
 	for _, it := range in.Items {
 		name := strings.Join(strings.Fields(it.Name), " ")
 		if name == "" || utf8.RuneCountInString(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
@@ -177,26 +169,19 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 			if portion == 1 && round1(est) == round1(grams) {
 				row.QuantityProvenance = "ai_estimate"
 			}
-		}
-		nutBase := 0.0
-		if e := it.AIEstGrams; e != nil && !math.IsNaN(*e) && *e > 0 && *e <= diaryMaxAmount {
-			nutBase = *e
-		}
-		if e := it.AIEstNutGrams; e != nil && !math.IsNaN(*e) && *e > 0 && *e <= diaryMaxAmount {
-			nutBase = *e
-		}
-		if n := it.AIEstNutrients; n != nil && n.Any() && nutBase > 0 && checkScaled(*n, nil) == nil {
-			row.AIEst = n // kept as the AI gave them, whatever Jay does next
-			if !matched {
-				// Unedited AI nutrition stays "ai_estimate", stored as the
-				// server's own scaling. "Unedited" means exactly the value
-				// the review displayed (the estimate at the posted grams,
-				// to 0.1): any difference, even 0.1, is Jay's entry and is
-				// kept as posted (docs/RULES.md 3.2).
-				shown := RoundNutrients(CameraScale(*n, it.Grams, nutBase))
-				if nutrientsEqual(it.Nutrients, shown) {
-					row.Nutrients = RoundNutrients(CameraScale(*n, grams, nutBase))
-					row.NutritionProv = "ai_estimate"
+			if n := it.AIEstNutrients; n != nil && n.Any() && est > 0 && checkScaled(*n, nil) == nil {
+				row.AIEst = n // kept as the AI gave them, whatever Jay does next
+				if !matched {
+					// Unedited AI nutrition stays "ai_estimate", stored as the
+					// server's own scaling. "Unedited" means exactly the value
+					// the review displayed (the estimate at the posted grams,
+					// to 0.1): any difference, even 0.1, is Jay's entry and is
+					// kept as posted (docs/RULES.md 3.2).
+					shown := RoundNutrients(CameraScale(*n, it.Grams, est))
+					if nutrientsEqual(it.Nutrients, shown) {
+						row.Nutrients = RoundNutrients(CameraScale(*n, grams, est))
+						row.NutritionProv = "ai_estimate"
+					}
 				}
 			}
 		}
@@ -204,18 +189,6 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 		// the table's CHECKs, so a value that crossed them is the review's 400.
 		if err := checkScaled(row.Nutrients, row.Grams); err != nil {
 			return DiaryResult{}, err
-		}
-		if it.SaveFood && !matched && row.Nutrients.Any() && grams > 0 {
-			per := RoundNutrients(CameraScale(row.Nutrients, 100, grams))
-			if checkScaled(per, nil) == nil {
-				norm := NormalizeFoodName(name)
-				prov := "user"
-				if row.NutritionProv == "ai_estimate" {
-					prov = "ai_estimate"
-				}
-				saves = append(saves, models.NutritionFood{Provider: "user", ProviderID: "photo:" + norm, Name: name,
-					NormalizedName: norm, Basis: "per_100g", Nutrients: per, DataProvenance: prov})
-			}
 		}
 		rows = append(rows, row)
 	}
@@ -229,15 +202,6 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 		return DiaryResult{}, err
 	}
 	res := DiaryResult{MealID: mealID, Created: created}
-	if created {
-		// Saved foods are a convenience after the meal is safely stored, so a
-		// failure here never undoes or repeats the meal.
-		for _, f := range saves {
-			if _, err := s.Repo.UpsertNutritionFoodVersion(ctx, f, clock.FormatInstant(s.Now())); err != nil {
-				slog.Error("saving camera food failed")
-			}
-		}
-	}
 	if len(ids) > 0 {
 		res.ItemID = ids[0]
 	}

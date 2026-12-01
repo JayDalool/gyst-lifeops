@@ -206,32 +206,6 @@
     gramsWrap.appendChild(step);
 
     var macroBox = el('div', 'hv3-cam-macrobox');
-    // AI macros (per the estimated grams) are offered only with no database match.
-    var aiM = it && it.ai_macros && est > 0 ? it.ai_macros : null;
-    var nutMode = 'own';           // 'ai' while the fields hold the AI's untouched estimate
-    var srcBar = el('div', 'hv3-cam-src');
-    srcBar.setAttribute('role', 'group');
-    srcBar.setAttribute('aria-label', 'Nutrition source');
-    var srcAi = el('button', 'hv3-btn small secondary', 'AI estimate');
-    var srcOwn = el('button', 'hv3-btn small secondary', 'Enter my own');
-    srcAi.type = 'button'; srcOwn.type = 'button';
-    srcBar.appendChild(srcAi); srcBar.appendChild(srcOwn);
-    function setSource(mode, quiet) {
-      nutMode = mode;
-      srcAi.setAttribute('aria-pressed', mode === 'ai' ? 'true' : 'false');
-      srcOwn.setAttribute('aria-pressed', mode === 'own' ? 'true' : 'false');
-      if (match) return;
-      ratio = {};
-      FIELDS.forEach(function (f) {
-        var k = f[0];
-        if (mode === 'ai' && aiM && aiM[k] != null) ratio[k] = aiM[k] / est;
-        else nut[k].value = '';
-      });
-      followGrams(); refreshTags(); updateTotal();
-      if (!quiet) announce(mode === 'ai' ? 'Using the AI estimate' : 'Enter your own values');
-    }
-    srcAi.addEventListener('click', function () { setSource('ai'); });
-    srcOwn.addEventListener('click', function () { setSource('own'); });
     var nut = {};
     var dl = null, dd = {};
 
@@ -268,7 +242,6 @@
           // The owner's typing is never rewritten: only the ratio is noted, and
           // the other fields move when the grams or the portion change.
           x.input.addEventListener('input', function () {
-            if (nutMode === 'ai') { nutMode = 'own'; srcAi.setAttribute('aria-pressed', 'false'); srcOwn.setAttribute('aria-pressed', 'true'); }
             var r = M.typedRatio(x.input.value, gramsNow());
             if (r != null) ratio[f[0]] = r; else delete ratio[f[0]];
             refreshTags(); updateTotal();
@@ -318,7 +291,7 @@
       else if (est != null && portion === 1 && g === round1(est)) tags.appendChild(tag('AI estimate'));
       else tags.appendChild(tag('You confirmed grams'));
       if (match) tags.appendChild(tag('Nutrition from ' + match.source + ': ' + match.name));
-      else if (FIELDS.some(function (f) { return nut[f[0]].value !== ''; })) tags.appendChild(tag(nutMode === 'ai' ? 'Nutrition: AI estimate' : 'Nutrition: yours'));
+      else if (FIELDS.some(function (f) { return nut[f[0]].value !== ''; })) tags.appendChild(tag('Nutrition: yours'));
       else tags.appendChild(tag('No nutrition yet', true));
     }
     function updateSteppers() {
@@ -373,45 +346,6 @@
     more.addEventListener('click', function () { nudge(STEP); });
     name.input.addEventListener('input', relabel);
 
-    // Notes for the AI (uncertain foods) and "save to my foods": free-form rows only.
-    var extra = el('div', 'hv3-cam-extra');
-    var nl = el('label', 'wide');
-    nl.appendChild(el('span', '', 'Describe it (optional)'));
-    var notes = document.createElement('textarea');
-    notes.name = 'notes'; notes.rows = 2; notes.maxLength = 500;
-    nl.appendChild(notes);
-    var ask = el('button', 'hv3-btn small secondary', 'Estimate with AI'); ask.type = 'button';
-    var saveL = el('label', 'hv3-cam-save');
-    var save = document.createElement('input'); save.type = 'checkbox'; save.name = 'save_food';
-    saveL.appendChild(save); saveL.appendChild(el('span', '', ' Save to my foods'));
-    var aiBits = el('div', 'hv3-cam-extra');
-    aiBits.appendChild(nl); aiBits.appendChild(ask);
-    extra.appendChild(aiBits); extra.appendChild(saveL);
-    ask.addEventListener('click', function () {
-      var g = gramsNow();
-      if (!(g > 0)) { announce('Enter grams first'); gi.focus(); return; }
-      ask.disabled = true; announce('Asking the AI…');
-      fetch('/health/nutrition/photo/describe', {
-        method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: name.input.value.trim(), notes: notes.value.trim(), grams: g, nonce: nonce, idx: li._idx})
-      }).then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (d) {
-          if (!res.ok) throw new Error(d.error || 'The AI could not estimate this. Enter the values yourself.');
-          return d;
-        });
-      }).then(function (d) {
-        nutMode = 'ai'; srcAi.setAttribute('aria-pressed', 'true'); srcOwn.setAttribute('aria-pressed', 'false');
-        ratio = {};
-        FIELDS.forEach(function (f) {
-          var v = d[f[0]];
-          nut[f[0]].value = v == null ? '' : num(round1(v));
-          var r = M.typedRatio(nut[f[0]].value, g);
-          if (r != null) ratio[f[0]] = r;
-        });
-        refreshTags(); updateTotal(); announce('AI estimate filled in. Check the values.');
-      }).catch(function (e) { announce(e.message); setError(e.message); })
-        .then(function () { ask.disabled = false; });
-    });
     var actions = el('div', 'hv3-cam-actions');
     var swapBtn = el('button', 'hv3-btn small secondary', 'Swap food');
     swapBtn.type = 'button'; swapBtn.appendChild(el('span', 'hv3-sr', ' '));
@@ -432,27 +366,23 @@
     // swapTo replaces the food, keeping the grams and the photo item (idx), so
     // the AI's own grams estimate stays attached to this row.
     li._swapTo = function (m) {
-      match = m; ratio = {}; srcBar.hidden = true; extra.hidden = true;
+      match = m; ratio = {};
       name.input.value = m.name;
       buildMacros(); relabel(); refresh(true);
       announce('Swapped to ' + m.name);
     };
     li._read = function () {
-      var out = {idx: li._idx, food_ref: match ? match.food_ref : '', name: name.input.value.trim(), grams: parseNum(gi.value), save_food: !match && save.checked};
+      var out = {idx: li._idx, food_ref: match ? match.food_ref : '', name: name.input.value.trim(), grams: parseNum(gi.value)};
       FIELDS.forEach(function (f) { var v = macroVal(f[0]); out[f[0]] = v; });
       return out;
     };
     li._focus = function () { gi.focus(); };
 
-    li.appendChild(tags); li.appendChild(grid); li.appendChild(gramsWrap); li.appendChild(srcBar); li.appendChild(macroBox); li.appendChild(extra); li.appendChild(actions);
+    li.appendChild(tags); li.appendChild(grid); li.appendChild(gramsWrap); li.appendChild(macroBox); li.appendChild(actions);
     gi.value = it && it.ask_grams ? '' : num(est);
     base = gramsNow() > 0 ? gramsNow() / portion : null;
     if (base != null && portion !== 1) { gi.value = num(round1(base * portion)); }
     buildMacros(); relabel(); refresh(true);
-    srcBar.hidden = !(aiM && !match);
-    extra.hidden = !!match;
-    aiBits.hidden = li._idx == null;
-    if (aiM && !match) setSource('ai', true);
     list.appendChild(li);
     updateTotal();
     return li;
