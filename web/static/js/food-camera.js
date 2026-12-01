@@ -249,6 +249,11 @@
           // The owner's typing is never rewritten: only the ratio is noted, and
           // the other fields move when the grams or the portion change.
           x.input.addEventListener('input', function () {
+            // GYST-180 TR1: text equal to the number shown for these grams is the
+            // AI's again (a value typed back), so it keeps following the estimate
+            // instead of a ratio rounded from one-decimal text. Typing on past it
+            // hands the field to the owner at the next keystroke.
+            if (aiField(f[0])) { aiKeys[f[0]] = true; delete ratio[f[0]]; refreshTags(); updateTotal(); return; }
             delete aiKeys[f[0]];
             var r = M.typedRatio(x.input.value, gramsNow());
             if (r != null) ratio[f[0]] = r; else delete ratio[f[0]];
