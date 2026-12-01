@@ -1,0 +1,706 @@
+[
+ {
+  "id": "all4_back",
+  "note": "B2: all four typed back at 100 g, then 300 g",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "restore",
+    "kcal"
+   ],
+   [
+    "restore",
+    "protein_g"
+   ],
+   [
+    "restore",
+    "carbs_g"
+   ],
+   [
+    "restore",
+    "fat_g"
+   ],
+   [
+    "g",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "comma",
+  "note": "B2: '33,3' is the estimate typed another way",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "type",
+    "kcal",
+    "33,3"
+   ],
+   [
+    "g",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "zeros",
+  "note": "B2: '033.300' is the estimate typed another way",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "type",
+    "kcal",
+    "033.300"
+   ],
+   [
+    "g",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "spaces",
+  "note": "B2: ' 33.3 ' is the estimate typed another way",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "type",
+    "kcal",
+    " 33.3 "
+   ],
+   [
+    "g",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "slider_back",
+  "note": "B2: slider out and back",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "restore",
+    "kcal"
+   ],
+   [
+    "x",
+    "1.35"
+   ],
+   [
+    "x",
+    "0.5"
+   ],
+   [
+    "x",
+    "1"
+   ]
+  ],
+  "want": {
+   "grams": 100,
+   "kcal": 33.3,
+   "protein_g": 3.3,
+   "carbs_g": 6.7,
+   "fat_g": 1.7,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "slider_out",
+  "note": "B2: slider left at x1.35",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "restore",
+    "kcal"
+   ],
+   [
+    "x",
+    "1.35"
+   ]
+  ],
+  "want": {
+   "grams": 135,
+   "kcal": 45,
+   "protein_g": 4.5,
+   "carbs_g": 9,
+   "fat_g": 2.3,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1.35
+  }
+ },
+ {
+  "id": "own_then_back",
+  "note": "B2: an own value, then the estimate typed back",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "type",
+    "kcal",
+    "50"
+   ],
+   [
+    "type",
+    "kcal",
+    "33.3"
+   ],
+   [
+    "g",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "owner34",
+  "note": "B2: the owner 34 at 100 g, grams typed 3, 30, 300",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "type",
+    "kcal",
+    "34"
+   ],
+   [
+    "gkeys",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 102,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "owner34_step",
+  "note": "B2: same with a step at 3 g (shows 1 = the estimate at 3 g, but has a ratio)",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "type",
+    "kcal",
+    "34"
+   ],
+   [
+    "g",
+    "3"
+   ],
+   [
+    "step"
+   ],
+   [
+    "g",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 102,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "owner34_commit",
+  "note": "item 2: same with the grams committed at 3 g",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "type",
+    "kcal",
+    "34"
+   ],
+   [
+    "gc",
+    "3"
+   ],
+   [
+    "g",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 102,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "own_blank_3",
+  "note": "B2: own 1 typed on blank grams equals the estimate at 3 g, stays theirs",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    ""
+   ],
+   [
+    "type",
+    "kcal",
+    "1"
+   ],
+   [
+    "gkeys",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 1,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "own_blank_30",
+  "note": "B2: own 10 typed on blank grams equals the estimate at 30 g, stays theirs",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    ""
+   ],
+   [
+    "type",
+    "kcal",
+    "10"
+   ],
+   [
+    "gkeys",
+    "300"
+   ]
+  ],
+  "want": {
+   "grams": 300,
+   "kcal": 10,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5,
+   "label": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "b3_slider",
+  "note": "B3: blank grams, 33.3 typed, 100 again, slider to x2",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "g",
+    ""
+   ],
+   [
+    "type",
+    "kcal",
+    "33.3"
+   ],
+   [
+    "g",
+    "100"
+   ],
+   [
+    "x",
+    "2"
+   ]
+  ],
+  "want": {
+   "grams": 200,
+   "kcal": 66.7,
+   "protein_g": 6.7,
+   "carbs_g": 13.3,
+   "fat_g": 3.3,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 2
+  }
+ },
+ {
+  "id": "b3_step",
+  "note": "B3: same with a step",
+  "eg": 300,
+  "est": {
+   "kcal": 100,
+   "protein_g": 10,
+   "carbs_g": 20,
+   "fat_g": 5
+  },
+  "ops": [
+   [
+    "g",
+    "100"
+   ],
+   [
+    "g",
+    ""
+   ],
+   [
+    "type",
+    "kcal",
+    "33.3"
+   ],
+   [
+    "g",
+    "100"
+   ],
+   [
+    "step"
+   ]
+  ],
+  "want": {
+   "grams": 110,
+   "kcal": 36.7,
+   "protein_g": 3.7,
+   "carbs_g": 7.3,
+   "fat_g": 1.8,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "jay_committed",
+  "note": "item 2: grams cleared, 35.4 typed, 80.5 committed, then 104.44",
+  "eg": 50,
+  "est": {
+   "kcal": 22,
+   "protein_g": 2,
+   "carbs_g": 3,
+   "fat_g": 1
+  },
+  "ops": [
+   [
+    "g",
+    "80.5"
+   ],
+   [
+    "g",
+    ""
+   ],
+   [
+    "type",
+    "kcal",
+    "35.4"
+   ],
+   [
+    "gc",
+    "80.5"
+   ],
+   [
+    "g",
+    "104.44"
+   ]
+  ],
+  "want": {
+   "grams": 104.44,
+   "kcal": 46,
+   "protein_g": 4.2,
+   "carbs_g": 6.3,
+   "fat_g": 2.1,
+   "label": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ },
+ {
+  "id": "jay_typed_through",
+  "note": "item 2 limit: grams retyped without leaving the field stay the owner s number",
+  "eg": 50,
+  "est": {
+   "kcal": 22,
+   "protein_g": 2,
+   "carbs_g": 3,
+   "fat_g": 1
+  },
+  "ops": [
+   [
+    "g",
+    "80.5"
+   ],
+   [
+    "g",
+    ""
+   ],
+   [
+    "type",
+    "kcal",
+    "35.4"
+   ],
+   [
+    "g",
+    "80.5"
+   ],
+   [
+    "g",
+    "104.44"
+   ]
+  ],
+  "want": {
+   "grams": 104.44,
+   "kcal": 35.4,
+   "protein_g": 4.2,
+   "carbs_g": 6.3,
+   "fat_g": 2.1,
+   "label": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "portion": 1
+  }
+ }
+]
