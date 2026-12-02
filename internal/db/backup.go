@@ -224,3 +224,15 @@ func verifyBackup(destination string, result *BackupResult) error {
 
 	return nil
 }
+
+// OpenReadOnly opens an existing database that can only be read: SQLite refuses
+// every write on the connection and never creates the file. `lifeops foods
+// import` uses it for its dry run, so a dry run cannot write by mistake
+// (GYST-194).
+func OpenReadOnly(path string) (*sql.DB, error) {
+	dsn, err := readOnlyDSN(path)
+	if err != nil {
+		return nil, err
+	}
+	return sql.Open("sqlite", dsn)
+}

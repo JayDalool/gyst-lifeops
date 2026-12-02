@@ -1,3 +1,4 @@
+- [ ] GYST-194 · After deploy: verified backup, dry run, then import 4 food files · https://github.com/JayDalool/gyst-lifeops/blob/master/docs/DATA_SOURCES.md
 - [ ] GYST-203 · Anthropic key on Max credits into Settings, $30 limit · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm
 - [ ] GYST-204 · Choose encrypted backup place; passphrase in password manager · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm
 - [ ] GYST-205 · Tell CTO which accounting app ZayloLabs uses · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm

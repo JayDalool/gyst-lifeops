@@ -4,3 +4,7 @@ data/*.db-wal
 backups/
 *.exe
 .env
+# GYST-194: downloaded public food datasets are never committed (docs/DATA_SOURCES.md)
+FoodData_Central_*
+surveyDownload.json
+cnf_fcen_*
