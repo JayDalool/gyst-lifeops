@@ -544,3 +544,78 @@ func TestBriefNeverSyncsCalendar(t *testing.T) {
 		t.Fatalf("%d calendar syncs, %d fetches, or tables changed", syncs.Load(), fake.Fetches())
 	}
 }
+
+// estimatedHealth is FakeHealth whose food total includes AI photo estimates
+// (GYST-180). Fictional numbers.
+type estimatedHealth struct{ secretarytest.FakeHealth }
+
+func (f estimatedHealth) BriefHealth() (secretary.HealthBrief, error) {
+	b, err := f.FakeHealth.BriefHealth()
+	items, kcal, protein := 2, "410", "21"
+	b.FoodAIEstimatedItems, b.FoodAIEstimatedKcal, b.FoodAIEstimatedProteinG = &items, &kcal, &protein
+	return b, err
+}
+
+// food.ai_estimated is present only with estimated items, holds exactly these
+// aggregate keys, and changes nothing else in food.
+func TestDayBriefFoodAIEstimatedKeys(t *testing.T) {
+	e := secretarytest.New(t)
+	plain := briefCatalogue(t, e, secretarytest.FakeHealth{}, nil)
+	_, m := build(t, plain, "today")
+	food := m["health"].(map[string]any)["food"].(map[string]any)
+	if _, ok := food["ai_estimated"]; ok {
+		t.Fatalf("ai_estimated without estimates: %v", food)
+	}
+	base := len(food)
+	est, err := secretary.New(secretary.Deps{Service: e.Svc, Health: estimatedHealth{}, Budget: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(est.Wait)
+	raw, m := build(t, est, "today")
+	food = m["health"].(map[string]any)["food"].(map[string]any)
+	ai, ok := food["ai_estimated"].(map[string]any)
+	if !ok || len(food) != base+1 {
+		t.Fatalf("food: %v", food)
+	}
+	if len(ai) != 4 || ai["items"] != float64(2) || ai["kcal"] != "410" || ai["protein_g"] != "21" || ai["note"] == "" {
+		t.Fatalf("ai_estimated: %v", ai)
+	}
+	if len(raw) > secretary.BriefBudget {
+		t.Fatalf("brief %d bytes over budget %d", len(raw), secretary.BriefBudget)
+	}
+}
+
+// GYST-180 IN-1/IN-2: the brief's note names every food figure the estimates
+// reach (eaten, left, over_by, protein, balance) and says "AI estimate".
+func TestDayBriefAIEstimatedNoteNamesTheFigures(t *testing.T) {
+	e := secretarytest.New(t)
+	est, err := secretary.New(secretary.Deps{Service: e.Svc, Health: estimatedHealth{}, Budget: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(est.Wait)
+	_, m := build(t, est, "today")
+	ai := m["health"].(map[string]any)["food"].(map[string]any)["ai_estimated"].(map[string]any)
+	note, _ := ai["note"].(string)
+	for _, w := range []string{"eaten", "left", "over_by", "protein", "balance", "AI estimate"} {
+		if !strings.Contains(note, w) {
+			t.Errorf("note %q does not name %q", note, w)
+		}
+	}
+}
+
+func TestSecretaryHealthToolTextsSayAIEstimate(t *testing.T) {
+	n := 0
+	for _, tool := range secretary.HealthTools(secretarytest.FakeHealth{}) {
+		if tool.Name == "get_health_today" || tool.Name == "get_daily_checklist" {
+			n++
+			if !strings.Contains(tool.Description, "an AI estimate") {
+				t.Errorf("%s: %q", tool.Name, tool.Description)
+			}
+		}
+	}
+	if n != 2 {
+		t.Fatalf("found %d tools", n)
+	}
+}
