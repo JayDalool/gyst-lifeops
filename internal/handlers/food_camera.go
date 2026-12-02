@@ -20,8 +20,8 @@ import (
 // AI food camera review and save (Issue #211). Analyze (food_photo.go) returns
 // what the model identified plus a one-time nonce. Nothing is saved until
 // POST /health/nutrition/photo/confirm carries that nonce with the items Jay
-// reviewed. The AI's gram estimates stay on the server, keyed by the nonce, so
-// the stored "AI estimate" cannot be edited from the browser. The nonce doubles
+// reviewed. The AI's gram and nutrition estimates stay on the server, keyed by
+// the nonce, so the stored "AI estimate" cannot be edited from the browser. The nonce doubles
 // as the meal's idempotency key.
 
 const (
@@ -42,12 +42,10 @@ type cameraNonce struct {
 	session string
 	expires time.Time
 	est     []*float64
-	// estNut is the AI's own nutrition per item (for its estimated grams),
-	// parallel to est. Nil where the AI gave none or the food matched GYST data.
+	// estNut is the AI's own nutrition per item (at est's grams), parallel to
+	// est. Set only for items with no database match (GYST-180); nil otherwise.
 	estNut []*models.Nutrients
-	// estNutG is the amount a described food's estNut entry is for.
-	estNutG []*float64
-	state   int
+	state  int
 }
 
 // cameraStore holds issued nonces in memory. The zero value is ready. A
@@ -125,26 +123,6 @@ func (c *cameraStore) claim(nonce, session string, now time.Time) (*cameraNonce,
 	return n, claimOK
 }
 
-// setDescribed keeps the AI's estimate for a food Jay described, server-side,
-// so an unedited value is saved labelled as an estimate. It reports whether
-// the nonce is fresh, his, and has that item.
-func (c *cameraStore) setDescribed(nonce, session string, idx int, n models.Nutrients, grams float64, now time.Time) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	v := c.m[nonce]
-	if v == nil || now.After(v.expires) || v.session != sessionKey(session) || v.state != nonceFresh || idx < 0 || idx >= len(v.est) {
-		return false
-	}
-	for len(v.estNut) < len(v.est) {
-		v.estNut = append(v.estNut, nil)
-	}
-	for len(v.estNutG) < len(v.est) {
-		v.estNutG = append(v.estNutG, nil)
-	}
-	v.estNut[idx], v.estNutG[idx] = &n, &grams
-	return true
-}
-
 func (c *cameraStore) finish(nonce string, saved bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -173,16 +151,6 @@ type photoReviewItem struct {
 	// AskGrams: low confidence or likely hidden. The review leaves grams
 	// blank so Jay must type a value; the estimate is still kept server-side.
 	AskGrams bool `json:"ask_grams"`
-	// AIEstMacros holds the AI's macro estimates for this item
-	AIEstMacros *photoMacroEstimate `json:"ai_macros"`
-}
-
-type photoMacroEstimate struct {
-	Kcal     *float64 `json:"kcal"`
-	ProteinG *float64 `json:"protein_g"`
-	CarbsG   *float64 `json:"carbs_g"`
-	FatG     *float64 `json:"fat_g"`
-	FiberG   *float64 `json:"fiber_g"`
 }
 
 type photoReview struct {
@@ -193,8 +161,11 @@ type photoReview struct {
 }
 
 // buildPhotoReview matches each identified name against GYST's foods and
-// issues the nonce. A name with no per-100 g match gets none: the review asks
-// Jay for the values rather than inventing them.
+// issues the nonce. A food with a per-100 g match takes the database values and
+// the AI's own macros are discarded here, so they never reach the browser or
+// the nonce (GYST-180, criterion 2). A food with no match carries the AI's
+// estimate, kept server-side beside the grams it is for, and shown labelled as
+// an AI estimate; with no estimate either, the review asks Jay for the values.
 func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoResult) photoReview {
 	out := photoReview{Items: make([]photoReviewItem, 0, len(res.Items)), Uncertainties: res.Uncertainties, Questions: res.Questions}
 	est := make([]*float64, len(res.Items))
@@ -202,25 +173,14 @@ func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoRes
 	for i, it := range res.Items {
 		est[i] = it.EstGrams
 		match := h.matchFood(r, it.Name)
-		item := photoReviewItem{
-			FoodPhotoItem: it,
-			Idx:           i,
-			Match:         match,
-			AskGrams:      it.Confidence < 0.5 || !it.Visible,
+		if match != nil || it.EstGrams == nil {
+			it.Est = nil
 		}
-		// AI macros are per the estimated grams, so they need that estimate and
-		// are offered only when GYST has no database match.
-		if match == nil && it.EstGrams != nil && *it.EstGrams > 0 && (it.EstKcal != nil || it.EstProteinG != nil || it.EstCarbsG != nil || it.EstFatG != nil || it.EstFiberG != nil) {
-			item.AIEstMacros = &photoMacroEstimate{
-				Kcal:     it.EstKcal,
-				ProteinG: it.EstProteinG,
-				CarbsG:   it.EstCarbsG,
-				FatG:     it.EstFatG,
-				FiberG:   it.EstFiberG,
-			}
-			estNut[i] = &models.Nutrients{Kcal: it.EstKcal, ProteinG: it.EstProteinG, CarbsG: it.EstCarbsG, FatG: it.EstFatG, FiberG: it.EstFiberG}
+		if it.Est != nil {
+			kcal, p, c, f := it.Est.Kcal, it.Est.ProteinG, it.Est.CarbsG, it.Est.FatG
+			estNut[i] = &models.Nutrients{Kcal: &kcal, ProteinG: &p, CarbsG: &c, FatG: &f}
 		}
-		out.Items = append(out.Items, item)
+		out.Items = append(out.Items, photoReviewItem{FoodPhotoItem: it, Idx: i, Match: match, AskGrams: it.Confidence < 0.5 || !it.Visible})
 	}
 	out.Nonce = h.camera.issueWithNutrition(sessionToken(r), est, estNut, h.Service.Now())
 	return out
@@ -252,7 +212,7 @@ func (h *Handler) matchFood(r *http.Request, name string) *photoMatch {
 		if !ok {
 			continue
 		}
-		return &photoMatch{Ref: f.Ref, Name: f.Name, Source: foodSource(f.NutritionFood), Per100: per}
+		return &photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per}
 	}
 	return nil
 }
@@ -278,7 +238,6 @@ type cameraConfirmItem struct {
 	C       *float64 `json:"carbs_g"`
 	F       *float64 `json:"fat_g"`
 	Fib     *float64 `json:"fiber_g"`
-	Save    bool     `json:"save_food"`
 }
 
 type cameraConfirm struct {
@@ -336,15 +295,12 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 			}
 			seen[*it.Idx] = true
 		}
-		ci := services.CameraItem{Name: it.Name, Grams: it.Grams, SaveFood: it.Save,
+		ci := services.CameraItem{Name: it.Name, Grams: it.Grams,
 			Nutrients: models.Nutrients{Kcal: it.Kcal, ProteinG: it.P, CarbsG: it.C, FatG: it.F, FiberG: it.Fib}}
 		if it.Idx != nil && *it.Idx >= 0 && *it.Idx < len(n.est) {
 			ci.AIEstGrams = n.est[*it.Idx]
 			if *it.Idx < len(n.estNut) {
 				ci.AIEstNutrients = n.estNut[*it.Idx]
-			}
-			if *it.Idx < len(n.estNutG) {
-				ci.AIEstNutGrams = n.estNutG[*it.Idx]
 			}
 		}
 		if err := h.linkPrefill(&ci, it.FoodRef); err != nil {
@@ -463,7 +419,7 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		out = append(out, photoMatch{Ref: f.Ref, Name: f.Name, Source: foodSource(f.NutritionFood), Per100: per})
+		out = append(out, photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per})
 		if len(out) == photoFoodsResults {
 			break
 		}

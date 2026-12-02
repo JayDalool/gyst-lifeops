@@ -143,6 +143,7 @@
   function tag(text, warn) { return el('span', 'hv3-chip' + (warn ? ' warn' : ''), text); }
   var num = M.num; // pure maths, shared with the Go golden-table test
   var FIELDS = [['kcal', 'kcal'], ['protein_g', 'Protein g'], ['carbs_g', 'Carbs g'], ['fat_g', 'Fat g'], ['fiber_g', 'Fiber g']];
+  var AI_FIELDS = ['kcal', 'protein_g', 'carbs_g', 'fat_g'];
   var STEP = 10, MAX_GRAMS = 100000;
   function round1(v) { return Math.round(v * 10) / 10; }
   var parseNum = M.parseAmount;
@@ -182,6 +183,17 @@
     var match = match0 || (it && it.match ? it.match : null);
     var base = null;               // grams at x1
     var ratio = {};                // free-form: nutrient per gram when last set
+    // GYST-180: the AI's own nutrition for this food at `est` grams, only for a
+    // food with no database match. aiKeys marks the fields still showing it.
+    // Typing in a field hands it to the owner, except that a field which shows
+    // the estimate for the grams (typed back, or kept through blank grams) and
+    // has no per-gram ratio follows the estimate again: when the grams are
+    // committed, before a step or the slider moves them (followEstimateAgain),
+    // and when the text equals the estimate as it is typed. Without that an AI
+    // number the owner re-entered would be saved as theirs (RULES 3.2, GYST-180).
+    var aiEst = !match && est != null && it && it.est_nutrition ? it.est_nutrition : null;
+    var aiKeys = {};
+    if (aiEst) AI_FIELDS.forEach(function (k) { if (aiEst[k] != null) aiKeys[k] = true; });
     var tags = el('div', 'hv3-cam-tags');
     var grid = el('div', 'hv3-cam-grid');
     var name = field('Name', 'name', 'text', 'wide');
@@ -206,32 +218,6 @@
     gramsWrap.appendChild(step);
 
     var macroBox = el('div', 'hv3-cam-macrobox');
-    // AI macros (per the estimated grams) are offered only with no database match.
-    var aiM = it && it.ai_macros && est > 0 ? it.ai_macros : null;
-    var nutMode = 'own';           // 'ai' while the fields hold the AI's untouched estimate
-    var srcBar = el('div', 'hv3-cam-src');
-    srcBar.setAttribute('role', 'group');
-    srcBar.setAttribute('aria-label', 'Nutrition source');
-    var srcAi = el('button', 'hv3-btn small secondary', 'AI estimate');
-    var srcOwn = el('button', 'hv3-btn small secondary', 'Enter my own');
-    srcAi.type = 'button'; srcOwn.type = 'button';
-    srcBar.appendChild(srcAi); srcBar.appendChild(srcOwn);
-    function setSource(mode, quiet) {
-      nutMode = mode;
-      srcAi.setAttribute('aria-pressed', mode === 'ai' ? 'true' : 'false');
-      srcOwn.setAttribute('aria-pressed', mode === 'own' ? 'true' : 'false');
-      if (match) return;
-      ratio = {};
-      FIELDS.forEach(function (f) {
-        var k = f[0];
-        if (mode === 'ai' && aiM && aiM[k] != null) ratio[k] = aiM[k] / est;
-        else nut[k].value = '';
-      });
-      followGrams(); refreshTags(); updateTotal();
-      if (!quiet) announce(mode === 'ai' ? 'Using the AI estimate' : 'Enter your own values');
-    }
-    srcAi.addEventListener('click', function () { setSource('ai'); });
-    srcOwn.addEventListener('click', function () { setSource('own'); });
     var nut = {};
     var dl = null, dd = {};
 
@@ -265,10 +251,17 @@
         FIELDS.forEach(function (f) {
           var x = field(f[1], f[0], 'num');
           nut[f[0]] = x.input;
-          // The owner's typing is never rewritten: only the ratio is noted, and
-          // the other fields move when the grams or the portion change.
+          // A number the owner types is never rewritten while they type: its
+          // ratio is noted and the field moves with the grams. The one exception
+          // is text that equals the estimate for these grams, which goes back to
+          // following the estimate (below).
           x.input.addEventListener('input', function () {
-            if (nutMode === 'ai') { nutMode = 'own'; srcAi.setAttribute('aria-pressed', 'false'); srcOwn.setAttribute('aria-pressed', 'true'); }
+            // GYST-180 TR1: text equal to the number shown for these grams is the
+            // AI's again (a value typed back), so it keeps following the estimate
+            // instead of a ratio rounded from one-decimal text. Typing on past it
+            // hands the field to the owner at the next keystroke.
+            if (aiField(f[0])) { aiKeys[f[0]] = true; delete ratio[f[0]]; refreshTags(); updateTotal(); return; }
+            delete aiKeys[f[0]];
             var r = M.typedRatio(x.input.value, gramsNow());
             if (r != null) ratio[f[0]] = r; else delete ratio[f[0]];
             refreshTags(); updateTotal();
@@ -276,6 +269,7 @@
           g2.appendChild(x.label);
         });
         macroBox.appendChild(g2);
+        if (aiEst) macroBox.appendChild(el('p', 'hv3-s', 'AI estimate for these grams: a guess, so change any value that looks wrong.'));
       }
     }
     // followGrams moves the macros with the grams: a database food by its
@@ -288,6 +282,10 @@
           var v = g > 0 ? M.prefill(match.per_100g[k], g) : '';
           dd[k].textContent = v === '' ? '—' : v;
           dd[k]._v = v;
+        } else if (aiKeys[k]) {
+          // Also when the grams are cleared or 0: the AI fields go blank, the
+          // owner's own typing stays (they left aiKeys when typed).
+          nut[k].value = M.followAI(aiKeys, aiEst, est, g)[k];
         } else if (g > 0 && ratio[k] != null) {
           nut[k].value = M.followValues(ratio, g)[k];
         }
@@ -295,10 +293,25 @@
     }
     // captureNow fixes a ratio for nutrients typed before any grams, at the
     // grams as they stand now (before a step or the slider moves them).
+    // followEstimateAgain: a field with no ratio that shows the estimate for the
+    // grams as they stand is the AI's again (the owner cleared the grams, typed
+    // the same number, put the grams back). Never a field that has a ratio: that
+    // is the owner's own per-gram number, even if it equals the estimate here.
+    // Called only when the grams are committed or a step or the slider is about
+    // to move them, never per keystroke of the grams, which cannot tell typing
+    // through from typing back (GYST-180, review of GYST-195 B3).
+    function followEstimateAgain() {
+      if (match || aiEst == null) return;
+      AI_FIELDS.forEach(function (k) {
+        if (!aiKeys[k] && ratio[k] == null && aiField(k)) aiKeys[k] = true;
+      });
+    }
     function captureNow() {
       if (match) return;
+      followEstimateAgain();
       var texts = {};
-      FIELDS.forEach(function (f) { texts[f[0]] = nut[f[0]].value; });
+      // A field still showing the AI estimate follows the estimate, not a ratio.
+      FIELDS.forEach(function (f) { if (!aiKeys[f[0]]) texts[f[0]] = nut[f[0]].value; });
       ratio = M.captureRatios(ratio, texts, gramsNow());
     }
     function macroVal(k) {
@@ -307,6 +320,29 @@
       return t === '' ? null : parseNum(t);
     }
     li._macro = macroVal;
+    // aiField: this field still shows the AI's number for the grams now (the
+    // server's rule for "still an estimate", so a partial edit keeps the other
+    // values counted as AI; a value typed back to the estimate counts again).
+    function aiField(k) {
+      if (match || aiEst == null || aiEst[k] == null) return false;
+      return M.estimateHolds(nut[k].value, aiEst[k], est, gramsNow());
+    }
+    // aiDriven: every estimated field is still the AI's and nothing else was
+    // typed, which is when the server stores the item as an AI estimate.
+    function aiDriven() {
+      return !match && aiEst != null && AI_FIELDS.every(aiField) && nut.fiber_g.value.trim() === '';
+    }
+    function aiAny() { return AI_FIELDS.some(aiField); }
+    // _aiShare is what the meal total counts, like the day total: undefined when
+    // none of the four values is still the AI's, else the kcal still estimated
+    // (null when kcal itself is not).
+    li._aiShare = function () {
+      var k = aiField('kcal');
+      if (!aiAny()) return undefined;
+      if (!k) return null;
+      var v = macroVal('kcal');
+      return v == null || isNaN(v) ? null : v;
+    };
     function refreshTags() {
       tags.textContent = '';
       if (it) {
@@ -318,7 +354,10 @@
       else if (est != null && portion === 1 && g === round1(est)) tags.appendChild(tag('AI estimate'));
       else tags.appendChild(tag('You confirmed grams'));
       if (match) tags.appendChild(tag('Nutrition from ' + match.source + ': ' + match.name));
-      else if (FIELDS.some(function (f) { return nut[f[0]].value !== ''; })) tags.appendChild(tag(nutMode === 'ai' ? 'Nutrition: AI estimate' : 'Nutrition: yours'));
+      else if (aiDriven()) tags.appendChild(tag('Nutrition: AI estimate'));
+      else if (aiAny()) tags.appendChild(tag('Nutrition: partly AI estimate, partly yours'));
+      else if (aiEst) tags.appendChild(tag('Nutrition: yours (edited from an AI estimate)'));
+      else if (FIELDS.some(function (f) { return nut[f[0]].value !== ''; })) tags.appendChild(tag('Nutrition: yours'));
       else tags.appendChild(tag('No nutrition yet', true));
     }
     function updateSteppers() {
@@ -335,10 +374,10 @@
       if (!quiet) speak();
     }
     function speak() {
-      var g = gramsNow();
-      if (!(g > 0)) return;
-      var k = macroVal('kcal');
-      announce(label() + ': ' + num(g) + ' grams' + (k != null && !isNaN(k) ? ', ' + num(k) + ' kcal' : ''));
+      // GYST-180: the label is decided from the same field value that is spoken
+      // (followGrams has already run in refresh), never from an earlier state.
+      var t = M.spokenFood(label(), gramsNow(), macroVal('kcal'), aiField('kcal'));
+      if (t) announce(t);
     }
     // setShown writes grams the user (or the slider) chose and keeps base in step.
     function setShown(g, fromSlider) {
@@ -355,6 +394,8 @@
     function typed(g) { base = g > 0 ? g / portion : null; }
 
     gi.addEventListener('input', function () { typed(gramsNow()); refresh(false); });
+    // Grams committed (the field is left): the same rule as before a step.
+    gi.addEventListener('change', function () { followEstimateAgain(); refresh(true); });
     gi.addEventListener('keydown', function (ev) {
       if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
       ev.preventDefault();
@@ -373,45 +414,6 @@
     more.addEventListener('click', function () { nudge(STEP); });
     name.input.addEventListener('input', relabel);
 
-    // Notes for the AI (uncertain foods) and "save to my foods": free-form rows only.
-    var extra = el('div', 'hv3-cam-extra');
-    var nl = el('label', 'wide');
-    nl.appendChild(el('span', '', 'Describe it (optional)'));
-    var notes = document.createElement('textarea');
-    notes.name = 'notes'; notes.rows = 2; notes.maxLength = 500;
-    nl.appendChild(notes);
-    var ask = el('button', 'hv3-btn small secondary', 'Estimate with AI'); ask.type = 'button';
-    var saveL = el('label', 'hv3-cam-save');
-    var save = document.createElement('input'); save.type = 'checkbox'; save.name = 'save_food';
-    saveL.appendChild(save); saveL.appendChild(el('span', '', ' Save to my foods'));
-    var aiBits = el('div', 'hv3-cam-extra');
-    aiBits.appendChild(nl); aiBits.appendChild(ask);
-    extra.appendChild(aiBits); extra.appendChild(saveL);
-    ask.addEventListener('click', function () {
-      var g = gramsNow();
-      if (!(g > 0)) { announce('Enter grams first'); gi.focus(); return; }
-      ask.disabled = true; announce('Asking the AI…');
-      fetch('/health/nutrition/photo/describe', {
-        method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: name.input.value.trim(), notes: notes.value.trim(), grams: g, nonce: nonce, idx: li._idx})
-      }).then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (d) {
-          if (!res.ok) throw new Error(d.error || 'The AI could not estimate this. Enter the values yourself.');
-          return d;
-        });
-      }).then(function (d) {
-        nutMode = 'ai'; srcAi.setAttribute('aria-pressed', 'true'); srcOwn.setAttribute('aria-pressed', 'false');
-        ratio = {};
-        FIELDS.forEach(function (f) {
-          var v = d[f[0]];
-          nut[f[0]].value = v == null ? '' : num(round1(v));
-          var r = M.typedRatio(nut[f[0]].value, g);
-          if (r != null) ratio[f[0]] = r;
-        });
-        refreshTags(); updateTotal(); announce('AI estimate filled in. Check the values.');
-      }).catch(function (e) { announce(e.message); setError(e.message); })
-        .then(function () { ask.disabled = false; });
-    });
     var actions = el('div', 'hv3-cam-actions');
     var swapBtn = el('button', 'hv3-btn small secondary', 'Swap food');
     swapBtn.type = 'button'; swapBtn.appendChild(el('span', 'hv3-sr', ' '));
@@ -432,27 +434,23 @@
     // swapTo replaces the food, keeping the grams and the photo item (idx), so
     // the AI's own grams estimate stays attached to this row.
     li._swapTo = function (m) {
-      match = m; ratio = {}; srcBar.hidden = true; extra.hidden = true;
+      match = m; ratio = {}; aiEst = null; aiKeys = {}; // a database food replaces the estimate
       name.input.value = m.name;
       buildMacros(); relabel(); refresh(true);
       announce('Swapped to ' + m.name);
     };
     li._read = function () {
-      var out = {idx: li._idx, food_ref: match ? match.food_ref : '', name: name.input.value.trim(), grams: parseNum(gi.value), save_food: !match && save.checked};
+      var out = {idx: li._idx, food_ref: match ? match.food_ref : '', name: name.input.value.trim(), grams: parseNum(gi.value)};
       FIELDS.forEach(function (f) { var v = macroVal(f[0]); out[f[0]] = v; });
       return out;
     };
     li._focus = function () { gi.focus(); };
 
-    li.appendChild(tags); li.appendChild(grid); li.appendChild(gramsWrap); li.appendChild(srcBar); li.appendChild(macroBox); li.appendChild(extra); li.appendChild(actions);
+    li.appendChild(tags); li.appendChild(grid); li.appendChild(gramsWrap); li.appendChild(macroBox); li.appendChild(actions);
     gi.value = it && it.ask_grams ? '' : num(est);
     base = gramsNow() > 0 ? gramsNow() / portion : null;
     if (base != null && portion !== 1) { gi.value = num(round1(base * portion)); }
     buildMacros(); relabel(); refresh(true);
-    srcBar.hidden = !(aiM && !match);
-    extra.hidden = !!match;
-    aiBits.hidden = li._idx == null;
-    if (aiM && !match) setSource('ai', true);
     list.appendChild(li);
     updateTotal();
     return li;
@@ -460,7 +458,10 @@
 
   function updateTotal() {
     var kcal = 0, prot = 0, anyK = false, anyP = false, missK = false;
+    var aiItems = 0, aiKcal = 0, aiAnyK = false;
     rowEls().forEach(function (li) {
+      var a = li._aiShare();
+      if (a !== undefined) { aiItems++; if (a != null) { aiKcal += a; aiAnyK = true; } }
       var k = li._macro('kcal'), p = li._macro('protein_g');
       if (k == null || isNaN(k)) missK = true; else { kcal += k; anyK = true; }
       if (p != null && !isNaN(p)) { prot += p; anyP = true; }
@@ -468,6 +469,8 @@
     var t = 'Meal: ' + (anyK ? Math.round(kcal) + ' kcal' : 'no kcal yet');
     if (anyP) t += ', ' + num(prot) + ' g protein';
     if (anyK && missK) t += ' (plus foods with no kcal)';
+    // GYST-180: same sentence, same rounding, as the day total after saving.
+    if (aiItems > 0) t += ' · ' + M.estimateNote(aiItems, aiAnyK ? aiKcal : null);
     totalEl.textContent = t;
   }
 

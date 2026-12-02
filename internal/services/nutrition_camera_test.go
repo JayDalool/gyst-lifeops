@@ -179,21 +179,3 @@ func TestCameraFinalNutrientsAreRangeChecked(t *testing.T) {
 		t.Fatalf("want the review's validation error, got %v", err)
 	}
 }
-
-func TestCameraSaveFoodKeepsFreeFormFoodPer100g(t *testing.T) {
-	s, _ := diaryService(t)
-	cameraSave(t, s, nil, CameraItem{Name: "Pure Protein bar", Grams: 50, SaveFood: true,
-		Nutrients: models.Nutrients{Kcal: cp(200), ProteinG: cp(20)}})
-	found, err := s.SearchCatalogueFoods(context.Background(), "pure protein")
-	if err != nil || len(found) != 1 {
-		t.Fatalf("saved food not found: %v %v", found, err)
-	}
-	f := found[0]
-	if f.Provider != "user" || f.Basis != "per_100g" || *f.Kcal != 400 || *f.ProteinG != 40 || f.DataProvenance != "user" {
-		t.Fatalf("saved food %+v", f)
-	}
-	cameraSave(t, s, nil, CameraItem{Name: "No save", Grams: 50, Nutrients: models.Nutrients{Kcal: cp(10)}})
-	if got, _ := s.SearchCatalogueFoods(context.Background(), "no save"); len(got) != 0 {
-		t.Fatal("food saved without being asked")
-	}
-}
