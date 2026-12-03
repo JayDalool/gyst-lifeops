@@ -64,10 +64,14 @@ still applies. **Where the flow and this file disagree, this file wins.**
   wins and the lead brings the ticket back in line. The ticket (`GYST-<n>`, a
   Command Center key, not a `GYST-VN-nnn` roadmap ID) holds the stage results
   written with `pipeline_cli`.
-- **Jay still decides what starts.** Build begins only on an Issue Jay has made
-  `status:ready` (rule 3 of `docs/agents/IMPLEMENTATION_WORKFLOW.md`). Agents never
-  set `status:ready`, `agent:ready` or any `risk:*` label. `agent:ready` stays the
-  night shift's gate.
+- **Jay still decides what starts.** Build begins only on a `status:ready` Issue
+  (rule 3 of `docs/agents/IMPLEMENTATION_WORKFLOW.md`). The project lead sets
+  `status:ready` (Jay, 2026-12-02), and only once the ticket has passed every gate it
+  needs: a small ticket was asked for by Jay in the lead session; a standard ticket's
+  plan review recorded APPROVE; a risky ticket also has Jay's plan approval recorded
+  in Command Center. The lead names the gates in an Issue comment when it sets the
+  label. Agents never set `agent:ready` or any `risk:*` label; those stay Jay's.
+  `agent:ready` stays the night shift's gate.
 - **Not agent work, ever:** `risk:not-agent-eligible` Issues get no ticket past
   intake. A `type:operations` step itself is Jay's; drafting the runbook or script
   its Issue asks for may still be a ticket.
