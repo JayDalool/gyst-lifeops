@@ -8,6 +8,11 @@ in this repository. It is deliberately short. Detail lives in the linked files.
 Three.js Galaxy, Docker Compose + Caddy. Jay is the owner, operator and the only
 person who merges and touches production.
 
+> **Recovery delegation in effect (docs/adr/0003-recovery-delegation.md, temporary).** While it is in effect, the
+> recovery team may merge and deploy under its rules, which replace rule 13, the Release section's "deploys stay
+> Jay's" and "Jay merges" for that team only. Everything it lists as Jay's stays Jay's. It ends after 14 days, on
+> Jay's acceptance of the recovery report, or on his revocation.
+
 ## Who does what
 
 | Role | Is |
