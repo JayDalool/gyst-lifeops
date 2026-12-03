@@ -99,10 +99,10 @@ func addEstimated(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, out map[string]models.NutritionDayTotals, from, to string) error {
 	rows, err := q.Query(`SELECT m.local_date, i.nutrition_provenance, i.grams, i.ai_est_grams,
- i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g
- FROM nutrition_meal_items i JOIN nutrition_meals m ON m.id = i.meal_id
+ i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g, f.data_provenance, f.dataset_version
+ FROM nutrition_meal_items i JOIN nutrition_meals m ON m.id = i.meal_id LEFT JOIN nutrition_foods f ON f.id = i.food_id AND f.version = i.food_version
  WHERE i.archived_at IS NULL AND m.archived_at IS NULL AND m.local_date >= ? AND m.local_date <= ?
- AND i.nutrition_provenance IN ('ai_estimate', 'user') AND i.grams > 0 AND i.ai_est_grams > 0`, from, to)
+ AND (f.data_provenance = 'ai_estimate' OR (i.food_id IS NULL AND i.nutrition_provenance IN ('ai_estimate', 'user') AND i.grams > 0 AND i.ai_est_grams > 0))`, from, to)
 	if err != nil {
 		return err
 	}
@@ -111,11 +111,12 @@ func addEstimated(q interface {
 		var date, prov string
 		var grams, base *float64
 		var saved, est models.Nutrients
+		var fprov, fmask sql.NullString
 		if err := rows.Scan(&date, &prov, &grams, &base, &saved.Kcal, &saved.ProteinG, &saved.CarbsG, &saved.FatG,
-			&est.Kcal, &est.ProteinG, &est.CarbsG, &est.FatG); err != nil {
+			&est.Kcal, &est.ProteinG, &est.CarbsG, &est.FatG, &fprov, &fmask); err != nil {
 			return err
 		}
-		e := models.ItemEstimated(prov, grams, base, saved, est)
+		e := models.ItemEstimated(prov, grams, base, saved, est, foodLink(fprov, fmask))
 		if !e.Any() {
 			continue
 		}
@@ -137,6 +138,13 @@ func addTo(sum *float64, v float64) *float64 {
 		v += *sum
 	}
 	return &v
+}
+
+func foodLink(prov, mask sql.NullString) *models.FoodLink {
+	if !prov.Valid {
+		return nil
+	}
+	return &models.FoodLink{Provenance: prov.String, Mask: mask.String}
 }
 
 const nutritionFoodColumns = `id, provider, provider_id, version, name, brand, normalized_name, basis, serving_label, serving_grams,
@@ -171,6 +179,7 @@ const compactNameSQL = `replace(replace(replace(replace(normalized_name, ' ', ''
 // Nutrient File, USDA FNDDS and USDA SR Legacy. Foundation rows are analysed
 // data; SR Legacy is the oldest.
 const sourceRankSQL = `CASE
+ WHEN provider = 'user' AND provider_id LIKE 'photo:%' AND data_provenance = 'ai_estimate' THEN 9
  WHEN provider IN ('user', 'recipe') THEN 0
  WHEN provider = 'usda_fdc' AND dataset_version LIKE 'fdc-foundation-%' THEN 1
  WHEN provider = 'cnf' THEN 2
@@ -503,14 +512,15 @@ func collectItemIDs(ctx context.Context, conn *sql.Conn, mealID int64, out *[]in
 }
 
 const diaryItemSelect = `SELECT i.id, i.meal_id, m.meal_slot, m.local_date, i.food_id, i.food_version, i.name, i.unit, i.amount, i.grams,
- i.quantity_provenance, i.nutrition_provenance, i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.fiber_g, i.created_at, i.archived_at, m.archived_at, i.ai_est_grams, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g, m.created_via
- FROM nutrition_meal_items i JOIN nutrition_meals m ON m.id = i.meal_id`
+ i.quantity_provenance, i.nutrition_provenance, i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.fiber_g, i.created_at, i.archived_at, m.archived_at, i.ai_est_grams, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g, m.created_via, f.data_provenance, f.dataset_version
+ FROM nutrition_meal_items i JOIN nutrition_meals m ON m.id = i.meal_id LEFT JOIN nutrition_foods f ON f.id = i.food_id AND f.version = i.food_version`
 
 func scanDiaryItem(row scanner) (models.DiaryItem, error) {
 	var it models.DiaryItem
-	var archived, mealArchived sql.NullString
+	var archived, mealArchived, fprov, fmask sql.NullString
 	err := row.Scan(&it.ID, &it.MealID, &it.MealSlot, &it.LocalDate, &it.FoodID, &it.FoodVersion, &it.Name, &it.Unit, &it.Amount, &it.Grams,
-		&it.QuantityProvenance, &it.NutritionProvenance, &it.Kcal, &it.ProteinG, &it.CarbsG, &it.FatG, &it.FiberG, &it.CreatedAt, &archived, &mealArchived, &it.AIEstGrams, &it.AIEstKcal, &it.AIEstProteinG, &it.AIEstCarbsG, &it.AIEstFatG, &it.CreatedVia)
+		&it.QuantityProvenance, &it.NutritionProvenance, &it.Kcal, &it.ProteinG, &it.CarbsG, &it.FatG, &it.FiberG, &it.CreatedAt, &archived, &mealArchived, &it.AIEstGrams, &it.AIEstKcal, &it.AIEstProteinG, &it.AIEstCarbsG, &it.AIEstFatG, &it.CreatedVia, &fprov, &fmask)
+	it.Link = foodLink(fprov, fmask)
 	it.ArchivedAt = archived.String
 	if it.ArchivedAt == "" {
 		it.ArchivedAt = mealArchived.String // an item of an archived meal is not live

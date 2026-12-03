@@ -86,7 +86,7 @@ func plausibleEstimate(e FoodEstimate, grams float64) bool {
 	if e.Kcal > maxEstKcal || e.ProteinG > maxEstMacro || e.CarbsG > maxEstMacro || e.FatG > maxEstMacro {
 		return false
 	}
-	if e.ProteinG+e.CarbsG+e.FatG > grams+1 {
+	if e.Kcal > 9*grams+1 || e.ProteinG+e.CarbsG+e.FatG > grams+math.Min(1, grams/10) {
 		return false
 	}
 	atwater := 4*e.ProteinG + 4*e.CarbsG + 9*e.FatG

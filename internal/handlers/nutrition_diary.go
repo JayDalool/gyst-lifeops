@@ -197,7 +197,10 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 				detail = "per " + f.ServingLabel
 			}
 		}
-		if f.Kcal != nil {
+		if f.Kcal != nil && f.SavedFood() && f.Estimated().Kcal {
+			// An AI number is never shown as a plain figure (GYST-241, 19A F4).
+			detail += " · about " + formatThousands(*f.Kcal) + " kcal"
+		} else if f.Kcal != nil {
 			detail += " · " + formatThousands(*f.Kcal) + " kcal"
 		} else {
 			detail += " · kcal unknown"
@@ -210,6 +213,10 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 			detail += " · USDA"
 		case "cnf":
 			detail += " · Canadian Nutrient File"
+		case "user":
+			if f.SavedFood() {
+				detail += " · " + foodSource(f.NutritionFood) + aiPartNote(f.NutritionFood)
+			}
 		}
 		d.Results = append(d.Results, diaryResultView{Ref: f.Ref, Name: f.Name, Detail: detail, Key: newDiaryKey(), UnitName: name, Default: def})
 	}
