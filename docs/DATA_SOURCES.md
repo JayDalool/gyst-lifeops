@@ -93,6 +93,16 @@ exact name and numbers it was logged with. The importer refuses the whole run,
 dry run or apply, if the file holds no foods or fewer than half of the family's
 current foods.
 
+## Saved photo foods are not a data source
+
+The owner's saved photo foods (provider `user`, id `photo:...`, GYST-241) live in
+the same table but belong to no database family. The importer and the archive SQL
+below select by their own provider or by the `fdc-`/`cnf-` prefixes, and a saved
+food's `dataset_version` holds an `ai:` mask (for example
+`ai:kcal,protein_g,carbs_g,fat_g`), so neither ever matches it. In search and the
+photo match an AI-saved food ranks last in its match group and a food whose
+numbers the owner typed ranks like My foods (`docs/HEALTH_CORE.md`).
+
 ## Jay: production import
 
 Only Jay runs `--apply`, after a verified backup. Agents never run it against

@@ -15,7 +15,7 @@
   <label class="hv3-field"><span>Protein (g){{if .AI.ProteinG}} (AI estimate){{end}}</span><input name="protein" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Protein}}"></label>
   <label class="hv3-field"><span>Carbs (g){{if .AI.CarbsG}} (AI estimate){{end}}</span><input name="carbs" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Carbs}}"></label>
   <label class="hv3-field"><span>Fat (g){{if .AI.FatG}} (AI estimate){{end}}</span><input name="fat" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Fat}}"></label>
-  <label class="hv3-field"><span>Fibre (g)</span><input name="fibre" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Fibre}}"></label>
+  <label class="hv3-field"><span>Fiber (g)</span><input name="fibre" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Fibre}}"></label>
   <label class="hv3-field"><span>Status</span><select name="active"><option value="1"{{if eq .Form.Active "1"}} selected{{end}}>Active</option><option value="0"{{if eq .Form.Active "0"}} selected{{end}}>Inactive</option></select></label>
   <button class="hv3-btn" type="submit">Save</button>
 </form>

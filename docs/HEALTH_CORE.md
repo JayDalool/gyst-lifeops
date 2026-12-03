@@ -176,6 +176,29 @@ and the Coach and the Secretary's brief read the same field as aggregates only
 (counts and sums, no names, photos, ids or dates), present only when
 `items > 0`. A test fails when a new reader of `DayIntake` does not carry it.
 
+**Saved photo foods and the AI mask** (GYST-241, part A of GYST-236). A food the
+owner saved from a photo review is a catalogue row of provider `user` with
+`provider_id` `photo:...`. Its AI numbers are named in `dataset_version`:
+`models.FoodAIMask` is the only writer (`ai:` plus the AI value names in the
+fixed order kcal, protein_g, carbs_g, fat_g; empty when none; 15 forms, at
+most 31 characters) and `models.FoodEstimated` the only parser. Only an
+`ai_estimate` row labels, only the writer's own forms narrow the label, and any
+other text labels every present value (an over-label is safe, an under-label
+is not). A diary row that points at a food is decided by that food alone
+(`ItemEstimated` link argument), never by its own numbers, so a number that
+merely equals the photo's estimate is not an estimate, and one that is the
+food's AI number stays one through Add, Swap, the photo match and an amount
+edit. One reader, `diaryItemSelect` and `addEstimated` joining the food version,
+feeds every surface. A saved food whose version was changed or made Inactive
+while a review was open still links to the version the review showed; a row
+that matched an AI food and arrives with no link is refused (400) and nothing
+is saved. The edit page `/health/foods/saved/{id}` has its own form and
+parser: values shown at full precision in text boxes, a value left alone keeps
+its number and its AI label, a changed value is the owner's, a cleared value is
+NULL, and a stale page is refused (409). **Rollback floor:** below this change a
+saved food logged by Add, Swap or the photo match is unlabelled, so once part B
+(the writer) is live, the build to go back to is this one.
+
 Writes (`services/nutrition_diary.go`) are transactional, act on today's items
 only, and write an audit row after commit (see ARCHITECTURE.md, Audit events).
 Restoring a removed item works within 10 minutes. Rollback: deploy the older

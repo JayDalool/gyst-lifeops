@@ -436,12 +436,22 @@ system; `ingress` public | tailnet | internal | job; `outcome` success | denied 
 failed) and the length limits (action 1-64, actor_ref 120, target_ref 200,
 detail 200, request_id 32). There are no foreign keys.
 
+The saved-food edit page is `GET`/`POST /health/foods/saved/{id}` (GYST-241,
+`internal/handlers/food_saved.go`): same-origin and 8 KiB limits from
+`postGuard`, a 404 for any row that is not the owner's current photo food, and a
+409 for a page that is out of date; it is a different route and table from
+`/health/foods/{id}` (My foods, `health_foods`).
+
 The only writer is `Service.RecordAudit` (`internal/services/audit.go`). It
 rejects anything outside the Go action allowlist (`login.failed`,
 `login.succeeded`, `logout`, `session.revoked_all`, `reauth.succeeded`,
 `reauth.failed`, `access.denied`, `health.sync_refused`, `nutrition.meal.create`,
-`nutrition.meal.update`, `nutrition.meal.archive`) with `ErrAuditInvalid` and
-writes nothing. The three `nutrition.meal.*` rows (Issue #207) are written after
+`nutrition.meal.update`, `nutrition.meal.archive`, `nutrition.food.update`,
+`nutrition.food.archive`) with `ErrAuditInvalid` and writes nothing. The two
+`nutrition.food.*` rows (GYST-241, the saved-food edit page) have target
+`food:<row id>` (the row that is current after the write) and the fixed details
+"saved food changed", "saved food made inactive" and "saved food made active":
+never a name or a value. One post that changes values and Status writes both. The three `nutrition.meal.*` rows (Issue #207) are written after
 the change commits, with a fixed `detail` word ("item added", "amount changed",
 "item removed", "item restored") and target `meal:<id>`: never a food name, an
 amount or a nutrient value. A repeated idempotency key writes no row.

@@ -340,7 +340,9 @@
     function partNote() {
       if (!match.ai) return '';
       var ai = AI_FIELDS.filter(aiField);
-      var rest = FIELDS.some(function (f) { return macroVal(f[0]) != null && ai.indexOf(f[0]) < 0; });
+      // Fibre is never the AI's, so a typed fibre value does not make the food "partly yours"
+      // (the server's note, aiPartNote, looks at the same four values).
+      var rest = AI_FIELDS.some(function (k) { return macroVal(k) != null && ai.indexOf(k) < 0; });
       if (!rest || !ai.length) return '';
       var names = {kcal: 'calories', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat'};
       return ' (AI: ' + ai.map(function (k) { return names[k]; }).join(', ') + ')';
