@@ -90,9 +90,14 @@ func TestSavedFoodPageOnlyOpensPhotoFoods(t *testing.T) {
 			t.Errorf("POST %s: %d", id, rec.Code)
 		}
 	}
-	// The old version is not drawn (404), but a stale tab posting to it is told so (409).
-	if rec := itemsDo(h, "GET", savedURL(f.ID), nil, nil); rec.Code != http.StatusNotFound {
-		t.Errorf("GET of an old version: %d", rec.Code)
+	// A reload of the old version goes to the current one (GYST-241 P3), and a
+	// stale tab posting to it is told so (409).
+	cur, err := h.Service.Repo.CurrentSavedFood(f.ID)
+	if err != nil {
+		t.Fatalf("current version: %v", err)
+	}
+	if rec := itemsDo(h, "GET", savedURL(f.ID), nil, nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != savedURL(cur.ID) {
+		t.Errorf("GET of an old version: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	old := services.SavedFoodFormOf(f)
 	old.Kcal = "999"

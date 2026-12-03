@@ -459,6 +459,12 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 			writeJSONError(w, http.StatusBadRequest, "Check the review: pick this food again with Swap.")
 			return
 		}
+		// GYST-241 P2: a saved AI food that did not link (swapped or added, or its
+		// link lost) would store the owner's numbers without the AI label.
+		if ci.FoodID == nil && h.aiSavedFoodItem(r, it.FoodRef, it.Name) {
+			writeJSONError(w, http.StatusBadRequest, "Check the review: pick this food again with Swap.")
+			return
+		}
 		meal.Items = append(meal.Items, ci)
 	}
 	out, err := h.Service.AddCameraMeal(r.Context(), diaryActor(r), meal)
@@ -496,6 +502,20 @@ var errDatabaseMacros = errors.New("nutrition of a database food can't be edited
 // that is close is replaced. A ref that does not resolve (unknown, superseded,
 // archived, a My food) is ignored and the item stays Jay's own free-form row.
 // GYST-179: a forged or edited value is never attributed to the database.
+// aiSavedFoodItem says the item is an AI-estimated saved food: the food its
+// ref names, or else the one its typed name matches. Such an item must link to
+// the food (GYST-241 P2); otherwise its AI values would be saved unlabelled.
+func (h *Handler) aiSavedFoodItem(r *http.Request, ref, name string) bool {
+	kind, raw, _ := strings.Cut(ref, ":")
+	if id, err := strconv.ParseInt(raw, 10, 64); kind == "nf" && err == nil && id > 0 {
+		if f, err := h.Service.Repo.GetNutritionFood(id); err == nil && f.SavedFood() && f.Estimated().Any() {
+			return true
+		}
+	}
+	m := h.matchFood(r, name)
+	return m != nil && m.AI != nil
+}
+
 func (h *Handler) linkPrefill(ci *services.CameraItem, ref string) error {
 	kind, raw, _ := strings.Cut(ref, ":")
 	id, err := strconv.ParseInt(raw, 10, 64)

@@ -30,6 +30,14 @@ func (r *Repository) GetSavedFood(id int64) (models.NutritionFood, error) {
 	return scanNutritionFood(r.db.QueryRow(`SELECT `+nutritionFoodColumns+` FROM nutrition_foods WHERE id = ? AND`+savedFoodWhere, id))
 }
 
+// CurrentSavedFood returns the current version of the saved food that the row
+// with this id belongs to (same provider_id), or sql.ErrNoRows when there is
+// none. A stale edit page uses it to send the owner to the live version.
+func (r *Repository) CurrentSavedFood(id int64) (models.NutritionFood, error) {
+	return scanNutritionFood(r.db.QueryRow(`SELECT `+nutritionFoodColumns+` FROM nutrition_foods WHERE superseded_at IS NULL AND`+savedFoodWhere+
+		`AND provider_id = (SELECT provider_id FROM nutrition_foods WHERE id = ? AND`+savedFoodWhere+`)`, id))
+}
+
 // ListSavedFoods returns the current version of every saved food, archived
 // ones included (the list shows them as inactive), by name.
 func (r *Repository) ListSavedFoods() ([]models.NutritionFood, error) {
