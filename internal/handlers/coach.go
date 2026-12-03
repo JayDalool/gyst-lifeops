@@ -41,7 +41,17 @@ type coachLimiter struct {
 	window []time.Time
 }
 
-func (l *coachLimiter) acquire(now time.Time) bool {
+// errCoachInFlight is the limiter's own signal that a request is already being
+// answered. GYST-246: it is a distinct error (not a string match) so the page
+// can say so, while the gap, the hourly cap and a provider busy keep ErrBusy.
+var errCoachInFlight = errors.New("Your last question is still being answered")
+
+func (l *coachLimiter) acquire(now time.Time) bool { return l.acquireWhy(now) == nil }
+
+// acquireWhy is acquire with the reason for a refusal: errCoachInFlight when a
+// request is running, healthcoach.ErrBusy for the gap and the hourly cap. The
+// limits themselves are unchanged.
+func (l *coachLimiter) acquireWhy(now time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cut := now.Add(-time.Hour)
@@ -52,12 +62,15 @@ func (l *coachLimiter) acquire(now time.Time) bool {
 		}
 	}
 	l.window = kept
-	if l.busy || now.Sub(l.last) < 3*time.Second || len(l.window) >= 40 {
-		return false
+	if l.busy {
+		return errCoachInFlight
+	}
+	if now.Sub(l.last) < 3*time.Second || len(l.window) >= 40 {
+		return healthcoach.ErrBusy
 	}
 	l.busy, l.last = true, now
 	l.window = append(l.window, now)
-	return true
+	return nil
 }
 
 func (l *coachLimiter) release() {
@@ -327,8 +340,8 @@ func (h *Handler) healthCoach(w http.ResponseWriter, r *http.Request) {
 		h.renderCoach(w, http.StatusBadRequest, question, "Questions can be at most "+strconv.Itoa(coachMaxQuestion)+" characters")
 		return
 	}
-	if !h.coachLimit.acquire(h.Service.Now()) {
-		h.renderCoach(w, http.StatusTooManyRequests, question, healthcoach.ErrBusy.Error())
+	if err := h.coachLimit.acquireWhy(h.Service.Now()); err != nil {
+		h.renderCoach(w, http.StatusTooManyRequests, question, err.Error())
 		return
 	}
 	defer h.coachLimit.release()

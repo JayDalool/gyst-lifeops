@@ -27,15 +27,17 @@
   {{else}}
   <div class="hv3-hello"><h2>What can I help with?</h2><p class="hv3-s">I can see today's food, activity, weight, your plan, Hevy training, your foods and checklist.</p></div>
   <div class="hv3-prompts">
-    {{range .Prompts}}<form method="post" action="/health/coach"><input type="hidden" name="q" value="{{.}}"><button class="hv3-prompt" type="submit">{{.}}</button></form>{{end}}
+    {{range .Prompts}}<form method="post" action="/health/coach" data-coach-form><input type="hidden" name="q" value="{{.}}"><button class="hv3-prompt" type="submit">{{.}}</button></form>{{end}}
   </div>
   {{end}}
 </section>
-<form class="hv3-composer" method="post" action="/health/coach">
+<form class="hv3-composer" method="post" action="/health/coach" data-coach-form>
   <label class="hv3-sr" for="coach-q">Ask the Health Coach</label>
   <textarea id="coach-q" name="q" rows="2" maxlength="1000" required placeholder="Ask about food, training or progress"{{if .Error}} aria-describedby="coach-error"{{end}}>{{.Question}}</textarea>
-  <button class="hv3-btn" type="submit">Send</button>
+  <button class="hv3-btn" type="submit" data-coach-send>Send</button>
 </form>
+{{/* GYST-246: stops a double tap sending two questions; see coach-guard.js. */}}
+<script defer src="/static/js/coach-guard.js?v=guard-1"></script>
 <p class="hv3-foot">General guidance, not medical advice. Answers use only your Health data; replies can take a few seconds. <a href="/health/profile">Profile for the coach</a></p>
 {{end}}
 </div>
