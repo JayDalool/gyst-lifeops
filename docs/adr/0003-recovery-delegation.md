@@ -21,6 +21,15 @@ AGENTS.md apply unchanged.
   backup and going back to the previous image are verified on a throwaway compose project with its own volume.
   The live database is never rolled back or overwritten by an older backup automatically.
 
+## Plan approval
+Only the matters listed under "Still Jay's" need Jay's plan approval during recovery. Every other plan,
+risky or not, is approved inside the team (plan review by a fresh seat where the work is risky).
+
+## Backups (GYST-046)
+Routine scheduled backup creation is authorized once the mechanism and target are verified (nightly
+`lifeops backup`, restore test into an isolated database, alert on failure). Deleting backups, restoring a database
+and pruning or retention stay Jay's. Jay configures the encryption key himself.
+
 ## Still Jay's in GYST
 - Direct access to or changes of Jay's real personal and health records (the QA-copy exception in AGENTS.md still
   needs Jay asking in the session).
