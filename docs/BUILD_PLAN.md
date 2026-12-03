@@ -349,7 +349,7 @@ Blocked on HTTPS. Do Phase 0-8 first.
 ## 5. Verification
 
 **There is no Go toolchain installed on this host.** Go exists only inside
-Docker — the `Dockerfile` builds from `golang:1.25-bookworm`. Running `go test`
+Docker — the `Dockerfile` builds from `golang:1.27.4-bookworm`. Running `go test`
 directly will fail with `go: command not found`. Use the wrapper instead:
 
 ```sh
@@ -357,7 +357,7 @@ directly will fail with `go: command not found`. Use the wrapper instead:
 ./scripts/check.sh test     # tests only, faster
 ```
 
-It mounts the working tree into a throwaway `golang:1.25-bookworm` container and
+It mounts the working tree into a throwaway `golang:1.27.4-bookworm` container and
 caches modules in a named volume. Run it before every commit. Baseline as of
 2026-08-28: all packages pass.
 

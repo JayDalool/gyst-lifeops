@@ -142,7 +142,7 @@ Database migrations are applied in filename order and currently run through
 Generate VAPID keys once and place them in an untracked `.env` file:
 
 ```sh
-docker run --rm -v "$PWD":/app -w /app golang:1.25-bookworm go run ./cmd/vapid
+docker run --rm -v "$PWD":/app -w /app golang:1.27.4-bookworm go run ./cmd/vapid
 ```
 
 Replace the generated subscriber placeholder with your `mailto:` address, then

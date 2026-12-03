@@ -19,7 +19,14 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # A new Go release starts with a cold module and build cache, and the race
+    # step alone took over 10 of the previous 15 minutes with a warm one (GYST-235).
+    timeout-minutes: 25
+    env:
+      # Never let the go command fetch another toolchain: a go.mod line newer than
+      # the installed Go must stop the job, not be satisfied by a silent download
+      # (GYST-235).
+      GOTOOLCHAIN: local
 
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +35,34 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      # go.mod, the Dockerfile and scripts/check.sh must name one Go release, and the
+      # Go that runs here must be exactly that release (GYST-235). `go env GOVERSION`
+      # would hide a silent download under GOTOOLCHAIN=auto, so the job pins local and
+      # this step also forces it inline, so a lost job value cannot pass it.
+      - name: Go release
+        shell: bash
+        run: |
+          set -eu
+          want=$(sed -n 's/^go //p' go.mod)
+          if grep -q '^toolchain' go.mod; then
+            echo "go.mod has a toolchain line; remove it"; exit 1
+          fi
+          image=$(sed -n 's/^FROM golang:\([0-9.]*\)-bookworm AS builder$/\1/p' Dockerfile)
+          script=$(sed -n 's/^IMAGE="golang:\([0-9.]*\)-bookworm"$/\1/p' scripts/check.sh)
+          case "$want" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "go.mod go line is not x.y.z: '$want'"; exit 1 ;;
+          esac
+          [ "$image" = "$want" ] || { echo "Dockerfile names '$image', go.mod names '$want'"; exit 1; }
+          [ "$script" = "$want" ] || { echo "scripts/check.sh names '$script', go.mod names '$want'"; exit 1; }
+          [ "${GOTOOLCHAIN:-}" = local ] || { echo "GOTOOLCHAIN is '${GOTOOLCHAIN:-}', must be local"; exit 1; }
+          have=$(GOTOOLCHAIN=local go env GOVERSION)
+          [ "$have" = "go$want" ] || { echo "installed Go reports '$have', want go$want"; exit 1; }
+          root=$(GOTOOLCHAIN=local go env GOROOT)
+          read -r first < "$root/VERSION"
+          [ "$first" = "go$want" ] || { echo "GOROOT VERSION says '$first', want go$want"; exit 1; }
+          echo "Go release $want: go.mod, Dockerfile, scripts/check.sh and the installed Go agree"
 
       - name: UI shell cache and theme checks
         run: node scripts/check-ui-shell.cjs
