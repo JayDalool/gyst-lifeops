@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"log"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +31,7 @@ const photoPath = "/health/nutrition/photo/analyze"
 // fakeVision is a Provider that also analyses photos.
 type fakeVision struct {
 	fakeCoach
+	mu      sync.Mutex // the real-server test calls from a handler goroutine (GYST-235)
 	gotJPEG []byte
 	calls   int
 	result  healthcoach.FoodPhotoResult
@@ -36,9 +39,37 @@ type fakeVision struct {
 }
 
 func (f *fakeVision) AnalyzeFoodPhoto(_ context.Context, jpeg []byte) (healthcoach.FoodPhotoResult, error) {
+	f.mu.Lock()
 	f.calls++
 	f.gotJPEG = jpeg
+	f.mu.Unlock()
 	return f.result, f.err
+}
+
+// callCount reads calls safely while a server goroutine may still write it.
+func (f *fakeVision) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+// lockedBuffer is a bytes.Buffer safe for the server's goroutines to write
+// while the test reads it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func testJPEG(t *testing.T) []byte {
@@ -354,7 +385,7 @@ func photoPostOnServer(t *testing.T, url, field string, fileBytes []byte, extra 
 // below the 256 KB the server drains from a refused body, so the client reads
 // the 413 instead of a connection reset.
 func TestPhotoAnalyzeOversizeOnRealServerKeepsServing(t *testing.T) {
-	var logs bytes.Buffer
+	var logs, serverLog lockedBuffer
 	f := &fakeVision{result: healthcoach.FoodPhotoResult{
 		Items: []healthcoach.FoodPhotoItem{}, Uncertainties: []string{}, Questions: []string{},
 	}}
@@ -366,7 +397,11 @@ func TestPhotoAnalyzeOversizeOnRealServerKeepsServing(t *testing.T) {
 	h.Service.Now = func() time.Time {
 		return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(tick.Add(1)) * 10 * time.Second)
 	}
-	srv := httptest.NewServer(h)
+	// net/http writes a recovered handler panic to the server's ErrorLog, not
+	// to the handler's logger, so the no-panic check reads that too.
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ErrorLog = log.New(&serverLog, "", 0)
+	srv.Start()
 	serverOpen := true
 	defer func() {
 		if serverOpen {
@@ -399,20 +434,20 @@ func TestPhotoAnalyzeOversizeOnRealServerKeepsServing(t *testing.T) {
 			t.Errorf("%s: the server kept a connection open after a refused body", c.name)
 		}
 	}
-	if f.calls != 0 {
+	if f.callCount() != 0 {
 		t.Fatal("a refused upload reached the provider")
 	}
 
 	// The same server still answers a valid upload.
 	resp, body, err := photoPostOnServer(t, srv.URL, "photo", testJPEG(t), 0)
-	if err != nil || resp.StatusCode != http.StatusOK || f.calls != 1 {
-		t.Fatalf("valid upload after the refusals: %v %v calls=%d %.200s", err, resp, f.calls, body)
+	if err != nil || resp.StatusCode != http.StatusOK || f.callCount() != 1 {
+		t.Fatalf("valid upload after the refusals: %v %v calls=%d %.200s", err, resp, f.callCount(), body)
 	}
 
 	// Close first: a handler goroutine may still be writing its log line.
 	srv.Close()
 	serverOpen = false
-	if strings.Contains(logs.String(), "panic") {
-		t.Fatalf("the server logged a panic: %s", logs.String())
+	if strings.Contains(logs.String(), "panic") || strings.Contains(serverLog.String(), "panic") {
+		t.Fatalf("the server logged a panic: %s %s", logs.String(), serverLog.String())
 	}
 }
