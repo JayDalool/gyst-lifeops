@@ -1,3 +1,4 @@
+- [ ] GYST-246 · Coach: double-tap Send, one answer, no busy · https://github.com/JayDalool/gyst-lifeops/pull/291
 - [ ] GYST-194 · After import: search apple, kitkat; photo review fills banana only · https://gyst.zaylolabs.com/health/nutrition
 - [ ] GYST-188 · Installed iPhone app: sign in, show password, offline page · https://github.com/JayDalool/gyst-lifeops/issues/276
 - [ ] GYST-180 · Nutrition photo: AI macros labelled; typed-back number keeps label · https://gyst.zaylolabs.com/health/nutrition
