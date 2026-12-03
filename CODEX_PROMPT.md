@@ -27,7 +27,7 @@
 
 ### Project: GYST LifeOps Tracker
 - **Type:** Single-user, self-hosted PWA (Progressive Web App)
-- **Stack:** Go 1.25 + SQLite (WAL mode, enforced foreign keys)
+- **Stack:** Go 1.27.4 + SQLite (WAL mode, enforced foreign keys)
 - **Frontend:** Server-rendered Go templates, vanilla JS, plain CSS
 - **Security:** TLS via Tailscale MagicDNS, session-based auth (to be added), CSRF guards
 - **Mobile:** iPhone primary target

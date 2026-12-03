@@ -2,7 +2,7 @@
 # Verification for gyst-lifeops.
 #
 # There is no Go toolchain installed on this host - Go exists only inside
-# Docker (see Dockerfile, which builds from golang:1.25-bookworm). This script
+# Docker (see Dockerfile, which builds from golang:1.27.4-bookworm). This script
 # runs gofmt, go vet, and go test in a throwaway container against the working
 # tree, and caches the module downloads in a named volume so repeat runs are
 # fast.
@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODE="${1:-all}"
-IMAGE="golang:1.25-bookworm"
+IMAGE="golang:1.27.4-bookworm"
 CACHE="gyst-gomodcache"
 
 docker volume create "$CACHE" >/dev/null

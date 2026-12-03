@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -16,7 +17,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"lifeops-tracker/internal/healthcoach"
 )
@@ -312,5 +315,104 @@ func TestPhotoAnalyzeWritesNothingToDisk(t *testing.T) {
 		if m, _ := filepath.Glob(filepath.Join(dir, "*")); len(m) != 0 {
 			t.Fatalf("files written in %s: %v", dir, m)
 		}
+	}
+}
+
+// photoPostOnServer posts a multipart body to a real listener. The recorder
+// used by the other photo tests cannot show what the HTTP server does with a
+// body it refuses to read (GYST-235), so this goes through net/http.
+func photoPostOnServer(t *testing.T, url, field string, fileBytes []byte, extra int) (*http.Response, string, error) {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if extra > 0 {
+		// A large part under another field name, sent before the photo: the intake
+		// skips it, so only the body limit can stop it.
+		pw, _ := mw.CreateFormField("notes")
+		pw.Write(make([]byte, extra))
+	}
+	fw, _ := mw.CreateFormFile(field, "meal.jpg")
+	fw.Write(fileBytes)
+	mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, url+photoPath, &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	// A fresh transport per request, so a connection the server closed is seen as closed.
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 30 * time.Second}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, string(b), nil
+}
+
+// An oversized photo, and a body made oversized by another part, are each
+// refused with the fixed 413 text, never reach the provider, and leave the
+// server answering the next valid upload (GYST-235, #247). The surplus stays
+// below the 256 KB the server drains from a refused body, so the client reads
+// the 413 instead of a connection reset.
+func TestPhotoAnalyzeOversizeOnRealServerKeepsServing(t *testing.T) {
+	var logs bytes.Buffer
+	f := &fakeVision{result: healthcoach.FoodPhotoResult{
+		Items: []healthcoach.FoodPhotoItem{}, Uncertainties: []string{}, Questions: []string{},
+	}}
+	h := visionHandler(t, f)
+	h.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	// The limiter keeps a 3 second gap between photos; a clock that moves on
+	// each call keeps this test fast without touching the limiter.
+	var tick atomic.Int64
+	h.Service.Now = func() time.Time {
+		return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(tick.Add(1)) * 10 * time.Second)
+	}
+	srv := httptest.NewServer(h)
+	serverOpen := true
+	defer func() {
+		if serverOpen {
+			srv.Close()
+		}
+	}()
+
+	big := append([]byte{0xFF, 0xD8, 0xFF}, make([]byte, 8<<20)...)
+	cases := []struct {
+		name  string
+		file  []byte
+		extra int
+	}{
+		{"file over 8 MB", big, 0},
+		{"body over the limit by another part", testJPEG(t), 8<<20 + 64<<10 + 100<<10},
+	}
+	for _, c := range cases {
+		resp, body, err := photoPostOnServer(t, srv.URL, "photo", c.file, c.extra)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s: status %d: %.200s", c.name, resp.StatusCode, body)
+		}
+		var e struct{ Error string }
+		if json.Unmarshal([]byte(body), &e) != nil || !strings.Contains(e.Error, "8 MB") {
+			t.Fatalf("%s: body %.200q", c.name, body)
+		}
+		if c.extra > 0 && !resp.Close {
+			t.Errorf("%s: the server kept a connection open after a refused body", c.name)
+		}
+	}
+	if f.calls != 0 {
+		t.Fatal("a refused upload reached the provider")
+	}
+
+	// The same server still answers a valid upload.
+	resp, body, err := photoPostOnServer(t, srv.URL, "photo", testJPEG(t), 0)
+	if err != nil || resp.StatusCode != http.StatusOK || f.calls != 1 {
+		t.Fatalf("valid upload after the refusals: %v %v calls=%d %.200s", err, resp, f.calls, body)
+	}
+
+	// Close first: a handler goroutine may still be writing its log line.
+	srv.Close()
+	serverOpen = false
+	if strings.Contains(logs.String(), "panic") {
+		t.Fatalf("the server logged a panic: %s", logs.String())
 	}
 }
