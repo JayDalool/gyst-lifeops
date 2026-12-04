@@ -2646,7 +2646,9 @@ func (h *Handler) trackers(w http.ResponseWriter, r *http.Request, segments []st
 	// The tracker on Today posts its rendered date. A separately dated
 	// request can still log an earlier day.
 	ref, _ := url.Parse(sameHostReferer(r, ""))
-	if ref != nil && (ref.Path == "/" || ref.Path == "/today") && logDate != h.Service.TodayString() {
+	// Trailing slashes are the same page: "/today/" and "/" are both Today.
+	todayPage := ref != nil && ref.Path != "" && (strings.TrimRight(ref.Path, "/") == "" || strings.TrimRight(ref.Path, "/") == "/today")
+	if todayPage && logDate != h.Service.TodayString() {
 		if wantsJSON(r) {
 			http.Error(w, "The app day has changed. Refresh Today and try again.", http.StatusConflict)
 		} else {

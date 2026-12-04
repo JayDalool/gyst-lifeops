@@ -545,3 +545,54 @@ func TestStaleLauncherCompleteFromTodayIsRefused(t *testing.T) {
 		t.Fatalf("stale launcher complete wrote %v, error %v", completions, err)
 	}
 }
+
+// A stale tracker from Today with a trailing slash is the same page and is refused.
+func TestStaleTrackerFromTodaySlashIsRefused(t *testing.T) {
+	h := testHandler(t)
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, "/trackers/prayer_isha/toggle", "/today/",
+		url.Values{"log_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("stale tracker from /today/: status %d, want 303", rec.Code)
+	}
+	logs, err := h.Service.Repo.TrackerLogsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("stale tracker from /today/ wrote %v, error %v", logs, err)
+	}
+}
+
+// A stale tracker POST from Referer "/" is refused (the dashboard route
+// serves Today at "/", so this is a real Today page).
+func TestStaleTrackerFromRootIsRefused(t *testing.T) {
+	h := testHandler(t)
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, "/trackers/prayer_isha/toggle", "/",
+		url.Values{"log_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("stale tracker from /: status %d, want 303", rec.Code)
+	}
+	logs, err := h.Service.Repo.TrackerLogsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("stale tracker from / wrote %v, error %v", logs, err)
+	}
+}
+
+// A stale completion from a task's own page (Referer /tasks/7) is not one of
+// the guarded pages, so it still saves as before.
+func TestStaleCompleteFromTaskPageStillSaves(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/tasks/7",
+		url.Values{"return_to": {"/tasks/7"}, "occurrence_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("complete from /tasks/7: status %d", rec.Code)
+	}
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 1 {
+		t.Fatalf("complete from /tasks/7 should still save: %d, error %v", len(completions), err)
+	}
+}
