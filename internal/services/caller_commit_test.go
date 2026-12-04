@@ -14,42 +14,57 @@ import (
 	"modernc.org/sqlite"
 )
 
-// GYST-207 TEST 4 (services): the caller's context ends during COMMIT. The
-// write must be reported as created, with one meal and one audit row.
-// The services package cannot reach the repository's unexported test hook, so
-// this wraps the driver: it cancels the caller's context after COMMIT succeeds.
-// Fictional data only.
+// GYST-207 TEST 4 (services). The caller's context is cancelled through the
+// driver, so the race is real: in "commit-race" the COMMIT really runs, then the
+// caller cancels and the driver returns the execution context's error, which is
+// the caller's on master and nil with the fix. In "cancel-before-commit" the
+// cancel lands on the meal INSERT, before COMMIT. Fictional data only.
 
-type commitCancelConnector struct {
-	dsn    string
-	cancel *func()
+type commitHook struct {
+	cancel context.CancelFunc
+	mode   string // "" (off), "commit-race", "cancel-before-commit"
+	fired  bool
 }
 
-func (c commitCancelConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+type commitHookConnector struct {
+	dsn  string
+	hook *commitHook
+}
 
-func (c commitCancelConnector) Connect(context.Context) (driver.Conn, error) {
+func (c commitHookConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+
+func (c commitHookConnector) Connect(context.Context) (driver.Conn, error) {
 	conn, err := c.Driver().Open(c.dsn)
 	if err != nil {
 		return nil, err
 	}
-	return commitCancelConn{Conn: conn, cancel: c.cancel}, nil
+	return commitHookConn{Conn: conn, hook: c.hook}, nil
 }
 
-type commitCancelConn struct {
+type commitHookConn struct {
 	driver.Conn
-	cancel *func()
+	hook *commitHook
 }
 
-func (c commitCancelConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+func (c commitHookConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	h := c.hook
+	if h.mode == "cancel-before-commit" && !h.fired && len(q) > 6 && q[:6] == "INSERT" {
+		h.fired = true
+		h.cancel()
+	}
 	res, err := c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
-	if q == "COMMIT" && err == nil && *c.cancel != nil {
-		(*c.cancel)()
-		*c.cancel = nil // fire once, on the diary write's COMMIT
+	if h.mode == "commit-race" && !h.fired && q == "COMMIT" && err == nil {
+		h.fired = true
+		h.cancel()
+		return res, ctx.Err() // the COMMIT landed; report what the driver call saw
 	}
 	return res, err
 }
 
-func TestDiaryWriteCancelledDuringCommitKeepsMealAndAudit(t *testing.T) {
+// hookedService is a service whose connection can cancel the caller mid-write.
+// The setup write is done before the hook is armed.
+func hookedService(t *testing.T) (*Service, *sql.DB, *commitHook, context.Context) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "commit.db")
 	setup, err := db.Open(path)
 	if err != nil {
@@ -59,33 +74,118 @@ func TestDiaryWriteCancelledDuringCommitKeepsMealAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	setup.Close()
-
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var armed func() = nil
-	database := sql.OpenDB(commitCancelConnector{dsn: path, cancel: &armed})
+	t.Cleanup(cancel)
+	hook := &commitHook{cancel: cancel}
+	database := sql.OpenDB(commitHookConnector{dsn: path, hook: hook})
 	t.Cleanup(func() { database.Close() })
 	database.SetMaxOpenConns(1)
 	s := New(repository.New(database))
 	s.Now = func() time.Time { return time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC) }
+	return s, database, hook, ctx
+}
 
+func countRows(t *testing.T, database *sql.DB, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := database.QueryRow(q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestDiaryCommitRaceKeepsMealAndAudit(t *testing.T) {
+	s, database, hook, ctx := hookedService(t)
 	kcal := 250.0
-	food := catalogueFood(t, s, "commit-oats", "Test oats", &kcal, nil, nil)
-	armed = cancel // the setup COMMIT above did not arm it
+	food := catalogueFood(t, s, "race-oats", "Test oats", &kcal, nil, nil)
+	hook.mode = "commit-race"
 	res, err := s.AddDiaryItem(ctx, DiaryActor{}, models.NewDiaryItem{
 		IdempotencyKey: newKey(), MealSlot: "breakfast", FoodID: food.ID, Unit: "g", Amount: 50,
 	})
-	if err != nil {
-		t.Fatalf("commit landed, want no error: %v", err)
+	if err != nil || !res.Created {
+		t.Fatalf("the COMMIT landed: want created and no error; got created %v, err %v", res.Created, err)
 	}
-	if !res.Created {
-		t.Fatal("commit landed, want Created")
+	if n := countRows(t, database, "SELECT count(*) FROM nutrition_meals"); n != 1 {
+		t.Fatalf("meals after the race: %d", n)
 	}
-	var meals, audits int
-	if err := database.QueryRow("SELECT count(*) FROM nutrition_meals").Scan(&meals); err != nil || meals != 1 {
-		t.Fatalf("meal rows: %d, %v", meals, err)
+	if n := countRows(t, database, "SELECT count(*) FROM audit_events WHERE action = ?", AuditActionNutritionMealCreate); n != 1 {
+		t.Fatalf("audit rows after the race: %d", n)
 	}
-	if err := database.QueryRow("SELECT count(*) FROM audit_events WHERE action = ?", AuditActionNutritionMealCreate).Scan(&audits); err != nil || audits != 1 {
-		t.Fatalf("audit rows after a cancel during COMMIT: %d, %v", audits, err)
+}
+
+func TestDiaryHealthFoodCommitRaceKeepsMealAndAudit(t *testing.T) {
+	s, database, hook, ctx := hookedService(t)
+	mine := models.HealthFood{Name: "Test shake", Serving: "1 bottle", Kcal: fp(180), ProteinG: fp(30), Active: true}
+	if err := s.Repo.CreateHealthFood(&mine); err != nil {
+		t.Fatal(err)
+	}
+	hook.mode = "commit-race"
+	res, err := s.AddDiaryItem(ctx, DiaryActor{}, models.NewDiaryItem{
+		IdempotencyKey: newKey(), MealSlot: "snack", HealthFoodID: mine.ID, Unit: "serving", Amount: 1,
+	})
+	if err != nil || !res.Created {
+		t.Fatalf("the COMMIT landed: want created and no error; got created %v, err %v", res.Created, err)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM nutrition_meals"); n != 1 {
+		t.Fatalf("meals after the race: %d", n)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM audit_events WHERE action = ?", AuditActionNutritionMealCreate); n != 1 {
+		t.Fatalf("audit rows after the race: %d", n)
+	}
+}
+
+// The camera answer: the handler says "Nothing was saved" only on an error from
+// this call, so a landed COMMIT must come back with no error.
+func TestCameraCommitRaceSavesAndReturnsNoError(t *testing.T) {
+	s, database, hook, ctx := hookedService(t)
+	hook.mode = "commit-race"
+	res, err := s.AddCameraMeal(ctx, DiaryActor{}, CameraMeal{IdempotencyKey: newKey(), MealSlot: "dinner",
+		Items: []CameraItem{{Name: "Test stew", Grams: 100, Nutrients: models.Nutrients{Kcal: cp(200)}}}})
+	if err != nil || !res.Created {
+		t.Fatalf("the COMMIT landed: want created and no error; got created %v, err %v", res.Created, err)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM nutrition_meals WHERE created_via = 'camera'"); n != 1 {
+		t.Fatalf("camera meals after the race: %d", n)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM audit_events WHERE action = ?", AuditActionNutritionMealCreate); n != 1 {
+		t.Fatalf("audit rows after the race: %d", n)
+	}
+}
+
+func TestCancelBeforeCommitStoresNothing(t *testing.T) {
+	s, database, hook, ctx := hookedService(t)
+	kcal := 250.0
+	food := catalogueFood(t, s, "before-oats", "Test oats", &kcal, nil, nil)
+	hook.mode = "cancel-before-commit"
+	if _, err := s.AddDiaryItem(ctx, DiaryActor{}, models.NewDiaryItem{
+		IdempotencyKey: newKey(), MealSlot: "breakfast", FoodID: food.ID, Unit: "g", Amount: 50,
+	}); err == nil {
+		t.Fatal("cancelled before COMMIT: want an error")
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM nutrition_meals"); n != 0 {
+		t.Fatalf("meals after a cancel before COMMIT: %d", n)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM audit_events WHERE action = ?", AuditActionNutritionMealCreate); n != 0 {
+		t.Fatalf("audit rows after a cancel before COMMIT: %d", n)
+	}
+}
+
+func TestRepeatKeyWritesNothingMore(t *testing.T) {
+	s, database, _, ctx := hookedService(t)
+	kcal := 250.0
+	food := catalogueFood(t, s, "repeat-oats", "Test oats", &kcal, nil, nil)
+	in := models.NewDiaryItem{IdempotencyKey: newKey(), MealSlot: "breakfast", FoodID: food.ID, Unit: "g", Amount: 50}
+	if _, err := s.AddDiaryItem(ctx, DiaryActor{}, in); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.AddDiaryItem(ctx, DiaryActor{}, in)
+	if err != nil || res.Created {
+		t.Fatalf("repeat key: want no error and Created false; got %v, %+v", err, res)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM nutrition_meals"); n != 1 {
+		t.Fatalf("meals after a repeat key: %d", n)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM audit_events WHERE action = ?", AuditActionNutritionMealCreate); n != 1 {
+		t.Fatalf("audit rows after a repeat key: %d", n)
 	}
 }
