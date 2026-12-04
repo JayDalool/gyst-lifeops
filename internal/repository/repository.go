@@ -8,7 +8,8 @@ import (
 )
 
 type Repository struct {
-	db *sql.DB
+	db             *sql.DB
+	immediateWrite chan struct{}
 }
 
 type scanner interface {
@@ -16,7 +17,7 @@ type scanner interface {
 }
 
 func New(database *sql.DB) *Repository {
-	return &Repository{db: database}
+	return &Repository{db: database, immediateWrite: make(chan struct{}, 1)}
 }
 
 func nullString(value string) any {
