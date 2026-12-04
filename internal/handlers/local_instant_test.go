@@ -29,8 +29,13 @@ func TestStoredUTCInstantDisplaysInAppTimezone(t *testing.T) {
 		{"/archive", ">Jul 15, 8:00 PM</span>"},
 		{"/roadmap", "imported Jul 15, 8:00 PM"},
 	} {
-		if body := getProjects(t, h, tc.path); !strings.Contains(body, tc.want) {
+		body := getProjects(t, h, tc.path)
+		if !strings.Contains(body, tc.want) {
 			t.Errorf("%s did not render %q", tc.path, tc.want)
+		}
+		// The old UTC display (before this change) must be gone from the page.
+		if strings.Contains(body, "Jul 16, 1:00 AM") {
+			t.Errorf("%s still shows the stored UTC time (Jul 16, 1:00 AM)", tc.path)
 		}
 	}
 }
