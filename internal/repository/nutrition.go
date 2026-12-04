@@ -20,23 +20,11 @@ var ErrDiaryItemState = errors.New("diary item is not in the expected state")
 // immediateTx runs fn inside BEGIN IMMEDIATE on one connection, so a
 // read-then-write sequence can't lose a lock upgrade to another writer.
 func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
-	// Queue repository immediate writers before they borrow connections. Plain
-	// writes and other processes still contend through SQLite's busy handler.
-	select {
-	case r.immediateWrite <- struct{}{}:
-		defer func() { <-r.immediateWrite }()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-
 	conn, err := r.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 
 	// BEGIN can report an error after acquiring the write lock. Until COMMIT
 	// succeeds, roll back even when BEGIN failed or the callback panicked.
@@ -57,9 +45,6 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 		return err
 	}
 	if err := fn(conn); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
 		return err
 	}
 	// Once commit starts, report SQLite's result even if the caller cancels.
