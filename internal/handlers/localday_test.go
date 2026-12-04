@@ -354,3 +354,66 @@ func TestPrayerTimezoneIsTheApplicationTimezone(t *testing.T) {
 		t.Fatal("settings must show the application timezone read-only and not submit it")
 	}
 }
+
+func TestStaleCurrentDayTaskActionsRefreshWithoutSaving(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	for _, returnTo := range []string{"/today", "/checklist", "/tasks?status=all"} {
+		path := fmt.Sprintf("/tasks/%d/complete", task.ID)
+		values := url.Values{"return_to": {returnTo}, "occurrence_date": {"2026-11-01"}}
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", "http://example.com"+returnTo)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != returnTo {
+			t.Fatalf("%s: status %d, Location %q", returnTo, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 0 {
+		t.Fatalf("stale actions wrote %v, error %v", completions, err)
+	}
+	current := postForm(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), url.Values{
+		"return_to": {"/today"}, "occurrence_date": {"2026-11-02"},
+	})
+	if current.Code != http.StatusSeeOther {
+		t.Fatalf("current completion failed: %d", current.Code)
+	}
+	late := postForm(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), url.Values{
+		"return_to": {"/today"}, "occurrence_date": {"2026-11-01"},
+	})
+	if loc := locationOf(t, late); late.Code != http.StatusSeeOther || loc.Query().Get("celebrate_date") != "2026-11-01" {
+		t.Fatalf("explicit late completion: status %d, Location %s", late.Code, loc)
+	}
+	completions, err = h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 2 {
+		t.Fatalf("current and explicitly dated actions wrote %v, error %v", completions, err)
+	}
+}
+
+func TestStaleTodayTrackerDoesNotSave(t *testing.T) {
+	h := testHandler(t)
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	req := httptest.NewRequest(http.MethodPost, "/trackers/prayer_isha/toggle", strings.NewReader("log_date=2026-11-01"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Referer", "http://example.com/today")
+	req.Header.Set("X-Requested-With", "fetch")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale tracker status = %d, want %d", rec.Code, http.StatusConflict)
+	}
+	logs, err := h.Service.Repo.TrackerLogsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("stale tracker wrote %v, error %v", logs, err)
+	}
+	late := postForm(t, h, "/trackers/prayer_isha/toggle", url.Values{"log_date": {"2026-11-01"}})
+	if late.Code != http.StatusSeeOther {
+		t.Fatalf("explicit past tracker date failed: %d", late.Code)
+	}
+}
