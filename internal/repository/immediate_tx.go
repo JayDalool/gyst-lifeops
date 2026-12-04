@@ -1,0 +1,51 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+)
+
+// immediateTx runs fn inside BEGIN IMMEDIATE on one connection, so a
+// read-then-write sequence can't lose a lock upgrade to another writer.
+// BEGIN, COMMIT and ROLLBACK run on a context that cannot end: a cancel that
+// lands inside the driver would leave the write lock held by a pooled
+// connection. BEGIN is bounded by the busy timeout instead.
+func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	// Any exit that is not a clean COMMIT (error, panic, Goexit) rolls back.
+	// Without a confirmed rollback the connection is dropped, so the pool
+	// cannot hand out an open transaction.
+	cleanupCtx := context.WithoutCancel(ctx)
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		if _, err := conn.ExecContext(cleanupCtx, "ROLLBACK"); err != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+
+	if _, err := conn.ExecContext(cleanupCtx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	if err := fn(conn); err != nil {
+		return err
+	}
+	// A caller who cancelled before COMMIT gets the cancel and a rollback.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Once COMMIT starts, SQLite's result is reported even if the caller cancels.
+	if _, err := conn.ExecContext(cleanupCtx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}

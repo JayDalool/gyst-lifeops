@@ -104,3 +104,43 @@ func TestImmediateTxCancellation(t *testing.T) {
 		})
 	}
 }
+
+// A cancel that lands while the body runs rolls the body back and returns the
+// caller's ctx.Err(); nothing is committed and the write lock is released.
+func TestImmediateTxCancelDuringBodyRollsBack(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	database := sql.OpenDB(immediateTestConnector{
+		dsn: filepath.Join(t.TempDir(), "test.db"),
+		exec: func(execCtx context.Context, exec driver.ExecerContext, query string, args []driver.NamedValue) (driver.Result, error) {
+			return exec.ExecContext(execCtx, query, args)
+		},
+	})
+	defer database.Close()
+	database.SetMaxOpenConns(2)
+	if _, err := database.Exec("CREATE TABLE writes (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(database)
+	err := repo.immediateTx(ctx, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, "INSERT INTO writes VALUES (1)"); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	var n int
+	if err := database.QueryRow("SELECT count(*) FROM writes").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("rows after cancelled body: %d, %v", n, err)
+	}
+	// The lock is free: a second immediate write on another connection commits.
+	if err := repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(context.Background(), "INSERT INTO writes VALUES (2)")
+		return err
+	}); err != nil {
+		t.Fatalf("write after rollback: %v", err)
+	}
+}
