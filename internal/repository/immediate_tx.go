@@ -6,6 +6,13 @@ import (
 	"database/sql/driver"
 )
 
+// immediateTxBodyHook is a test seam, nil in production. The repository's
+// caller tests set it to cancel the caller's context or panic once the
+// transaction has started, so the cleanup is tested mid-transaction. It is
+// unexported on purpose: nothing outside this package may change the
+// transaction's behaviour.
+var immediateTxBodyHook func(ctx context.Context)
+
 // immediateTx runs fn inside BEGIN IMMEDIATE on one connection, so a
 // read-then-write sequence can't lose a lock upgrade to another writer.
 // BEGIN, COMMIT and ROLLBACK run on a context that cannot end: a cancel that
@@ -43,6 +50,9 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 	// A caller who cancelled during BEGIN gets the cancel before the body runs.
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if immediateTxBodyHook != nil {
+		immediateTxBodyHook(ctx)
 	}
 	if err := fn(conn); err != nil {
 		return err
