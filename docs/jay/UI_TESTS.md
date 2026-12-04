@@ -1,3 +1,4 @@
+- [ ] GYST-211 · Today done time, Archive archived time, Roadmap import time show your local time · https://github.com/JayDalool/gyst-lifeops/tree/GYST-211-local-instant-display
 - [ ] GYST-241 · My foods edit page opens; AI foods labelled, unchanged Save · https://github.com/JayDalool/gyst-lifeops/pull/295
 - [ ] GYST-246 · Coach: double-tap Send, one answer, no busy · https://github.com/JayDalool/gyst-lifeops/pull/291
 - [ ] GYST-194 · After import: search apple, kitkat; photo review fills banana only · https://gyst.zaylolabs.com/health/nutrition
