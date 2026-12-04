@@ -1,0 +1,25 @@
+{{define "content"}}
+{{/* A food saved from a photo review (GYST-241). Values are per 100 g at full
+     precision, in text boxes: a number box would block or rewrite 133.33333333333334
+     and an unchanged Save would then store a different number. */}}
+<div class="gyst-scope hv3">
+<header class="hv3-ph"><div class="hv3-ph-copy"><p class="hv3-eyebrow"><a href="/health/foods">My foods &amp; products</a></p><h1>{{if .Form.Name}}{{.Form.Name}}{{else}}Saved food{{end}}</h1></div></header>
+{{if .Error}}<p class="hv3-banner warn" role="alert" id="food-error">{{template "gyst.icon" "circle-alert"}}<span>{{.Error}}</span></p>{{end}}
+<section class="hv3-card">
+<form class="hv3-form" method="post" action="/health/foods/saved/{{.FoodID}}">
+  <input type="hidden" name="id" value="{{.Form.ID}}">
+  <input type="hidden" name="version" value="{{.Form.Version}}">
+  <input type="hidden" name="was_active" value="{{.Form.WasActive}}">
+  <label class="hv3-field wide"><span>Name</span><input name="name" maxlength="120" required autocomplete="off" value="{{.Form.Name}}"{{if .Error}} aria-describedby="food-error"{{end}}></label>
+  <label class="hv3-field"><span>Calories{{if .AI.Kcal}} (AI estimate){{end}}</span><input name="kcal" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Kcal}}"></label>
+  <label class="hv3-field"><span>Protein (g){{if .AI.ProteinG}} (AI estimate){{end}}</span><input name="protein" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Protein}}"></label>
+  <label class="hv3-field"><span>Carbs (g){{if .AI.CarbsG}} (AI estimate){{end}}</span><input name="carbs" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Carbs}}"></label>
+  <label class="hv3-field"><span>Fat (g){{if .AI.FatG}} (AI estimate){{end}}</span><input name="fat" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Fat}}"></label>
+  <label class="hv3-field"><span>Fiber (g)</span><input name="fibre" type="text" inputmode="decimal" autocomplete="off" value="{{.Form.Fibre}}"></label>
+  <label class="hv3-field"><span>Status</span><select name="active"><option value="1"{{if eq .Form.Active "1"}} selected{{end}}>Active</option><option value="0"{{if eq .Form.Active "0"}} selected{{end}}>Inactive</option></select></label>
+  <button class="hv3-btn" type="submit">Save</button>
+</form>
+<p class="hv3-s">Values per 100 g. A value you change becomes yours; one you leave alone stays an AI estimate. Leave a value blank if you don't know it. Nothing is deleted: Inactive takes the food out of use.</p>
+</section>
+</div>
+{{end}}

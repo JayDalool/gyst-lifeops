@@ -1,6 +1,9 @@
 package models
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // Food diary (Issue #207). All nutrient values are nullable: nil means
 // "not recorded", never zero.
@@ -123,11 +126,12 @@ type DiaryItem struct {
 	AIEstGrams *float64 `json:"ai_est_grams"`
 	// AIEst* are the AI's own nutrient figures at its estimated grams (GYST-179);
 	// nil when the AI gave none, never 0.
-	AIEstKcal     *float64 `json:"ai_est_kcal"`
-	AIEstProteinG *float64 `json:"ai_est_protein_g"`
-	AIEstCarbsG   *float64 `json:"ai_est_carbs_g"`
-	AIEstFatG     *float64 `json:"ai_est_fat_g"`
-	CreatedVia    string   `json:"created_via"`
+	AIEstKcal     *float64  `json:"ai_est_kcal"`
+	AIEstProteinG *float64  `json:"ai_est_protein_g"`
+	AIEstCarbsG   *float64  `json:"ai_est_carbs_g"`
+	AIEstFatG     *float64  `json:"ai_est_fat_g"`
+	CreatedVia    string    `json:"created_via"`
+	Link          *FoodLink `json:"-"`
 }
 
 // AIAccuracyStat is the gap between the AI estimate and the saved value of one
@@ -184,7 +188,10 @@ func EstimateHolds(saved, est *float64, grams, estGrams float64) bool {
 // ItemEstimated classifies one live item. Only items saved from a photo review
 // with the AI's numbers kept (provenance ai_estimate, or user after an edit)
 // can hold estimates; a database or label item never does.
-func ItemEstimated(provenance string, grams, estGrams *float64, saved, est Nutrients) EstimatedValues {
+func ItemEstimated(provenance string, grams, estGrams *float64, saved, est Nutrients, link *FoodLink) EstimatedValues {
+	if link != nil { // a linked row is decided by its food alone (GYST-236 B5)
+		return FoodEstimated(link.Provenance, link.Mask, saved)
+	}
 	if (provenance != NutritionProvenanceAIEstimate && provenance != "user") || grams == nil || estGrams == nil {
 		return EstimatedValues{}
 	}
@@ -200,5 +207,60 @@ func ItemEstimated(provenance string, grams, estGrams *float64, saved, est Nutri
 func (it DiaryItem) Estimated() EstimatedValues {
 	return ItemEstimated(it.NutritionProvenance, it.Grams, it.AIEstGrams,
 		Nutrients{Kcal: it.Kcal, ProteinG: it.ProteinG, CarbsG: it.CarbsG, FatG: it.FatG},
-		Nutrients{Kcal: it.AIEstKcal, ProteinG: it.AIEstProteinG, CarbsG: it.AIEstCarbsG, FatG: it.AIEstFatG})
+		Nutrients{Kcal: it.AIEstKcal, ProteinG: it.AIEstProteinG, CarbsG: it.AIEstCarbsG, FatG: it.AIEstFatG}, it.Link)
+}
+
+// SavedFoodPrefix starts the provider_id of a food saved from a photo review.
+const SavedFoodPrefix = "photo:"
+
+// SavedFood: the owner's own catalogue row, saved from a review.
+func (f NutritionFood) SavedFood() bool {
+	return f.Provider == "user" && strings.HasPrefix(f.ProviderID, SavedFoodPrefix)
+}
+
+// Estimated says which values of the row are still the AI's.
+func (f NutritionFood) Estimated() EstimatedValues {
+	return FoodEstimated(f.DataProvenance, f.DatasetVersion, f.Nutrients)
+}
+
+// FoodLink is what the reader needs of the food a diary item points at.
+type FoodLink struct{ Provenance, Mask string }
+
+// FoodAIMask is the one writer of the mask kept in dataset_version.
+func FoodAIMask(e EstimatedValues) string {
+	var parts []string
+	for _, p := range []struct {
+		on   bool
+		name string
+	}{{e.Kcal, "kcal"}, {e.ProteinG, "protein_g"}, {e.CarbsG, "carbs_g"}, {e.FatG, "fat_g"}} {
+		if p.on {
+			parts = append(parts, p.name)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "ai:" + strings.Join(parts, ",")
+}
+
+var foodAIMasks = func() map[string]EstimatedValues {
+	m := map[string]EstimatedValues{}
+	for i := 1; i < 16; i++ {
+		e := EstimatedValues{i&1 != 0, i&2 != 0, i&4 != 0, i&8 != 0}
+		m[FoodAIMask(e)] = e
+	}
+	return m
+}()
+
+// FoodEstimated is the one parser: only the writer's own 15 forms narrow the
+// label; anything else on an ai_estimate row labels every present value.
+func FoodEstimated(provenance, mask string, v Nutrients) EstimatedValues {
+	if provenance != NutritionProvenanceAIEstimate {
+		return EstimatedValues{}
+	}
+	e, ok := foodAIMasks[mask]
+	if !ok {
+		e = EstimatedValues{true, true, true, true}
+	}
+	return EstimatedValues{e.Kcal && v.Kcal != nil, e.ProteinG && v.ProteinG != nil, e.CarbsG && v.CarbsG != nil, e.FatG && v.FatG != nil}
 }

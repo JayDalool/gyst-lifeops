@@ -42,6 +42,10 @@ const (
 	AuditActionNutritionMealUpdate  = "nutrition.meal.update"
 	AuditActionNutritionMealArchive = "nutrition.meal.archive"
 
+	// Saved foods (GYST-241). Detail is a fixed phrase, never a name or a value.
+	AuditActionNutritionFoodUpdate  = "nutrition.food.update"
+	AuditActionNutritionFoodArchive = "nutrition.food.archive"
+
 	AuditActorHuman   = "human"
 	AuditActorMachine = "machine"
 	AuditActorSystem  = "system"
@@ -72,6 +76,7 @@ var auditActions = map[string]bool{
 	AuditActionReauthFailed: true, AuditActionAccessDenied: true,
 	AuditActionHealthSyncRefused:   true,
 	AuditActionNutritionMealCreate: true, AuditActionNutritionMealUpdate: true, AuditActionNutritionMealArchive: true,
+	AuditActionNutritionFoodUpdate: true, AuditActionNutritionFoodArchive: true,
 	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true,
 }
 

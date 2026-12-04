@@ -45,6 +45,7 @@ type cameraNonce struct {
 	// estNut is the AI's own nutrition per item (at est's grams), parallel to
 	// est. Set only for items with no database match (GYST-180); nil otherwise.
 	estNut []*models.Nutrients
+	aiFood []bool // the item's server-held match is an AI food
 	state  int
 }
 
@@ -92,6 +93,14 @@ func (c *cameraStore) issueWithNutrition(session string, est []*float64, estNut 
 	}
 	c.m[nonce] = &cameraNonce{session: sessionKey(session), expires: now.Add(cameraNonceTTL), est: est, estNut: estNut}
 	return nonce
+}
+
+func (c *cameraStore) setAIFood(nonce string, v []bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.m[nonce]; n != nil {
+		n.aiFood = v
+	}
 }
 
 type claimResult int
@@ -142,6 +151,7 @@ type photoMatch struct {
 	Name   string           `json:"name"`
 	Source string           `json:"source"` // "My foods" or "database"
 	Per100 models.Nutrients `json:"per_100g"`
+	AI     map[string]bool  `json:"ai,omitempty"` // values the AI gave, by name
 }
 
 type photoReviewItem struct {
@@ -170,9 +180,11 @@ func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoRes
 	out := photoReview{Items: make([]photoReviewItem, 0, len(res.Items)), Uncertainties: res.Uncertainties, Questions: res.Questions}
 	est := make([]*float64, len(res.Items))
 	estNut := make([]*models.Nutrients, len(res.Items))
+	aiFood := make([]bool, len(res.Items))
 	for i, it := range res.Items {
 		est[i] = it.EstGrams
 		match := h.matchFood(r, it.Name)
+		aiFood[i] = match != nil && match.AI != nil
 		if match != nil || it.EstGrams == nil {
 			it.Est = nil
 		}
@@ -183,6 +195,7 @@ func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoRes
 		out.Items = append(out.Items, photoReviewItem{FoodPhotoItem: it, Idx: i, Match: match, AskGrams: it.Confidence < 0.5 || !it.Visible})
 	}
 	out.Nonce = h.camera.issueWithNutrition(sessionToken(r), est, estNut, h.Service.Now())
+	h.camera.setAIFood(out.Nonce, aiFood)
 	return out
 }
 
@@ -273,17 +286,79 @@ func (h *Handler) matchFood(r *http.Request, name string) *photoMatch {
 	if err != nil {
 		return nil
 	}
-	for _, want := range names { // names are in preference order
+	pick := func(want string, ok func(models.NutritionFood) bool) *photoMatch {
 		for _, f := range foods { // foods are in source order
-			if f.NormalizedName != want {
+			if f.NormalizedName != want || !ok(f.NutritionFood) {
 				continue
 			}
-			if per, ok := per100Of(f.NutritionFood); ok {
-				return &photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per}
+			if m, ok := matchOf(f); ok {
+				return &m
 			}
 		}
+		return nil
 	}
-	return nil
+	// The owner's own saved food, then the database (every name form), then an
+	// AI-saved food; a saved food only on the photo's own name (GYST-236).
+	base := services.NormalizeFoodName(name)
+	if m := pick(base, func(f models.NutritionFood) bool { return f.SavedFood() && !f.Estimated().Any() }); m != nil {
+		return m
+	}
+	for _, want := range names {
+		if m := pick(want, func(f models.NutritionFood) bool { return !f.SavedFood() }); m != nil {
+			return m
+		}
+	}
+	return pick(base, models.NutritionFood.SavedFood)
+}
+
+// foodSource is the one text for where a catalogue food's numbers come from.
+func foodSource(f models.NutritionFood) string {
+	switch {
+	case f.SavedFood() && f.Estimated().Any():
+		return "My foods, AI estimate"
+	case f.SavedFood():
+		return "My foods"
+	}
+	return "database"
+}
+
+// aiPartNote names the AI values of a saved food that only partly is the AI's
+// ("AI: protein, fat"), and is empty when all its present values are, or none.
+func aiPartNote(f models.NutritionFood) string {
+	e := f.Estimated()
+	if !e.Any() {
+		return ""
+	}
+	var ai []string
+	rest := false
+	for _, v := range []struct {
+		name    string
+		ai, has bool
+	}{{"calories", e.Kcal, f.Kcal != nil}, {"protein", e.ProteinG, f.ProteinG != nil}, {"carbs", e.CarbsG, f.CarbsG != nil}, {"fat", e.FatG, f.FatG != nil}} {
+		switch {
+		case v.ai:
+			ai = append(ai, v.name)
+		case v.has:
+			rest = true
+		}
+	}
+	if !rest {
+		return ""
+	}
+	return " (AI: " + strings.Join(ai, ", ") + ")"
+}
+
+func matchOf(f services.FoodChoice) (photoMatch, bool) {
+	per, ok := per100Of(f.NutritionFood)
+	if !ok {
+		return photoMatch{}, false
+	}
+	e := f.Estimated()
+	m := photoMatch{Ref: f.Ref, Name: f.Name, Source: foodSource(f.NutritionFood), Per100: per}
+	if e.Any() {
+		m.AI = map[string]bool{"kcal": e.Kcal, "protein_g": e.ProteinG, "carbs_g": e.CarbsG, "fat_g": e.FatG}
+	}
+	return m, true
 }
 
 func scalePer(n models.Nutrients, k float64) models.Nutrients {
@@ -363,6 +438,10 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 				return
 			}
 			seen[*it.Idx] = true
+			if *it.Idx < 0 || *it.Idx >= len(n.est) {
+				writeJSONError(w, http.StatusBadRequest, "Check the review: unknown photo item.")
+				return
+			}
 		}
 		ci := services.CameraItem{Name: it.Name, Grams: it.Grams,
 			Nutrients: models.Nutrients{Kcal: it.Kcal, ProteinG: it.P, CarbsG: it.C, FatG: it.F, FiberG: it.Fib}}
@@ -374,6 +453,16 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 		}
 		if err := h.linkPrefill(&ci, it.FoodRef); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "Check the review: "+err.Error()+".")
+			return
+		}
+		if it.Idx != nil && ci.FoodID == nil && *it.Idx < len(n.aiFood) && n.aiFood[*it.Idx] {
+			writeJSONError(w, http.StatusBadRequest, "Check the review: pick this food again with Swap.")
+			return
+		}
+		// GYST-241 P2: a saved AI food that did not link (swapped or added, or its
+		// link lost) would store the owner's numbers without the AI label.
+		if ci.FoodID == nil && h.aiSavedFoodItem(r, it.FoodRef, it.Name) {
+			writeJSONError(w, http.StatusBadRequest, "Check the review: pick this food again with Swap.")
 			return
 		}
 		meal.Items = append(meal.Items, ci)
@@ -413,6 +502,20 @@ var errDatabaseMacros = errors.New("nutrition of a database food can't be edited
 // that is close is replaced. A ref that does not resolve (unknown, superseded,
 // archived, a My food) is ignored and the item stays Jay's own free-form row.
 // GYST-179: a forged or edited value is never attributed to the database.
+// aiSavedFoodItem says the item is an AI-estimated saved food: the food its
+// ref names, or else the one its typed name matches. Such an item must link to
+// the food (GYST-241 P2); otherwise its AI values would be saved unlabelled.
+func (h *Handler) aiSavedFoodItem(r *http.Request, ref, name string) bool {
+	kind, raw, _ := strings.Cut(ref, ":")
+	if id, err := strconv.ParseInt(raw, 10, 64); kind == "nf" && err == nil && id > 0 {
+		if f, err := h.Service.Repo.GetNutritionFood(id); err == nil && f.SavedFood() && f.Estimated().Any() {
+			return true
+		}
+	}
+	m := h.matchFood(r, name)
+	return m != nil && m.AI != nil
+}
+
 func (h *Handler) linkPrefill(ci *services.CameraItem, ref string) error {
 	kind, raw, _ := strings.Cut(ref, ":")
 	id, err := strconv.ParseInt(raw, 10, 64)
@@ -420,7 +523,11 @@ func (h *Handler) linkPrefill(ci *services.CameraItem, ref string) error {
 		return nil
 	}
 	f, err := h.Service.Repo.GetNutritionFood(id)
-	if err != nil || f.SupersededAt != "" || f.ArchivedAt != "" ||
+	// A saved food that was changed or made Inactive while the review was open
+	// still links to the exact (immutable) version the review showed. Dropping
+	// the link would store its AI numbers as the owner's (GYST-236 B2).
+	stale := f.SupersededAt != "" || f.ArchivedAt != ""
+	if err != nil || (stale && !f.SavedFood()) ||
 		(f.Provider == "user" && strings.HasPrefix(f.ProviderID, "health_food:")) {
 		return nil
 	}
@@ -484,11 +591,11 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]photoMatch, 0, photoFoodsResults)
 	for _, f := range found {
-		per, ok := per100Of(f.NutritionFood) // only foods a gram row can be scaled from
+		m, ok := matchOf(f) // only foods a gram row can be scaled from
 		if !ok {
 			continue
 		}
-		out = append(out, photoMatch{Ref: f.Ref, Name: f.Name, Source: "database", Per100: per})
+		out = append(out, m)
 		if len(out) == photoFoodsResults {
 			break
 		}

@@ -115,9 +115,38 @@ func (s *Service) SearchFoods(ctx context.Context, query string) ([]FoodChoice, 
 		out = append(out, FoodChoice{Ref: "nf:" + strconv.FormatInt(f.ID, 10), NutritionFood: f})
 	}
 	if len(out) > diarySearchLimit {
-		out = out[:diarySearchLimit]
+		out = cutKeepingSavedExact(out, q)
 	}
 	return out, nil
+}
+
+// cutKeepingSavedExact cuts a search to diarySearchLimit, but a saved food
+// whose whole name is the query never falls off the end: My foods that merely
+// contain the query come first and 20 of them would hide it (GYST-236 B9). Only
+// saved foods move, so with none the cut is the plain one and the page is
+// unchanged (GYST-241 c8).
+func cutKeepingSavedExact(out []FoodChoice, q string) []FoodChoice {
+	var keep []FoodChoice
+	for _, f := range out[diarySearchLimit:] {
+		if f.SavedFood() && f.NormalizedName == q {
+			keep = append(keep, f)
+		}
+	}
+	if len(keep) == 0 {
+		return out[:diarySearchLimit]
+	}
+	isKept := func(f FoodChoice) bool { return f.SavedFood() && f.NormalizedName == q }
+	kept := append([]FoodChoice(nil), out[:diarySearchLimit]...)
+	if len(keep) > diarySearchLimit {
+		keep = keep[:diarySearchLimit]
+	}
+	// Make room by dropping from the end the entries that are not themselves such a food.
+	for i := len(kept) - 1; i >= 0 && len(kept)+len(keep) > diarySearchLimit; i-- {
+		if !isKept(kept[i]) {
+			kept = append(kept[:i], kept[i+1:]...)
+		}
+	}
+	return append(kept, keep...)
 }
 
 // SearchCatalogueFoods is SearchFoods without My foods: only catalogue rows a
@@ -325,6 +354,11 @@ func (s *Service) UpdateDiaryItemAmount(ctx context.Context, actor DiaryActor, i
 	food, err := s.Repo.GetNutritionFood(*it.FoodID)
 	if err != nil {
 		return err
+	}
+	// A linked row's nutrition is its food's. If the two disagree, rescaling
+	// from the food would overwrite a value the owner typed (GYST-241 R6).
+	if it.NutritionProvenance != food.DataProvenance {
+		return healthInvalid("this entry's nutrition is no longer the food's, so its amount can't be changed here")
 	}
 	nutrients, grams, err := ScaleNutrients(food, it.Unit, amount)
 	if err != nil {

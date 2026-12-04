@@ -438,6 +438,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.healthFoods(w, r)
 		} else if len(segments) == 3 && segments[1] == "foods" {
 			h.healthFood(w, r, segments[2])
+		} else if len(segments) == 4 && segments[1] == "foods" && segments[2] == "saved" {
+			h.healthSavedFood(w, r, segments[3])
 		} else {
 			notFound(w, r)
 		}

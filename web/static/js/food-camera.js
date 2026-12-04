@@ -323,14 +323,29 @@
     // aiField: this field still shows the AI's number for the grams now (the
     // server's rule for "still an estimate", so a partial edit keeps the other
     // values counted as AI; a value typed back to the estimate counts again).
+    // A matched food says per value which numbers are still the AI's (a food
+    // saved from a photo, GYST-241): tag, meal total and speech all read this,
+    // so such a number is never presented as measured (19A F4).
     function aiField(k) {
-      if (match || aiEst == null || aiEst[k] == null) return false;
+      if (match) return !!(match.ai && match.ai[k]) && macroVal(k) != null;
+      if (aiEst == null || aiEst[k] == null) return false;
       return M.estimateHolds(nut[k].value, aiEst[k], est, gramsNow());
     }
     // aiDriven: every estimated field is still the AI's and nothing else was
     // typed, which is when the server stores the item as an AI estimate.
     function aiDriven() {
       return !match && aiEst != null && AI_FIELDS.every(aiField) && nut.fiber_g.value.trim() === '';
+    }
+    // partNote names the AI values of a food that is only partly the AI's.
+    function partNote() {
+      if (!match.ai) return '';
+      var ai = AI_FIELDS.filter(aiField);
+      // Fibre is never the AI's, so a typed fibre value does not make the food "partly yours"
+      // (the server's note, aiPartNote, looks at the same four values).
+      var rest = AI_FIELDS.some(function (k) { return macroVal(k) != null && ai.indexOf(k) < 0; });
+      if (!rest || !ai.length) return '';
+      var names = {kcal: 'calories', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat'};
+      return ' (AI: ' + ai.map(function (k) { return names[k]; }).join(', ') + ')';
     }
     function aiAny() { return AI_FIELDS.some(aiField); }
     // _aiShare is what the meal total counts, like the day total: undefined when
@@ -353,7 +368,7 @@
       if (!(g > 0)) tags.appendChild(tag('Enter grams', true));
       else if (est != null && portion === 1 && g === round1(est)) tags.appendChild(tag('AI estimate'));
       else tags.appendChild(tag('You confirmed grams'));
-      if (match) tags.appendChild(tag('Nutrition from ' + match.source + ': ' + match.name));
+      if (match) tags.appendChild(tag('Nutrition from ' + match.source + ': ' + match.name + partNote()));
       else if (aiDriven()) tags.appendChild(tag('Nutrition: AI estimate'));
       else if (aiAny()) tags.appendChild(tag('Nutrition: partly AI estimate, partly yours'));
       else if (aiEst) tags.appendChild(tag('Nutrition: yours (edited from an AI estimate)'));
@@ -437,7 +452,7 @@
       match = m; ratio = {}; aiEst = null; aiKeys = {}; // a database food replaces the estimate
       name.input.value = m.name;
       buildMacros(); relabel(); refresh(true);
-      announce('Swapped to ' + m.name);
+      announce('Swapped to ' + m.name + (aiAny() ? ', AI estimate' : ''));
     };
     li._read = function () {
       var out = {idx: li._idx, food_ref: match ? match.food_ref : '', name: name.input.value.trim(), grams: parseNum(gi.value)};

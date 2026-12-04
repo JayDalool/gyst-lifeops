@@ -1,0 +1,397 @@
+
+<!doctype html>
+<html lang="en" data-theme="light" data-gyst-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>GYST · Plan. Track. Build. Grow.</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+	<link rel="manifest" href="/manifest.webmanifest">
+	<meta name="theme-color" content="#F1EFF9" data-light="#F1EFF9" data-dark="#09080F">
+  <script src="/static/js/theme.js?v=appearance-2"></script>
+
+  <link rel="preload" href="/static/fonts/Geist-Variable.woff2?v=1.3.0" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/css/styles.css?v=aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-pins.css?v=aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-shell.css?v=projects-nav-1.launcher-5.aurora-1.galaxy-bar-1"><link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">
+
+
+
+  <link rel="stylesheet" href="/static/css/ui-health.css?v=weight-1.aurora-1"><link rel="stylesheet" href="/static/css/ui-training.css?v=train-2.aurora-1"><link rel="stylesheet" href="/static/css/ui-health-v3.css?v=hv3-13">
+
+  <script defer src="/static/js/charts.js?v=ui-2.aurora-1"></script>
+	<script defer src="/static/js/app.js?v=launcher-5.now-1.dayends-1"></script>
+  <script defer src="/static/js/launcher.js?v=launcher-5"></script><script defer src="/static/js/nav.js?v=nav-4"></script>
+  <script defer src="/static/js/completion-toast.js?v=toast-1"></script>
+
+</head>
+<body class="gyst-app is-health">
+  <a class="gyst-skip" href="#main-content">Skip to content</a>
+
+<header class="gyst-scope gyst-topbar">
+  <div class="gyst-topbar-inner">
+    <a class="gyst-brand" href="/today" aria-label="GYST Today">GYST</a>
+    <div class="gyst-topbar-actions">
+      <button class="gyst-button gyst-button--secondary gyst-button--icon" type="button" data-command-open aria-label="Search and quick capture" aria-keyshortcuts="Control+K Meta+K"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <circle cx="11" cy="11" r="8" />
+  <path d="m21 21-4.3-4.3" />
+
+</svg></button>
+
+    </div>
+  </div>
+</header>
+
+<nav aria-label="Primary" class="gyst-scope gyst-primary">
+  <a href="/today" ><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+  <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+
+</svg><span>Today</span></a>
+  <a href="/projects" ><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M11 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v1.5" />
+  <path d="M13.9 17.45c-1.2-1.2-1.14-2.8-.2-3.73a2.43 2.43 0 0 1 3.44 0l.36.34.34-.34a2.43 2.43 0 0 1 3.45-.01c.95.95 1 2.53-.2 3.74L17.5 21Z" />
+
+</svg><span>Projects</span></a>
+
+  <a href="/health" aria-current="page"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+
+</svg><span>Health</span></a>
+  <div class="gyst-health-sub" role="group" aria-label="Health sections">
+    <a href="/health">Summary</a>
+    <a href="/health/nutrition" aria-current="page">Nutrition</a>
+    <a href="/health/progress">Progress</a>
+    <a href="/health/training">Training</a>
+  </div>
+  <a href="/learn" ><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M12 7v14" />
+  <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />
+
+</svg><span>Learn</span></a>
+  <a href="/more" ><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <circle cx="12" cy="12" r="1" />
+  <circle cx="19" cy="12" r="1" />
+  <circle cx="5" cy="12" r="1" />
+
+</svg><span>All pages</span></a>
+</nav>
+<div class="gyst-scope gyst-tabs">
+  <nav aria-label="Primary" class="gyst-tabbar">
+    <a href="/today" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-home"/></svg><span>Today</span></a>
+    <a href="/tasks" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-tasks"/></svg><span>Tasks</span></a>
+    <a href="/health" data-sec="health" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-heart"/></svg><span>Health</span></a>
+    <a href="/more"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-all"/></svg><span>All</span></a>
+  </nav>
+  <button type="button" class="gyst-plus" data-command-open data-nav-add aria-label="Add a task"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-plus"/></svg></button>
+</div>
+
+  <main id="main-content" tabindex="-1" class="wrap gyst-main">
+    <div class="gyst-banner" data-state="idle" data-gyst-offline role="status" hidden><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M12 20h.01" />
+  <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+  <path d="M5 12.859a10 10 0 0 1 5.17-2.69" />
+  <path d="M19 12.859a10 10 0 0 0-2.007-1.523" />
+  <path d="M2 8.82a15 15 0 0 1 4.177-2.643" />
+  <path d="M22 8.82a15 15 0 0 0-11.288-3.764" />
+  <path d="m2 2 20 20" />
+
+</svg><span class="gyst-banner-copy"><strong>Offline</strong> · showing saved data <span class="gyst-banner-detail">Loaded 12:00</span></span></div>
+
+
+<div class="gyst-scope hv3">
+<header class="hv3-ph"><div class="hv3-ph-copy"><p class="hv3-eyebrow">Dec 2, 2026</p><h1>Nutrition</h1></div></header>
+<nav class="gyst-switcher" aria-label="Health sections">
+  <a href="/health"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-heart"/></svg><span>Summary</span></a>
+  <a href="/health/nutrition" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-fork"/></svg><span>Nutrition</span></a>
+  <a href="/health/progress"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-trend"/></svg><span>Progress</span></a>
+  <a href="/health/training"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-gym"/></svg><span>Training</span></a>
+</nav>
+
+
+<p class="hv3-banner"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <circle cx="12" cy="12" r="10" />
+  <path d="M12 16v-4" />
+  <path d="M12 8h.01" />
+
+</svg><span>No health plan yet, so intake isn't compared against targets.</span><a href="/health/plan">Set targets</a></p>
+
+
+
+<div class="hv3-nut">
+  <section class="hv3-card hv3-kcal hv3-span" aria-labelledby="kcal-title">
+
+    <div class="hv3-card-h"><h2 id="kcal-title" class="hv3-k"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+
+</svg>Calories</h2></div>
+    <p class="hv3-kcal-v"><span class="hv3-absent">—</span><small> kcal</small></p>
+
+    <p class="hv3-s">No food logged yet today</p>
+
+
+  </section>
+
+
+
+  <section class="hv3-card hv3-span" id="diary" aria-labelledby="diary-title">
+    <div class="hv3-card-h"><h2 id="diary-title" class="hv3-k"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" />
+  <path d="M7 2v20" />
+  <path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" />
+
+</svg>Today's food</h2></div>
+
+
+
+
+
+
+
+
+    <p class="hv3-s">Nothing logged in GYST today. Search below to add food.</p>
+
+  </section>
+
+  <section class="hv3-card hv3-span hv3-cam" id="camera-review" aria-labelledby="cam-title" hidden>
+    <div class="hv3-card-h"><h2 id="cam-title" class="hv3-k"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+  <circle cx="12" cy="13" r="3" />
+
+</svg>Review photo</h2></div>
+    <p class="hv3-banner" id="cam-status" role="status" hidden></p>
+    <p class="hv3-banner warn" id="cam-error" role="alert" hidden><span id="cam-error-text"></span><a id="cam-error-link" href="/settings#ai" hidden>Settings › AI provider</a></p>
+    <div id="cam-body" hidden>
+      <p class="hv3-s">The AI names what it sees and guesses grams and nutrition. A guess is labelled as an AI estimate. Adjust grams with the minus and plus buttons, or scale the whole meal with the slider. Nothing is saved until you press Save meal.</p>
+      <ul class="hv3-cam-notes" id="cam-notes"></ul>
+      <section class="hv3-cam-portion" aria-label="Whole meal portion">
+        <label for="cam-portion">Whole meal portion</label>
+        <div class="hv3-cam-portion-row">
+          <input id="cam-portion" class="hv3-range" type="range" min="0.5" max="2" step="0.05" value="1" aria-describedby="cam-portion-help">
+          <output id="cam-portion-out" for="cam-portion">x1.0</output>
+          <button class="hv3-btn small secondary" type="button" id="cam-portion-reset">Reset</button>
+        </div>
+        <p class="hv3-s" id="cam-portion-help">Scales every food. Change one food's grams afterwards and only that food moves.</p>
+      </section>
+      <ul class="hv3-group" id="cam-items"></ul>
+      <p class="hv3-cam-total" id="cam-total"></p>
+      <p class="hv3-sr" id="cam-live" role="status" aria-live="polite"></p>
+      <div class="hv3-cam-actions">
+        <button class="hv3-btn small secondary" type="button" id="cam-add">Add oil, sauce or another food</button>
+      </div>
+      <section class="hv3-cam-find" id="cam-find" aria-label="Find a food" hidden>
+        <label class="hv3-field"><span>Find a food in the database</span><input type="search" id="cam-find-q" autocomplete="off" maxlength="80" enterkeyhint="search"></label>
+        <p class="hv3-s" id="cam-find-note" role="status"></p>
+        <ul class="hv3-cam-results" id="cam-find-list"></ul>
+        <div class="hv3-cam-actions">
+          <button class="hv3-btn small secondary" type="button" id="cam-find-own" hidden>Type my own numbers</button>
+          <button class="hv3-btn small secondary" type="button" id="cam-find-close">Close</button>
+        </div>
+      </section>
+      <form class="hv3-form" id="cam-form">
+        <label class="hv3-field"><span>Meal</span><select id="cam-slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
+        <button class="hv3-btn" type="submit" id="cam-save">Save meal</button>
+        <button class="hv3-btn secondary" type="button" id="cam-cancel">Discard</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="hv3-card hv3-span" id="add-food" aria-labelledby="add-title">
+    <div class="hv3-card-h"><h2 id="add-title" class="hv3-k"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <circle cx="11" cy="11" r="8" />
+  <path d="m21 21-4.3-4.3" />
+
+</svg>Add food</h2>
+      <span class="hv3-cam-pick" id="camera-pick" hidden>
+        <label class="hv3-btn small secondary" for="camera-input"><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+  <circle cx="12" cy="13" r="3" />
+
+</svg>Photo<span class="hv3-sr"> of your meal</span></label>
+        <input class="hv3-sr" type="file" id="camera-input" accept="image/*">
+      </span></div>
+    <form class="hv3-form" method="get" action="/health/nutrition#add-food" role="search">
+      <label class="hv3-field wide"><span>Search your foods</span><input type="search" name="q" maxlength="80" autocomplete="off" value="chili"></label>
+      <button class="hv3-btn" type="submit">Search</button>
+    </form>
+
+
+      <ul class="hv3-group">
+
+        <li>
+          <form class="hv3-form" method="post" action="/health/nutrition/items">
+            <input type="hidden" name="food_ref" value="hf:1"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
+            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test bean chili</span><span class="hv3-s">per 1 bowl · 300 kcal</span></span>
+            <label class="hv3-field"><span>Amount (servings)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="1"></label>
+            <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
+            <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test bean chili</span></button>
+          </form>
+        </li>
+
+        <li>
+          <form class="hv3-form" method="post" action="/health/nutrition/items">
+            <input type="hidden" name="food_ref" value="hf:2"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
+            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili sauce</span><span class="hv3-s">per 1 bowl · 80 kcal</span></span>
+            <label class="hv3-field"><span>Amount (servings)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="1"></label>
+            <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
+            <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili sauce</span></button>
+          </form>
+        </li>
+
+        <li>
+          <form class="hv3-form" method="post" action="/health/nutrition/items">
+            <input type="hidden" name="food_ref" value="nf:2"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
+            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili powder</span><span class="hv3-s">per 100 g · 280 kcal · Canadian Nutrient File</span></span>
+            <label class="hv3-field"><span>Amount (grams)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="100"></label>
+            <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
+            <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili powder</span></button>
+          </form>
+        </li>
+
+        <li>
+          <form class="hv3-form" method="post" action="/health/nutrition/items">
+            <input type="hidden" name="food_ref" value="nf:1"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
+            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili, nfs</span><span class="hv3-s">per 100 g · 120 kcal · USDA</span></span>
+            <label class="hv3-field"><span>Amount (grams)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="100"></label>
+            <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
+            <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili, nfs</span></button>
+          </form>
+        </li>
+
+      </ul>
+
+
+  </section>
+
+
+
+  <section class="hv3-section hv3-span" aria-labelledby="macro-title">
+    <h2 id="macro-title" class="hv3-sr">Macros</h2>
+    <div class="hv3-grid4">
+
+      <div class="hv3-card hv3-mtile">
+        <span class="hv3-label">Protein</span>
+        <p class="hv3-v"><span class="hv3-absent">—</span><small> g</small></p>
+
+        <span class="hv3-note">Not received</span>
+      </div>
+
+      <div class="hv3-card hv3-mtile">
+        <span class="hv3-label">Carbs</span>
+        <p class="hv3-v"><span class="hv3-absent">—</span><small> g</small></p>
+
+        <span class="hv3-note">Not received</span>
+      </div>
+
+      <div class="hv3-card hv3-mtile">
+        <span class="hv3-label">Fat</span>
+        <p class="hv3-v"><span class="hv3-absent">—</span><small> g</small></p>
+
+        <span class="hv3-note">Not received</span>
+      </div>
+
+      <div class="hv3-card hv3-mtile">
+        <span class="hv3-label">Fiber</span>
+        <p class="hv3-v"><span class="hv3-absent">—</span><small> g</small></p>
+
+        <span class="hv3-note">Not received</span>
+      </div>
+
+    </div>
+
+  </section>
+
+
+
+  <section class="hv3-card hv3-span" aria-labelledby="week-title">
+    <div class="hv3-card-h"><h2 id="week-title" class="hv3-k">Last 7 days</h2></div>
+    <div class="hv3-kbars" role="img" aria-label="Calories by day, oldest first: Thu Nov 26 not logged; Fri Nov 27 not logged; Sat Nov 28 not logged; Sun Nov 29 not logged; Mon Nov 30 not logged; Tue Dec 1 not logged; Wed Dec 2 not logged;">
+
+      <span class="none" style="height:4%"></span><span class="none" style="height:4%"></span><span class="none" style="height:4%"></span><span class="none" style="height:4%"></span><span class="none" style="height:4%"></span><span class="none" style="height:4%"></span><span class="none today" style="height:4%"></span>
+    </div>
+    <div class="hv3-kdays" aria-hidden="true"><span>T</span><span>F</span><span>S</span><span>S</span><span>M</span><span>T</span><span class="today">W</span></div>
+    <p class="hv3-s">No food logged in the previous six days</p>
+
+  </section>
+
+
+  <section class="hv3-src hv3-span" aria-label="Where nutrition comes from">
+    <span class="hv3-app mfp" aria-hidden="true">MFP</span>
+    <span class="hv3-row-copy"><span class="hv3-strong">MyFitnessPal → Apple Health</span><span class="hv3-s">Nothing synced today</span></span>
+    <a class="hv3-btn small" href="https://www.myfitnesspal.com/" target="_blank" rel="noopener noreferrer">Open <svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+
+  <path d="M15 3h6v6" />
+  <path d="M10 14 21 3" />
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+
+</svg><span class="hv3-sr">MyFitnessPal (opens in a new tab)</span></a>
+  </section>
+</div>
+<script defer src="/static/js/food-camera-math.js?v=cam-PIN"></script>
+<script defer src="/static/js/food-camera.js?v=cam-PIN"></script>
+<p class="hv3-foot">Daily totals only from Apple Health. A day counts your GYST diary when it has food, otherwise the Apple Health total; they are never added together.</p>
+</div>
+
+  </main>
+
+	<dialog class="command-palette gyst-command" data-command-palette data-today="DATE" data-tomorrow="DATE" aria-label="Launcher">
+	  <div class="command-search-row">
+		<input type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="launcher-results" aria-activedescendant="" data-command-search maxlength="100" placeholder="Search GYST, or + to add a task" autocomplete="off" aria-label="Search GYST">
+		<button type="button" class="btn sm quiet" data-command-close aria-label="Close launcher">Esc</button>
+	  </div>
+	  <div class="gyst-segments launcher-modes" role="group" aria-label="Launcher mode">
+		<button type="button" class="gyst-segment" data-launcher-mode="go" aria-pressed="true">Go</button>
+		<button type="button" class="gyst-segment" data-launcher-mode="do" aria-pressed="false">Do</button>
+		<button type="button" class="gyst-segment" data-launcher-mode="capture" aria-pressed="false">Capture</button>
+	  </div>
+	  <div data-launcher-panel="go">
+		<div class="command-results" id="launcher-results" role="listbox" aria-label="Results" data-command-results></div>
+		<div class="launcher-do-extra" data-do-appearance role="group" aria-label="Appearance" hidden>
+		  <span class="launcher-group-label" aria-hidden="true">Appearance</span>
+		  <div class="gyst-segments">
+			<button type="button" class="gyst-segment" data-theme-choice="system" aria-pressed="true">System</button>
+			<button type="button" class="gyst-segment" data-theme-choice="light" aria-pressed="false">Light</button>
+			<button type="button" class="gyst-segment" data-theme-choice="dark" aria-pressed="false">Dark</button>
+		  </div>
+		</div>
+		<div class="launcher-confirm" data-do-confirm role="group" aria-label="Confirm" hidden></div>
+		<p class="command-help meta" data-launcher-status aria-live="polite">↑↓ move · Enter open · Tab switches Go, Do and Capture · &gt; runs a command · + starts a task</p>
+	  </div>
+	  <div data-launcher-panel="capture" hidden>
+	  <form class="command-capture" method="post" action="/tasks/quick" data-quick-task>
+		<input type="hidden" name="return_to" data-command-return>
+		<input type="hidden" name="status" value="pending">
+		<input type="hidden" name="repeat_type" value="none">
+		<input type="hidden" name="proof_type" value="none">
+		<label class="field"><span>Quick task</span><input name="title" data-quick-title required placeholder="What needs doing? Try: Call Sam tomorrow !high"></label>
+		<div class="command-capture-fields">
+		  <label class="field"><span>Due</span><input type="date" name="due_date" data-quick-date></label>
+		  <label class="field"><span>Priority</span><select name="priority" data-quick-priority><option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option></select></label>
+		  <label class="field"><span>Category</span><input name="category" value="personal"></label>
+		</div>
+		<button class="btn" type="submit">Add task</button>
+	  </form>
+	  <p class="command-help meta">Enter adds the task · type “tomorrow” or “!high” to set the date or priority</p>
+	  </div>
+	</dialog>
+
+
+</body>
+</html>

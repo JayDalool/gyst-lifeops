@@ -185,6 +185,9 @@ type healthFoodsData struct {
 	Form   services.HealthFoodForm
 	Error  string
 	FoodID int64 // set on the edit page
+	// Saved lists the foods saved from photo reviews (GYST-241). Empty means the
+	// section is not drawn at all, so a page with none is the page as it was.
+	Saved []savedFoodRow
 }
 
 func foodFormFrom(r *http.Request) services.HealthFoodForm {
@@ -223,6 +226,10 @@ func (h *Handler) healthFoods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Foods = foods
+	if data.Saved, err = h.savedFoodRows(); err != nil {
+		serverError(w, err)
+		return
+	}
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
