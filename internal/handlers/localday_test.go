@@ -417,3 +417,76 @@ func TestStaleTodayTrackerDoesNotSave(t *testing.T) {
 		t.Fatalf("explicit past tracker date failed: %d", late.Code)
 	}
 }
+
+// A past-dated completion from the tasks view is refused unless the date is
+// the task's own action date (the tasks branch of the server guard).
+func TestPastDatedTaskSaveFromTasksViewIsRefused(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	old := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/tasks",
+		url.Values{"return_to": {"/tasks"}, "occurrence_date": {"2026-11-01"}})
+	// A refused save goes back to return_to (here /tasks), not to /today.
+	if old.Code != http.StatusSeeOther || old.Header().Get("Location") != "/tasks" {
+		t.Fatalf("past-dated save from tasks: status %d, Location %q", old.Code, old.Header().Get("Location"))
+	}
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 0 {
+		t.Fatalf("past-dated save wrote %v, error %v", completions, err)
+	}
+	current := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/tasks",
+		url.Values{"return_to": {"/tasks"}, "occurrence_date": {"2026-11-02"}})
+	if current.Code != http.StatusSeeOther {
+		t.Fatalf("current-day save from tasks failed: %d", current.Code)
+	}
+}
+
+// The skip action takes the same stale-day guard as complete.
+func TestStaleSkipFromTodayIsRefused(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/skip", task.ID), "/today",
+		url.Values{"return_to": {"/today"}, "occurrence_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/today" {
+		t.Fatalf("stale skip: status %d, Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 0 {
+		t.Fatalf("stale skip wrote %v, error %v", completions, err)
+	}
+}
+
+// Deferred gap, pinned: the Health page's gym tracker is not guarded by this
+// change (the guard covers Today's referer only). It still saves a stale day.
+// The child ticket (GYST-248) covers Health; this test shows the current state.
+func TestHealthGymTrackerStaleDayIsDeferredGap(t *testing.T) {
+	h := testHandler(t)
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, "/trackers/gym/toggle", "/health",
+		url.Values{"log_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("gym tracker from health: status %d", rec.Code)
+	}
+	logs, err := h.Service.Repo.TrackerLogsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("gym tracker from health should save today's guard-free path: %d logs, %v", len(logs), err)
+	}
+}
+
+// postFormFrom posts a form with a Referer path, as a page would.
+func postFormFrom(t *testing.T, h *Handler, path, referer string, values url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Referer", "http://example.com"+referer)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
