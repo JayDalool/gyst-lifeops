@@ -33,6 +33,15 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 	}()
 
 	if _, err := conn.ExecContext(cleanupCtx, "BEGIN IMMEDIATE"); err != nil {
+		// A caller who cancelled while BEGIN waited for the lock gets his cancel,
+		// not the busy error that followed it.
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		return err
+	}
+	// A caller who cancelled during BEGIN gets the cancel before the body runs.
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := fn(conn); err != nil {
