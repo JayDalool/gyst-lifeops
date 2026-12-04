@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -105,3 +107,70 @@ func TestCallerPanicInsideTransactionLeavesNoLock(t *testing.T) {
 }
 
 func callerGrams() *float64 { g := 10.0; return &g }
+
+// B2's success branch: BEGIN succeeds, then the caller's context ends before
+// the body. The body must not run, the transaction is rolled back and the lock
+// is free.
+func TestCancelAfterSuccessfulBeginSkipsBodyAndRollsBack(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	database := sql.OpenDB(immediateTestConnector{
+		dsn: filepath.Join(t.TempDir(), "begin.db"),
+		exec: func(execCtx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+			res, err := exec.ExecContext(execCtx, q, a)
+			if q == "BEGIN IMMEDIATE" && err == nil {
+				cancel()
+			}
+			return res, err
+		},
+	})
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	r := New(database)
+	ran := false
+	err := r.immediateTx(ctx, func(conn *sql.Conn) error { ran = true; return nil })
+	if !errors.Is(err, context.Canceled) || ran {
+		t.Fatalf("want Canceled with the body skipped; got err %v, body ran %v", err, ran)
+	}
+	lockIsFree(t, r)
+}
+
+// COMMIT landed but the caller cancelled during it: the write is reported
+// as created, one meal row exists, and the next write persists.
+func TestCancelDuringCommitKeepsTheWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "commit.db")
+	setup, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(setup, filepath.Join("..", "..", "migrations")); err != nil {
+		t.Fatal(err)
+	}
+	setup.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	database := sql.OpenDB(immediateTestConnector{
+		dsn: path,
+		exec: func(execCtx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+			res, err := exec.ExecContext(execCtx, q, a)
+			if q == "COMMIT" && err == nil {
+				cancel()
+			}
+			return res, err
+		},
+	})
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	r := New(database)
+	m, items := callerMeal("00000000000000000000000000000005")
+	_, _, created, err := r.CreateMealWithItems(ctx, m, items)
+	if err != nil || !created {
+		t.Fatalf("commit landed: want created and no error; got created %v, err %v", created, err)
+	}
+	var n int
+	if err := database.QueryRow("SELECT count(*) FROM nutrition_meals").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("meal rows after cancelled commit: %d, %v", n, err)
+	}
+	immediateTxBodyHook = nil
+	lockIsFree(t, r)
+}
