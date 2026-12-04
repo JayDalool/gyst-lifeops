@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -359,4 +360,130 @@ func (c closeCountingConn) ExecContext(ctx context.Context, q string, a []driver
 func (c closeCountingConn) Close() error {
 	c.closed.Add(1)
 	return c.Conn.Close()
+}
+
+// A panic in the body with a ROLLBACK that also fails: the panic reaches the
+// caller unchanged and the connection is closed, not pooled.
+func TestImmediateTxPanicWithFailedRollbackDropsConnection(t *testing.T) {
+	failRollback := true
+	var closed atomic.Int32
+	database := sql.OpenDB(closeCountingConnector{
+		immediateTestConnector: immediateTestConnector{
+			dsn: filepath.Join(t.TempDir(), "test.db"),
+			exec: func(ctx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+				if q == "ROLLBACK" && failRollback {
+					failRollback = false
+					return nil, errors.New("rollback refused")
+				}
+				return exec.ExecContext(ctx, q, a)
+			},
+		},
+		closed: &closed,
+	})
+	t.Cleanup(func() { database.Close() })
+	database.SetMaxOpenConns(1)
+	if _, err := database.Exec("CREATE TABLE writes (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(database)
+	func() {
+		defer func() {
+			if rec := recover(); rec != "boom" {
+				t.Fatalf("panic value %v, want boom", rec)
+			}
+		}()
+		_ = repo.immediateTx(context.Background(), func(conn *sql.Conn) error { panic("boom") })
+	}()
+	if n := closed.Load(); n < 1 {
+		t.Fatalf("connection not closed after failed rollback on panic (closes=%d)", n)
+	}
+	lockFree(t, repo)
+}
+
+// COMMIT landed but returned an I/O error: the error is returned, the row is
+// there, and the write lock is free.
+func TestImmediateTxCommitIOErrorReturnsErrorAndFreesLock(t *testing.T) {
+	injected := false
+	database := sql.OpenDB(immediateTestConnector{
+		dsn: filepath.Join(t.TempDir(), "test.db"),
+		exec: func(ctx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+			res, err := exec.ExecContext(ctx, q, a)
+			if q == "COMMIT" && err == nil && !injected {
+				injected = true
+				return nil, errors.New("disk I/O error")
+			}
+			return res, err
+		},
+	})
+	t.Cleanup(func() { database.Close() })
+	database.SetMaxOpenConns(1)
+	if _, err := database.Exec("CREATE TABLE writes (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(database)
+	err := repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(context.Background(), "INSERT INTO writes VALUES (1)")
+		return err
+	})
+	if err == nil || err.Error() != "disk I/O error" {
+		t.Fatalf("commit error not returned: %v", err)
+	}
+	var n int
+	if err := database.QueryRow("SELECT count(*) FROM writes").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("committed row: %d, %v", n, err)
+	}
+	lockFree(t, repo)
+}
+
+// c5 marker: a value the body writes never appears in an error that
+// immediateTx returns.
+func TestImmediateTxMarkerNotInReturnedError(t *testing.T) {
+	const marker = "MARKER-7f3a9c"
+	repo, _ := callerRepo(t)
+	err := repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(context.Background(), "INSERT INTO nutrition_meals (local_date, meal_slot, created_via, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?)",
+			marker, "lunch", "manual", "00000000000000000000000000000006", "2026-12-04T15:00:00.000000000Z"); err != nil {
+			return err
+		}
+		return errors.New("body failed")
+	})
+	if err == nil || strings.Contains(err.Error(), marker) {
+		t.Fatalf("returned error carries a body value or is nil: %v", err)
+	}
+}
+
+// The caller's context ends mid-body and the ROLLBACK also fails: the caller
+// gets context.Canceled, and the connection is closed, not pooled.
+func TestImmediateTxCancelWithFailedRollbackDropsConnection(t *testing.T) {
+	var closed atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failRollback := true
+	database := sql.OpenDB(closeCountingConnector{
+		immediateTestConnector: immediateTestConnector{
+			dsn: filepath.Join(t.TempDir(), "test.db"),
+			exec: func(ctx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+				if q == "ROLLBACK" && failRollback {
+					failRollback = false
+					return nil, errors.New("rollback refused")
+				}
+				return exec.ExecContext(ctx, q, a)
+			},
+		},
+		closed: &closed,
+	})
+	t.Cleanup(func() { database.Close() })
+	database.SetMaxOpenConns(1)
+	if _, err := database.Exec("CREATE TABLE writes (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(database)
+	err := repo.immediateTx(ctx, func(conn *sql.Conn) error { cancel(); return nil })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	if closed.Load() < 1 {
+		t.Fatal("connection not closed after failed rollback on cancel")
+	}
+	lockFree(t, repo)
 }
