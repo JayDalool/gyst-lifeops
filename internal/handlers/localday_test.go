@@ -463,13 +463,13 @@ func TestStaleSkipFromTodayIsRefused(t *testing.T) {
 	}
 }
 
-// Deferred gap, pinned: the Health page's gym tracker is not guarded by this
-// change (the guard covers Today's referer only). It still saves a stale day.
-// The child ticket (GYST-248) covers Health; this test shows the current state.
-func TestHealthGymTrackerStaleDayIsDeferredGap(t *testing.T) {
+// Deferred gap, pinned: the gym tracker lives on /health/training, not Today,
+// and this change guards Today's referer only. It still saves a stale day.
+// GYST-248 covers it; this test shows the current state.
+func TestHealthTrainingGymTrackerStaleDayIsDeferredGap(t *testing.T) {
 	h := testHandler(t)
 	pinClock(t, h, "2026-11-02T05:00:00Z")
-	rec := postFormFrom(t, h, "/trackers/gym/toggle", "/health",
+	rec := postFormFrom(t, h, "/trackers/gym/toggle", "/health/training",
 		url.Values{"log_date": {"2026-11-01"}})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("gym tracker from health: status %d", rec.Code)
@@ -489,4 +489,59 @@ func postFormFrom(t *testing.T, h *Handler, path, referer string, values url.Val
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+// A save from the dashboard (Referer "/") with a stale date is refused.
+func TestStaleSaveFromDashboardIsRefused(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/",
+		url.Values{"return_to": {"/"}, "occurrence_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("stale save from dashboard: status %d, Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 0 {
+		t.Fatalf("stale save from dashboard wrote %v, error %v", completions, err)
+	}
+}
+
+// A stale Today tracker POST without the fetch header (a plain form post) is
+// refused with a 303 back, and writes no log.
+func TestStaleTrackerFromTodayWithoutJSONIsRefused(t *testing.T) {
+	h := testHandler(t)
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, "/trackers/prayer_isha/toggle", "/today",
+		url.Values{"log_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("stale tracker form post: status %d, want 303", rec.Code)
+	}
+	logs, err := h.Service.Repo.TrackerLogsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("stale tracker form post wrote %v, error %v", logs, err)
+	}
+}
+
+// The launcher's Complete action posts /tasks/N/complete with the occurrence
+// date the palette was built with. From a stale Today it must not save.
+func TestStaleLauncherCompleteFromTodayIsRefused(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/today",
+		url.Values{"occurrence_date": {"2026-11-01"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("stale launcher complete: status %d", rec.Code)
+	}
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 0 {
+		t.Fatalf("stale launcher complete wrote %v, error %v", completions, err)
+	}
 }
