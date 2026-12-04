@@ -51,6 +51,7 @@ func (c commitHookConn) ExecContext(ctx context.Context, q string, args []driver
 	if h.mode == "cancel-before-commit" && !h.fired && len(q) > 6 && q[:6] == "INSERT" {
 		h.fired = true
 		h.cancel()
+		return nil, ctx.Err() // the caller is gone before the write; no driver call runs
 	}
 	res, err := c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
 	if h.mode == "commit-race" && !h.fired && q == "COMMIT" && err == nil {

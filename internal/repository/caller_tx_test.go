@@ -155,6 +155,7 @@ func TestCancelDuringCommitKeepsTheWrite(t *testing.T) {
 			res, err := exec.ExecContext(execCtx, q, a)
 			if q == "COMMIT" && err == nil {
 				cancel()
+				return res, execCtx.Err() // the COMMIT landed; report the caller's state, as immediate_tx_test does
 			}
 			return res, err
 		},
