@@ -1016,6 +1016,26 @@ func (h *Handler) setTaskStatus(w http.ResponseWriter, r *http.Request, id int64
 	if !ok {
 		return
 	}
+	// Current-day views carry a dated occurrence from when they were
+	// rendered. Use the referring view to distinguish those forms from an
+	// explicitly dated action whose return_to only names a destination.
+	if r.PostForm.Get("occurrence_date") != "" {
+		ref, _ := url.Parse(sameHostReferer(r, ""))
+		if ref != nil && ref.Path != "" {
+			switch strings.TrimRight(ref.Path, "/") {
+			case "", "/today", "/checklist":
+				if date != h.Service.TodayString() {
+					redirectAfter(w, r, "/today")
+					return
+				}
+			case "/tasks":
+				if date != h.Service.TaskActionDate(task) {
+					redirectAfter(w, r, "/today")
+					return
+				}
+			}
+		}
+	}
 	var before models.PlayerStats
 	var haveBefore bool
 	if status == "completed" {
@@ -2619,6 +2639,17 @@ func (h *Handler) trackers(w http.ResponseWriter, r *http.Request, segments []st
 	logDate, err := h.formLocalDate(r.FormValue("log_date"))
 	if err != nil {
 		invalidDate(w, "log_date")
+		return
+	}
+	// The tracker on Today posts its rendered date. A separately dated
+	// request can still log an earlier day.
+	ref, _ := url.Parse(sameHostReferer(r, ""))
+	if ref != nil && (ref.Path == "/" || ref.Path == "/today") && logDate != h.Service.TodayString() {
+		if wantsJSON(r) {
+			http.Error(w, "The app day has changed. Refresh Today and try again.", http.StatusConflict)
+		} else {
+			http.Redirect(w, r, ref.String(), http.StatusSeeOther)
+		}
 		return
 	}
 	next, err := h.Service.Repo.ToggleTrackerLogByKey(segments[1], logDate)
