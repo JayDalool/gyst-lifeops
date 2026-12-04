@@ -2700,7 +2700,7 @@ func (h *Handler) renderStatus(w http.ResponseWriter, status int, page string, d
 		"join":           strings.Join,
 		"joinInts":       joinInts,
 		"niceDate":       niceDate,
-		"niceDateTime":   niceDateTime,
+		"niceDateTime":   h.niceDateTime,
 		"niceNumber":     niceNumber,
 		"healthTab":      healthTab,
 		"coachEnabled":   func() bool { return h.coach() != nil },
@@ -3052,13 +3052,17 @@ func niceDate(value string) string {
 	return parsed.Format("Jan 2, 2006")
 }
 
-func niceDateTime(value string) string {
-	if value == "" {
-		return ""
-	}
-	parsed, err := time.Parse("2006-01-02 15:04:05", value)
+func (h *Handler) niceDateTime(value string) string {
+	// SQLite CURRENT_TIMESTAMP stores UTC with seconds and no zone suffix.
+	const sqliteTimestamp = "2006-01-02 15:04:05"
+	parsed, err := time.Parse(sqliteTimestamp, value)
 	if err != nil {
 		return value
+	}
+	// time.Parse also accepts fractional seconds here. Preserve the previous
+	// display for those values, which are outside the stored format above.
+	if parsed.Format(sqliteTimestamp) == value {
+		parsed = parsed.In(h.appClock().Location())
 	}
 	return parsed.Format("Jan 2, 3:04 PM")
 }
