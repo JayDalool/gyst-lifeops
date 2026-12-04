@@ -1,10 +1,13 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"lifeops-tracker/internal/db"
+	"log/slog"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -435,21 +438,71 @@ func TestImmediateTxCommitIOErrorReturnsErrorAndFreesLock(t *testing.T) {
 	lockFree(t, repo)
 }
 
-// c5 marker: a value the body writes never appears in an error that
-// immediateTx returns.
-func TestImmediateTxMarkerNotInReturnedError(t *testing.T) {
+// c5 marker: a value the body writes never appears in an error immediateTx
+// returns or in anything it logs, on the body-error path and on an injected
+// COMMIT I/O error. The body's own error comes back unchanged (errors.Is).
+func TestImmediateTxMarkerNotInErrorOrLog(t *testing.T) {
 	const marker = "MARKER-7f3a9c"
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	// The body binds the marker as a value; no table constraint applies.
+	insertMarker := func(conn *sql.Conn) error {
+		var got string
+		return conn.QueryRowContext(context.Background(), "SELECT ?", marker).Scan(&got)
+	}
+	check := func(name string, err error, want error) {
+		t.Helper()
+		if want != nil && !errors.Is(err, want) {
+			t.Fatalf("%s: returned error is not the expected one: %v", name, err)
+		}
+		if err != nil && strings.Contains(err.Error(), marker) {
+			t.Fatalf("%s: returned error carries a body value: %v", name, err)
+		}
+		if strings.Contains(logs.String(), marker) {
+			t.Fatalf("%s: a body value was logged", name)
+		}
+	}
+
+	// Body error path.
 	repo, _ := callerRepo(t)
+	bodyErr := errors.New("body failed")
 	err := repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
-		if _, err := conn.ExecContext(context.Background(), "INSERT INTO nutrition_meals (local_date, meal_slot, created_via, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?)",
-			marker, "lunch", "manual", "00000000000000000000000000000006", "2026-12-04T15:00:00.000000000Z"); err != nil {
+		if err := insertMarker(conn); err != nil {
 			return err
 		}
-		return errors.New("body failed")
+		return bodyErr
 	})
-	if err == nil || strings.Contains(err.Error(), marker) {
-		t.Fatalf("returned error carries a body value or is nil: %v", err)
+	check("body error", err, bodyErr)
+
+	// Injected COMMIT I/O error path.
+	ioErr := errors.New("disk I/O error")
+	injected := false
+	path := filepath.Join(t.TempDir(), "marker.db")
+	setup, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := db.Migrate(setup, filepath.Join("..", "..", "migrations")); err != nil {
+		t.Fatal(err)
+	}
+	setup.Close()
+	database := sql.OpenDB(immediateTestConnector{
+		dsn: path,
+		exec: func(ctx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+			if q == "COMMIT" && !injected {
+				injected = true
+				return nil, ioErr
+			}
+			return exec.ExecContext(ctx, q, a)
+		},
+	})
+	t.Cleanup(func() { database.Close() })
+	database.SetMaxOpenConns(1)
+	err = New(database).immediateTx(context.Background(), insertMarker)
+	check("commit I/O error", err, ioErr)
 }
 
 // The caller's context ends mid-body and the ROLLBACK also fails: the caller
@@ -484,6 +537,42 @@ func TestImmediateTxCancelWithFailedRollbackDropsConnection(t *testing.T) {
 	}
 	if closed.Load() < 1 {
 		t.Fatal("connection not closed after failed rollback on cancel")
+	}
+	lockFree(t, repo)
+}
+
+// A Goexit in the body with a ROLLBACK that also fails: the goroutine exits,
+// and the connection is closed, not pooled.
+func TestImmediateTxGoexitWithFailedRollbackDropsConnection(t *testing.T) {
+	var closed atomic.Int32
+	failRollback := true
+	database := sql.OpenDB(closeCountingConnector{
+		immediateTestConnector: immediateTestConnector{
+			dsn: filepath.Join(t.TempDir(), "test.db"),
+			exec: func(ctx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+				if q == "ROLLBACK" && failRollback {
+					failRollback = false
+					return nil, errors.New("rollback refused")
+				}
+				return exec.ExecContext(ctx, q, a)
+			},
+		},
+		closed: &closed,
+	})
+	t.Cleanup(func() { database.Close() })
+	database.SetMaxOpenConns(1)
+	if _, err := database.Exec("CREATE TABLE writes (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(database)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = repo.immediateTx(context.Background(), func(conn *sql.Conn) error { runtime.Goexit(); return nil })
+	}()
+	<-done
+	if closed.Load() < 1 {
+		t.Fatal("connection not closed after failed rollback on Goexit")
 	}
 	lockFree(t, repo)
 }
