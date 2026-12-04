@@ -79,7 +79,7 @@ func TestSoakImmediateTx(t *testing.T) {
 	}
 	setup.Close()
 
-	const writers, perWriter = 4, 150
+	const writers, perWriter = 4, 5000 // 20,000 rounds, the plan spec
 	var committed, unexpected atomic.Int64
 	var wg sync.WaitGroup
 	for w := 0; w < writers; w++ {
