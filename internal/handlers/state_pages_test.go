@@ -276,8 +276,13 @@ func TestNonPageViewsKeepTheTextAnswers(t *testing.T) {
 		if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
 			t.Errorf("%s: Content-Type %q", c.name, rec.Header().Get("Content-Type"))
 		}
-		if cc := rec.Header().Get("Cache-Control"); cc != "" {
-			t.Errorf("%s: the plain-text answer gained Cache-Control %q", c.name, cc)
+		// GYST-196 deliberately changes the plain 404 cache policy. Plain 500s keep the old policy.
+		wantCache := ""
+		if c.code == http.StatusNotFound {
+			wantCache = "no-store"
+		}
+		if cc := strings.Join(rec.Header().Values("Cache-Control"), ","); cc != wantCache {
+			t.Errorf("%s: Cache-Control %q, want %q", c.name, cc, wantCache)
 		}
 	}
 }
@@ -340,8 +345,13 @@ func TestHelpersFallBackToTodaysText(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	notFound(rec, httptest.NewRequest("GET", "/x", nil))
-	if rec.Code != 404 || rec.Body.String() != "404 page not found\n" {
-		t.Errorf("notFound, no recorder: %d %q", rec.Code, rec.Body.String())
+	if rec.Code != 404 || rec.Body.String() != "404 page not found\n" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("notFound, no recorder: %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	rec = httptest.NewRecorder()
+	recordNotFound(rec)
+	if rec.Code != 404 || rec.Body.String() != "not found\n" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("recordNotFound, no recorder: %d %q %v", rec.Code, rec.Body.String(), rec.Header())
 	}
 
 	flagged := func() (*respRecorder, *httptest.ResponseRecorder) {

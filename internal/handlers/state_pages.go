@@ -189,8 +189,8 @@ func writeStatePage(w http.ResponseWriter, status int, notFound bool) bool {
 	w.Header().Del("Content-Length")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// A signed-in page for one person's request: no cache may keep it for another (Codex P2). The plain-text
-	// fallbacks add no header, so they stay as they were.
+	// A signed-in page for one person's request: no cache may keep it for another (Codex P2).
+	// Plain 404 fallbacks also disable storage so they cannot replace this page on a later navigation.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
@@ -202,6 +202,8 @@ func notFound(w http.ResponseWriter, r *http.Request) {
 	if writeStatePage(w, http.StatusNotFound, true) {
 		return
 	}
+	// A script fetch of this URL must not populate the cache for a later navigation.
+	w.Header().Set("Cache-Control", "no-store")
 	http.NotFound(w, r)
 }
 
@@ -210,5 +212,6 @@ func recordNotFound(w http.ResponseWriter) {
 	if writeStatePage(w, http.StatusNotFound, true) {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	http.Error(w, "not found", http.StatusNotFound)
 }
