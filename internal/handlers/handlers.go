@@ -858,7 +858,7 @@ func (h *Handler) planImport(w http.ResponseWriter, r *http.Request) {
 		h.render(w, "plan_import.html", data)
 		return
 	}
-	redirect, err := h.Service.ImportAIPlan(data.Plan, data.Destination, data.TargetID)
+	redirect, err := h.Service.ImportAIPlanContext(r.Context(), data.Plan, data.Destination, data.TargetID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// A missing project or task target: fixed text, not the SQL error.
@@ -1476,7 +1476,7 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request, id int64) 
 			return
 		}
 		project.ID = id
-		if err := h.Service.Repo.UpdateProject(&project); err != nil {
+		if err := h.Service.Repo.UpdateProjectContext(r.Context(), &project); err != nil {
 			if errors.Is(err, repository.ErrProjectParentCycle) {
 				h.renderEditProject(w, id, project, &UIBanner{
 					State:   UIState{Kind: "warn", Word: "Not saved"},
@@ -1987,7 +1987,7 @@ func (h *Handler) addGoalProgress(w http.ResponseWriter, r *http.Request, id int
 		return
 	}
 	notes := strings.TrimSpace(r.FormValue("notes"))
-	if err := h.Service.Repo.AddGoalProgress(id, entryDate, value, notes); err != nil {
+	if err := h.Service.Repo.AddGoalProgressContext(r.Context(), id, entryDate, value, notes); err != nil {
 		serverError(w, err)
 		return
 	}
