@@ -505,3 +505,132 @@ func TestImmediateTxGoexitWithFailedRollbackDropsConnection(t *testing.T) {
 	}
 	lockFree(t, repo)
 }
+
+func TestImmediateTxPoolAndPersistenceAfterUncleanExit(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		exit         string
+		failRollback bool
+	}{
+		{"panic with failed rollback", "panic", true},
+		{"Goexit with failed rollback", "goexit", true},
+		{"body error with failed rollback", "body", true},
+		{"refused commit with failed rollback", "commit", true},
+		{"body error with clean rollback", "body", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			bodyErr := errors.New("body failed")
+			commitErr := errors.New("commit refused")
+			var closed atomic.Int32
+			var commitRefused, rollbackSeen bool
+			database := sql.OpenDB(closeCountingConnector{
+				immediateTestConnector: immediateTestConnector{
+					dsn: path,
+					exec: func(ctx context.Context, exec driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+						if q == "COMMIT" && tc.exit == "commit" && !commitRefused {
+							commitRefused = true
+							return nil, commitErr
+						}
+						if q == "ROLLBACK" && !rollbackSeen {
+							rollbackSeen = true
+							if tc.failRollback {
+								return nil, errors.New("rollback refused")
+							}
+						}
+						return exec.ExecContext(ctx, q, a)
+					},
+				},
+				closed: &closed,
+			})
+			t.Cleanup(func() { database.Close() })
+			database.SetMaxOpenConns(1)
+			if _, err := database.Exec("CREATE TABLE writes (id INTEGER)"); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			repo := New(database)
+			save := func() error {
+				return repo.immediateTx(ctx, func(conn *sql.Conn) error {
+					if _, err := conn.ExecContext(ctx, "INSERT INTO writes VALUES (1)"); err != nil {
+						return err
+					}
+					switch tc.exit {
+					case "panic":
+						panic(bodyErr)
+					case "goexit":
+						runtime.Goexit()
+					case "body":
+						return bodyErr
+					}
+					return nil
+				})
+			}
+			switch tc.exit {
+			case "panic":
+				func() {
+					defer func() {
+						if got := recover(); got != bodyErr {
+							t.Fatalf("panic = %v, want %v", got, bodyErr)
+						}
+					}()
+					_ = save()
+				}()
+			case "goexit":
+				done := make(chan struct{})
+				var returned bool
+				var err error
+				go func() {
+					defer close(done)
+					err = save()
+					returned = true
+				}()
+				select {
+				case <-done:
+					if returned {
+						t.Fatalf("Goexit body returned: %v", err)
+					}
+				case <-ctx.Done():
+					t.Fatal("Goexit did not finish")
+				}
+			case "body":
+				if err := save(); !errors.Is(err, bodyErr) {
+					t.Fatalf("got %v, want body error", err)
+				}
+			case "commit":
+				if err := save(); !errors.Is(err, commitErr) || !commitRefused {
+					t.Fatalf("got %v, want refused commit", err)
+				}
+			}
+			if !rollbackSeen {
+				t.Fatal("transaction did not attempt rollback")
+			}
+			wantOpen, wantClosed := 1, int32(0)
+			if tc.failRollback {
+				wantOpen, wantClosed = 0, 1
+			}
+			stats := database.Stats()
+			if stats.OpenConnections != wantOpen || stats.InUse != 0 || closed.Load() != wantClosed {
+				t.Fatalf("open=%d in use=%d driver closes=%d; want %d, 0, %d", stats.OpenConnections, stats.InUse, closed.Load(), wantOpen, wantClosed)
+			}
+
+			if err := repo.immediateTx(ctx, func(conn *sql.Conn) error {
+				_, err := conn.ExecContext(ctx, "INSERT INTO writes VALUES (99)")
+				return err
+			}); err != nil {
+				t.Fatalf("next write could not take the lock: %v", err)
+			}
+			observer, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer observer.Close()
+			var count, id int
+			err = observer.QueryRowContext(ctx, "SELECT count(*), COALESCE(MAX(id), 0) FROM writes").Scan(&count, &id)
+			if err != nil || count != 1 || id != 99 {
+				t.Fatalf("persisted rows=%d last ID=%d err=%v; want only ID 99", count, id, err)
+			}
+		})
+	}
+}

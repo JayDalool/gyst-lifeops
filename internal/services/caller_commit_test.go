@@ -190,3 +190,33 @@ func TestRepeatKeyWritesNothingMore(t *testing.T) {
 		t.Fatalf("audit rows after a repeat key: %d", n)
 	}
 }
+
+func TestCameraCommitCancellationKeepsItemsAndAuditOnReplay(t *testing.T) {
+	s, database, hook, ctx := hookedService(t)
+	hook.mode = "commit-race"
+	meal := CameraMeal{
+		IdempotencyKey: newKey(),
+		MealSlot:       "dinner",
+		Items:          []CameraItem{{Name: "Test stew", Grams: 100, Nutrients: models.Nutrients{Kcal: cp(200)}}},
+	}
+	result, err := s.AddCameraMeal(ctx, DiaryActor{}, meal)
+	if !hook.fired || ctx.Err() != context.Canceled {
+		t.Fatal("fault driver did not cancel the caller during a real COMMIT")
+	}
+	if err != nil || !result.Created || result.MealID == 0 {
+		t.Fatalf("committed camera meal: got %+v, err %v", result, err)
+	}
+	replay, err := s.AddCameraMeal(context.Background(), DiaryActor{}, meal)
+	if err != nil || replay.Created || replay.MealID != result.MealID {
+		t.Fatalf("replay: got %+v, err %v; want existing meal %d", replay, err, result.MealID)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM nutrition_meals WHERE created_via = 'camera'"); n != 1 {
+		t.Fatalf("camera meals after replay: %d, want 1", n)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM nutrition_meal_items WHERE meal_id = ?", result.MealID); n != 1 {
+		t.Fatalf("camera meal items after replay: %d, want 1", n)
+	}
+	if n := countRows(t, database, "SELECT count(*) FROM audit_events WHERE action = ?", AuditActionNutritionMealCreate); n != 1 {
+		t.Fatalf("meal creation audit rows after replay: %d, want 1", n)
+	}
+}
