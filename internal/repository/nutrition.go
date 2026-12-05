@@ -16,29 +16,6 @@ import (
 // (already archived, not archived, or not found).
 var ErrDiaryItemState = errors.New("diary item is not in the expected state")
 
-// immediateTx runs fn inside BEGIN IMMEDIATE on one connection, so a
-// read-then-write sequence can't lose a lock upgrade to another writer.
-func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) (err error) {
-	conn, err := r.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if _, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-		}
-	}()
-	if err = fn(conn); err != nil {
-		return err
-	}
-	_, err = conn.ExecContext(ctx, "COMMIT")
-	return err
-}
-
 // NutritionDayTotals sums the live items (live item in a live meal) per local
 // day from..to inclusive. A day with no live item is absent. Each sum is nil
 // when no item has the nutrient; Gaps counts the items that lack it. Estimated
