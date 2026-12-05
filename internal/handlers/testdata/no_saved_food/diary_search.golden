@@ -257,21 +257,21 @@
 
         <li>
           <form class="hv3-form" method="post" action="/health/nutrition/items">
-            <input type="hidden" name="food_ref" value="nf:2"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
-            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili powder</span><span class="hv3-s">per 100 g · 280 kcal · Canadian Nutrient File</span></span>
-            <label class="hv3-field"><span>Amount (grams)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="100"></label>
-            <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
-            <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili powder</span></button>
-          </form>
-        </li>
-
-        <li>
-          <form class="hv3-form" method="post" action="/health/nutrition/items">
             <input type="hidden" name="food_ref" value="nf:1"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
             <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili, nfs</span><span class="hv3-s">per 100 g · 120 kcal · USDA</span></span>
             <label class="hv3-field"><span>Amount (grams)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="100"></label>
             <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
             <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili, nfs</span></button>
+          </form>
+        </li>
+
+        <li>
+          <form class="hv3-form" method="post" action="/health/nutrition/items">
+            <input type="hidden" name="food_ref" value="nf:2"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
+            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili powder</span><span class="hv3-s">per 100 g · 280 kcal · Canadian Nutrient File</span></span>
+            <label class="hv3-field"><span>Amount (grams)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="100"></label>
+            <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
+            <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili powder</span></button>
           </form>
         </li>
 
