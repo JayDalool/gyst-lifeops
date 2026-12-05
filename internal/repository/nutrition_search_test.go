@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -338,5 +339,36 @@ func TestSearchKeepsSavedFoodGroupsAheadOfLength(t *testing.T) {
 	}
 	if len(foods) != 4 || foods[0].ID != owner.ID || foods[1].ID != second.ID || foods[2].ProviderID != "database" || foods[3].ID != ai.ID {
 		t.Fatalf("got %+v, want owner rows in ID order, database, then AI-saved", foods)
+	}
+}
+
+// A query that is a whole comma part (or its plural) ranks first in its tier, before length:
+// "Rice, cooked, NFS" beats the shorter "Rice cake", which has no whole comma part.
+func TestSearchPrefersWholeCommaPartOverLength(t *testing.T) {
+	r := testRepository(t)
+	seed(t, r,
+		seedFood{provider: "usda_fdc", id: "cake", name: "Rice cake", dataset: dsFoundation},
+		seedFood{provider: "cnf", id: "cooked", name: "Rice, cooked, NFS", dataset: dsCNF},
+	)
+	want := []string{"Rice, cooked, NFS", "Rice cake"}
+	for _, limit := range []int{5, 20} {
+		if got := search(t, r, "rice", limit); !reflect.DeepEqual(got, want) {
+			t.Fatalf("limit %d: got %v, want %v", limit, got, want)
+		}
+	}
+}
+
+// The plural counts as the whole part too ("Rices, plain" for "rice"), and a USDA programme
+// note on a row does not stop its comma part from counting.
+func TestSearchWholeCommaPartIncludesPluralAndUSDANoteRows(t *testing.T) {
+	r := testRepository(t)
+	seed(t, r,
+		seedFood{provider: "usda_fdc", id: "cake", name: "Rice cake", dataset: dsFoundation},
+		seedFood{provider: "usda_fdc", id: "plural", name: "Rices, plain (includes foods for USDA's food distribution program)", dataset: dsFoundation},
+		seedFood{provider: "cnf", id: "cooked", name: "Rice, cooked, NFS", dataset: dsCNF},
+	)
+	got := search(t, r, "rice", 20)
+	if len(got) != 3 || got[2] != "Rice cake" {
+		t.Fatalf("got %v, want the two comma-part rows before Rice cake", got)
 	}
 }

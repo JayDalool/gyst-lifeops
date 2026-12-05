@@ -250,6 +250,8 @@ func nutritionSearchSQL(gramScalable, compact bool) string {
 )
 SELECT ` + nutritionFoodColumns + ` FROM ranked WHERE rn = 1
  ORDER BY tier, CASE src WHEN 0 THEN 0 WHEN 9 THEN 2 ELSE 1 END,
+  CASE WHEN instr(',' || replace(normalized_name, ', ', ',') || ',', ',' || ?3 || ',') > 0
+    OR instr(',' || replace(normalized_name, ', ', ',') || ',', ',' || ?3 || 's,') > 0 THEN 0 ELSE 1 END,
   length(replace(normalized_name, ' (includes foods for usda''s food distribution program)', '')),
   src, name, id
  LIMIT ?4`
