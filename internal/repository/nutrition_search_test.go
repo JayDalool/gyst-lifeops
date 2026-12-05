@@ -247,3 +247,96 @@ func TestSearchOfOnlySeparatorsReturnsOnlyLiteralMatches(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestSearchRanksShorterCatalogueNamesWithinTier(t *testing.T) {
+	r := testRepository(t)
+	seed(t, r,
+		seedFood{provider: "usda_fdc", id: "stuffed", name: "Chicken breast, test stuffed product", dataset: dsFoundation},
+		seedFood{provider: "cnf", id: "raw", name: "Chicken breast, plain, raw", dataset: dsCNF},
+		seedFood{provider: "usda_fdc", id: "dry", name: "Chicken breast, plain, dry", dataset: dsSR},
+		seedFood{provider: "cnf", id: "z", name: "Chicken breast, plain, zzz", dataset: dsCNF},
+		seedFood{provider: "cnf", id: "a", name: "Chicken breast, plain, aaa", dataset: dsCNF},
+		seedFood{provider: "usda_fdc", id: "older", name: "Chicken breast, plain (older numbers)", dataset: dsFoundation},
+	)
+	want := []string{
+		"Chicken breast, plain, aaa",
+		"Chicken breast, plain, raw",
+		"Chicken breast, plain, zzz",
+		"Chicken breast, plain, dry",
+		"Chicken breast, test stuffed product",
+		"Chicken breast, plain (older numbers)",
+	}
+	for _, entry := range []struct {
+		name string
+		find func(string, int) ([]models.NutritionFood, error)
+	}{
+		{"search", r.SearchNutritionFoods},
+		{"gram-scalable search", r.SearchGramScalableFoods},
+	} {
+		for _, limit := range []int{5, 20} {
+			got, err := entry.find("chicken breast", limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if expected := want[:min(limit, len(want))]; fmt.Sprint(names(got)) != fmt.Sprint(expected) {
+				t.Errorf("%s limit %d: got %q, want %q", entry.name, limit, names(got), expected)
+			}
+		}
+	}
+
+	// Both superseded sort proposals put the stuffed row first in this
+	// fixture. Check that the fixture distinguishes them from the new order.
+	query := nutritionSearchSQL(false, false)
+	start, end := strings.LastIndex(query, "\n ORDER BY "), strings.LastIndex(query, "\n LIMIT ")
+	for _, mutant := range []struct{ name, order string }{
+		{"old source-first", "tier, src, length(normalized_name), name, id"},
+		{"comma count first", "tier, length(normalized_name) - length(replace(normalized_name, ',', '')), length(normalized_name), src, name, id"},
+	} {
+		rows, err := r.db.Query(query[:start]+"\n ORDER BY "+mutant.order+query[end:], "chicken breast", "chickenbreast", "chicken breast", 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foods, err := scanNutritionFoods(rows)
+		rows.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(foods) == 0 || foods[0].ProviderID != "stuffed" {
+			t.Errorf("%s mutant did not expose the old stuffed-first result: %q", mutant.name, names(foods))
+		}
+	}
+}
+
+func TestSearchIgnoresOnlyUSDAProgrammeNoteInRanking(t *testing.T) {
+	r := testRepository(t)
+	const apple = "Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)"
+	seed(t, r,
+		seedFood{provider: "cnf", id: "fuji", name: "Apples, raw, fuji, with skin", dataset: dsCNF},
+		seedFood{provider: "usda_fdc", id: "apple", name: apple, dataset: dsSR},
+	)
+	foods, err := r.SearchNutritionFoods("apple", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{apple, "Apples, raw, fuji, with skin"}; fmt.Sprint(names(foods)) != fmt.Sprint(want) {
+		t.Fatalf("got %q, want %q", names(foods), want)
+	}
+	if persisted, err := r.GetNutritionFood(foods[0].ID); err != nil || persisted.Name != apple {
+		t.Fatalf("stored name = %q, error %v", persisted.Name, err)
+	}
+}
+
+func TestSearchKeepsSavedFoodGroupsAheadOfLength(t *testing.T) {
+	r := testRepository(t)
+	owner := seedSaved(t, r, "photo:owner", "Test pie, very long owner name", "user", "", savedNut(1, 1, 1, 1))
+	second := seedSaved(t, r, "photo:second", owner.Name, "user", "", savedNut(1, 1, 1, 1))
+	seed(t, r, seedFood{provider: "cnf", id: "database", name: "Test pie, plain database food", dataset: dsCNF})
+	ai := seedSaved(t, r, "photo:ai", "Test pie, ai", "ai_estimate", "", savedNut(1, 1, 1, 1))
+	foods, err := r.SearchGramScalableFoods("test pie", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(foods) != 4 || foods[0].ID != owner.ID || foods[1].ID != second.ID || foods[2].ProviderID != "database" || foods[3].ID != ai.ID {
+		t.Fatalf("got %+v, want owner rows in ID order, database, then AI-saved", foods)
+	}
+}

@@ -205,8 +205,11 @@ const gramScalableSQL = `
 // Rank tiers: the exact name; the query as a whole first word ("egg, whole",
 // "eggs", never "eggnog"); any other prefix; a later word starting with it;
 // anything else that contains it; and last, names that match only once spaces
-// are ignored ("kitkat"). Then the source preference, shorter names, name and
-// id.
+// are ignored ("kitkat"). Within each tier, owner and recipe foods come first
+// and AI-saved foods last (GYST-241). In each source group, shorter names
+// usually mean simpler foods. Skip the USDA programme note in that length
+// because it describes the dataset; other qualifiers still count. Break
+// length ties by source, name and id.
 //
 // compact adds that last kind of match. Removing characters from every name
 // costs about 20 ms on the 16,000-row catalogue, so searchNutritionFoods asks
@@ -246,7 +249,9 @@ func nutritionSearchSQL(gramScalable, compact bool) string {
  FROM hit
 )
 SELECT ` + nutritionFoodColumns + ` FROM ranked WHERE rn = 1
- ORDER BY tier, src, length(normalized_name), name, id
+ ORDER BY tier, CASE src WHEN 0 THEN 0 WHEN 9 THEN 2 ELSE 1 END,
+  length(replace(normalized_name, ' (includes foods for usda''s food distribution program)', '')),
+  src, name, id
  LIMIT ?4`
 }
 
