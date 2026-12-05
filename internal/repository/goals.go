@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -150,36 +151,38 @@ func (r *Repository) UpdateGoal(goal *models.Goal) error {
 // value from the latest-dated entry, so a backdated entry never overwrites a
 // newer value.
 func (r *Repository) AddGoalProgress(goalID int64, entryDate string, value float64, notes string) error {
+	return r.AddGoalProgressContext(context.Background(), goalID, entryDate, value, notes)
+}
+
+func (r *Repository) AddGoalProgressContext(ctx context.Context, goalID int64, entryDate string, value float64, notes string) error {
 	if entryDate == "" {
 		return fmt.Errorf("entry date is required")
 	}
 
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		tx := immediateStatements{ctx: ctx, conn: conn}
 
-	var exists int
-	if err := tx.QueryRow(`SELECT 1 FROM goals WHERE id = ?`, goalID).Scan(&exists); err != nil {
-		return err
-	}
+		var exists int
+		if err := tx.QueryRow(`SELECT 1 FROM goals WHERE id = ?`, goalID).Scan(&exists); err != nil {
+			return err
+		}
 
-	if _, err := tx.Exec(`INSERT INTO goal_progress_entries
-		(goal_id, entry_date, value, notes)
-		VALUES (?, ?, ?, ?)`, goalID, entryDate, value, notes); err != nil {
-		return err
-	}
+		if _, err := tx.Exec(`INSERT INTO goal_progress_entries
+			(goal_id, entry_date, value, notes)
+			VALUES (?, ?, ?, ?)`, goalID, entryDate, value, notes); err != nil {
+			return err
+		}
 
-	if err := recomputeGoalProgressTx(tx, goalID); err != nil {
-		return err
-	}
-	return tx.Commit()
+		if err := recomputeGoalProgressTx(tx, goalID); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // recomputeGoalProgressTx sets current_value (and status) from the entry with
 // the latest entry_date, ties broken by the highest id.
-func recomputeGoalProgressTx(tx *sql.Tx, goalID int64) error {
+func recomputeGoalProgressTx(tx execer, goalID int64) error {
 	var target float64
 	var status string
 	if err := tx.QueryRow(`SELECT target_value, status FROM goals WHERE id = ?`, goalID).Scan(&target, &status); err != nil {
