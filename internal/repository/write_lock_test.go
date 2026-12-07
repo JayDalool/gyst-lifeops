@@ -136,6 +136,46 @@ func TestReadBeforeWriteSavesWaitForSQLite(t *testing.T) {
 	}
 }
 
+// A save must not return while another connection holds the write lock. The
+// check is "has not returned yet", never how long it waited, so it does not
+// depend on wall-clock time. Once the lock is released the save completes.
+func TestReadBeforeWriteSaveWaitsForLockThenCompletes(t *testing.T) {
+	repo := testRepository(t)
+	repo.db.SetMaxOpenConns(2)
+	goal := models.Goal{Title: "Read books", TargetValue: 2}
+	if err := repo.CreateGoal(&goal, "2026-12-04"); err != nil {
+		t.Fatal(err)
+	}
+	lock := lockWriteConnection(t, repo.db)
+
+	done := make(chan error, 1)
+	go func() { done <- repo.AddGoalProgress(goal.ID, "2026-12-04", 1, "waited") }()
+
+	select {
+	case err := <-done:
+		t.Fatalf("save returned %v while another connection held the write lock", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := lock.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("save after release: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("save did not complete after the lock was released")
+	}
+	entries, err := repo.GoalProgressEntries(goal.ID)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries after release: %v, error %v", entries, err)
+	}
+}
+
+// With the lock held for the whole run and a short busy_timeout, the save
+// gives up with SQLITE_BUSY and writes nothing. The outcome does not depend on
+// elapsed time: the lock is held until the save has returned.
 func TestReadBeforeWriteSaveTimesOutWithoutWriting(t *testing.T) {
 	repo := testRepository(t)
 	repo.db.SetMaxOpenConns(2)
@@ -157,14 +197,16 @@ func TestReadBeforeWriteSaveTimesOutWithoutWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	start := time.Now()
-	err = repo.AddGoalProgress(goal.ID, "2026-12-04", 1, "")
+	done := make(chan error, 1)
+	go func() { done <- repo.AddGoalProgress(goal.ID, "2026-12-04", 1, "") }()
+	select {
+	case err = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("save with a 100 ms busy timeout did not return")
+	}
 	var sqliteErr interface{ Code() int }
 	if !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != 5 {
 		t.Fatalf("got %v, want SQLITE_BUSY", err)
-	}
-	if waited := time.Since(start); waited < 80*time.Millisecond {
-		t.Errorf("returned after %v without waiting for the lock", waited)
 	}
 	if _, err := lock.ExecContext(ctx, "ROLLBACK"); err != nil {
 		t.Fatal(err)
