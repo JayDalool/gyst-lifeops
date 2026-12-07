@@ -147,7 +147,9 @@ docker run --rm -v "$PWD":/app -w /app golang:1.27.4-bookworm go run ./cmd/vapid
 
 Replace the generated subscriber placeholder with your `mailto:` address, then
 start the app and Caddy reverse proxy with `docker compose up -d --build`.
-HTTPS is available at `https://localhost:3443`. Caddy uses its internal CA for
+HTTPS is available on the tailnet at `https://<MagicDNS-name>:3443`. The port is
+bound only to this host's Tailscale IPv4 address; set `GYST_TAILNET_IP` in the host
+environment file (Compose refuses to start without it). Caddy uses its internal CA for
 local deployment; trust the CA certificate exported from the `caddy_data`
 volume before enabling push in a browser. Public deployment should use a real
 hostname so Caddy obtains a publicly trusted certificate automatically.

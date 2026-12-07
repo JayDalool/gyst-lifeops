@@ -232,7 +232,8 @@ calculated in UTC, which preserves the correct offset on DST transition days.
 ## Deployment
 
 Docker Compose runs the Go app on the private Compose network and Caddy on
-HTTPS port 3443. Caddy terminates TLS and reverse-proxies to the private Compose
+HTTPS port 3443, published only on the host's Tailscale IPv4 address (not on LAN
+or all interfaces); see docs/runbooks/tailnet-bind.md. Caddy terminates TLS and reverse-proxies to the private Compose
 service. VAPID private keys, the Hevy and AI-provider API keys, the Health sync
 token and link-provider tokens (GitHub, Jira, Slack) enter through environment
 variables and are never written to `app_settings` or committed. An AI-provider
