@@ -19,18 +19,28 @@ It is no longer on all interfaces, so LAN devices cannot reach it.
 
 1. `tailscale ip -4`: copy the IPv4 address.
 2. Set `GYST_TAILNET_IP` to that address in the deploy environment file
-   (permissions 600).
+   (permissions 600). It must be the Tailscale IPv4 (100.x.y.z) on this host.
+   Never set it to `0.0.0.0`, `::`, `127.0.0.1` or a LAN address: Compose does
+   not check the value, so a wildcard here would publish on every interface.
+   The post-deploy `ss` check below is the catch.
 3. Find other users of port 3443: monitors, n8n flows, Shortcuts.
 4. Bind probe, using an image already on the host and a TEST-NET address
    that is not on the host:
    `docker run --rm -p 192.0.2.1:39999:80 caddy:2.10.2-alpine true`
+   (a documentation address that is not on the host. Failing with `cannot
+   assign requested address` is the expected result here, and it is the case
+   the boot fix below covers.)
    If it fails with `cannot assign requested address`, a boot fix is needed first.
 
 ## Boot fix (if the probe fails)
 
-Use a docker.service drop-in that waits for tailscaled before dockerd starts.
-Do not change the host-wide `net.ipv4.ip_nonlocal_bind` sysctl: it changes
-the host for everything.
+Use a docker.service drop-in that waits until the Tailscale address is actually
+on the interface before dockerd starts, for example an `ExecStartPre` that loops
+on `ip -4 addr show` until `GYST_TAILNET_IP` appears (with a timeout). Starting
+tailscaled first is not enough: the address must be present. Do not change the
+host-wide `net.ipv4.ip_nonlocal_bind` sysctl: it changes the host for everything.
+After a reboot, check `ip -4 addr show` and `docker port gyst-caddy` before
+trusting the bind.
 
 ## Deploy (Jay)
 
@@ -46,9 +56,12 @@ the host for everything.
 - The Health Shortcut returns `last_synced_at`.
 - After a reboot, `gyst-caddy` is Up without a manual start.
 
-## Rollback
+## Rollback (Jay only)
 
-Restore `"3443:443"` in the `caddy` ports, then `docker compose up -d caddy`.
+Rollback restores the all-interfaces mapping, so the LAN can reach the tailnet
+site again. Only Jay decides that, and records the reason. Restore `"3443:443"`
+in the `caddy` ports, then `docker compose up -d caddy`. Do not roll back
+without that decision.
 
 ## Tailscale address change
 
