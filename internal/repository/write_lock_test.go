@@ -214,3 +214,121 @@ func TestImmediateSaveCancellationReleasesTransaction(t *testing.T) {
 		t.Fatalf("entries after cancellation and retry: %v, error %v", entries, err)
 	}
 }
+
+// Cancelling inside each changed save must roll it back: the hook runs inside
+// the write transaction, so the cancel lands after the save has started.
+func TestCancelInsideEachContextSaveRollsBack(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, r *Repository) func(ctx context.Context) error
+		count func(t *testing.T, r *Repository) int
+	}{
+		{
+			name: "goal progress",
+			setup: func(t *testing.T, r *Repository) func(ctx context.Context) error {
+				goal := models.Goal{Title: "Read books", TargetValue: 2}
+				if err := r.CreateGoal(&goal, "2026-12-04"); err != nil {
+					t.Fatal(err)
+				}
+				return func(ctx context.Context) error {
+					return r.AddGoalProgressContext(ctx, goal.ID, "2026-12-04", 1, "cancelled")
+				}
+			},
+			count: func(t *testing.T, r *Repository) int {
+				var n int
+				if err := r.db.QueryRow("SELECT count(*) FROM goal_progress_entries").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			},
+		},
+		{
+			name: "task checklist",
+			setup: func(t *testing.T, r *Repository) func(ctx context.Context) error {
+				task := models.Task{Title: "Plan", Status: "pending", RepeatType: "none", ProofType: "none"}
+				if err := r.CreateTask(&task); err != nil {
+					t.Fatal(err)
+				}
+				return func(ctx context.Context) error {
+					return r.AddTaskChecklistItemsContext(ctx, task.ID, []models.TaskChecklistItem{{Title: "step", Status: "pending"}})
+				}
+			},
+			count: func(t *testing.T, r *Repository) int {
+				var n int
+				if err := r.db.QueryRow("SELECT count(*) FROM task_checklist_items").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			},
+		},
+		{
+			name: "project update",
+			setup: func(t *testing.T, r *Repository) func(ctx context.Context) error {
+				project := models.Project{Name: "Before", Status: "active", ProjectKind: "project"}
+				if err := r.CreateProject(&project); err != nil {
+					t.Fatal(err)
+				}
+				project.Name = "After"
+				return func(ctx context.Context) error {
+					return r.UpdateProjectContext(ctx, &project)
+				}
+			},
+			count: func(t *testing.T, r *Repository) int {
+				var n int
+				if err := r.db.QueryRow("SELECT count(*) FROM projects WHERE name = 'After'").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			},
+		},
+		{
+			name: "project move",
+			setup: func(t *testing.T, r *Repository) func(ctx context.Context) error {
+				parent := models.Project{Name: "Parent", Status: "active", ProjectKind: "project"}
+				if err := r.CreateProject(&parent); err != nil {
+					t.Fatal(err)
+				}
+				child := models.Project{Name: "Child", Status: "active", ProjectKind: "project"}
+				if err := r.CreateProject(&child); err != nil {
+					t.Fatal(err)
+				}
+				return func(ctx context.Context) error {
+					return r.MoveProjectContext(ctx, child.ID, parent.ID, "project")
+				}
+			},
+			count: func(t *testing.T, r *Repository) int {
+				var n int
+				if err := r.db.QueryRow("SELECT count(*) FROM projects WHERE parent_project_id IS NOT NULL").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := testRepository(t)
+			r.db.SetMaxOpenConns(1)
+			save := tc.setup(t, r)
+			before := tc.count(t, r)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			immediateTxBodyHook = func(context.Context) { cancel() }
+			err := save(ctx)
+			immediateTxBodyHook = nil
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancel inside save returned %v, want context.Canceled", err)
+			}
+			if got := r.db.Stats().InUse; got != 0 {
+				t.Fatalf("%d connections held after cancel inside save", got)
+			}
+			if after := tc.count(t, r); after != before {
+				t.Fatalf("cancelled save changed rows: before %d, after %d", before, after)
+			}
+			if err := save(context.Background()); err != nil {
+				t.Fatalf("save after cancel: %v", err)
+			}
+		})
+	}
+}
