@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -225,60 +226,62 @@ func (r *Repository) CreateProject(project *models.Project) error {
 }
 
 func (r *Repository) UpdateProject(project *models.Project) error {
+	return r.UpdateProjectContext(context.Background(), project)
+}
+
+func (r *Repository) UpdateProjectContext(ctx context.Context, project *models.Project) error {
 	project.Category = clean(project.Category, "other")
 	project.Status = cleanProjectStatus(project.Status)
 	project.ProjectKind = cleanProjectKind(project.ProjectKind)
 	project.Color = cleanProjectColor(project.Color)
 
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	cycle, err := parentCreatesCycle(tx, project.ID, project.ParentProjectID)
-	if err != nil {
-		return err
-	}
-	if cycle {
-		return ErrProjectParentCycle
-	}
-	if _, err := tx.Exec(`UPDATE projects SET
-		parent_project_id = ?,
-		name = ?,
-		description = ?,
-		category = ?,
-		project_kind = ?,
-		status = ?,
-		start_date = ?,
-		target_date = ?,
-		notes = ?,
-		unlock_notes = ?,
-		depends_on_project_id = ?,
-		auto_unlock = ?,
-		roadmap_id = COALESCE(?, (`+dashboardRoadmapIDSQL+`)),
-		color = ?,
-		updated_at = CURRENT_TIMESTAMP,
-		sync_version = sync_version + 1
-		WHERE id = ?`,
-		nullableInt64(project.ParentProjectID),
-		project.Name,
-		project.Description,
-		project.Category,
-		project.ProjectKind,
-		project.Status,
-		nullString(project.StartDate),
-		nullString(project.TargetDate),
-		project.Notes,
-		project.UnlockNotes,
-		nullableInt64(project.DependsOnProjectID),
-		boolFlag(project.AutoUnlock),
-		nullableInt64(project.RoadmapID),
-		project.Color,
-		project.ID,
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		tx := immediateStatements{ctx: ctx, conn: conn}
+		cycle, err := parentCreatesCycle(tx, project.ID, project.ParentProjectID)
+		if err != nil {
+			return err
+		}
+		if cycle {
+			return ErrProjectParentCycle
+		}
+		if _, err := tx.Exec(`UPDATE projects SET
+			parent_project_id = ?,
+			name = ?,
+			description = ?,
+			category = ?,
+			project_kind = ?,
+			status = ?,
+			start_date = ?,
+			target_date = ?,
+			notes = ?,
+			unlock_notes = ?,
+			depends_on_project_id = ?,
+			auto_unlock = ?,
+			roadmap_id = COALESCE(?, (`+dashboardRoadmapIDSQL+`)),
+			color = ?,
+			updated_at = CURRENT_TIMESTAMP,
+			sync_version = sync_version + 1
+			WHERE id = ?`,
+			nullableInt64(project.ParentProjectID),
+			project.Name,
+			project.Description,
+			project.Category,
+			project.ProjectKind,
+			project.Status,
+			nullString(project.StartDate),
+			nullString(project.TargetDate),
+			project.Notes,
+			project.UnlockNotes,
+			nullableInt64(project.DependsOnProjectID),
+			boolFlag(project.AutoUnlock),
+			nullableInt64(project.RoadmapID),
+			project.Color,
+			project.ID,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func (r *Repository) ArchiveProject(id int64) error {
@@ -317,31 +320,33 @@ func (r *Repository) SetProjectStatus(id int64, status string) error {
 }
 
 func (r *Repository) MoveProject(id, parentID int64, kind string) error {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	cycle, err := parentCreatesCycle(tx, id, parentID)
-	if err != nil {
-		return err
-	}
-	if cycle {
-		return ErrProjectParentCycle
-	}
-	if _, err := tx.Exec(`UPDATE projects SET
-		parent_project_id = ?,
-		project_kind = ?,
-		updated_at = CURRENT_TIMESTAMP,
-		sync_version = sync_version + 1
-		WHERE id = ?`,
-		nullableInt64(parentID),
-		cleanProjectKind(kind),
-		id,
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return r.MoveProjectContext(context.Background(), id, parentID, kind)
+}
+
+func (r *Repository) MoveProjectContext(ctx context.Context, id, parentID int64, kind string) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		tx := immediateStatements{ctx: ctx, conn: conn}
+		cycle, err := parentCreatesCycle(tx, id, parentID)
+		if err != nil {
+			return err
+		}
+		if cycle {
+			return ErrProjectParentCycle
+		}
+		if _, err := tx.Exec(`UPDATE projects SET
+			parent_project_id = ?,
+			project_kind = ?,
+			updated_at = CURRENT_TIMESTAMP,
+			sync_version = sync_version + 1
+			WHERE id = ?`,
+			nullableInt64(parentID),
+			cleanProjectKind(kind),
+			id,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // parentCreatesCycle reports whether making parentID the parent of id would put

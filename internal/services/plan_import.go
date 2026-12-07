@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -133,6 +134,10 @@ func applyAIPlanMetadata(plan *models.AIPlan, pi, ti int, key, value string, tod
 }
 
 func (s *Service) ImportAIPlan(plan models.AIPlan, destination string, targetID int64) (string, error) {
+	return s.ImportAIPlanContext(context.Background(), plan, destination, targetID)
+}
+
+func (s *Service) ImportAIPlanContext(ctx context.Context, plan models.AIPlan, destination string, targetID int64) (string, error) {
 	switch destination {
 	case "project":
 		if _, err := s.Repo.ProjectByID(targetID); err != nil {
@@ -156,7 +161,7 @@ func (s *Service) ImportAIPlan(plan models.AIPlan, destination string, targetID 
 				items = append(items, models.TaskChecklistItem{Title: task.Title, Status: task.Status})
 			}
 		}
-		if err := s.Repo.AddTaskChecklistItems(targetID, items); err != nil {
+		if err := s.Repo.AddTaskChecklistItemsContext(ctx, targetID, items); err != nil {
 			return "", err
 		}
 		return "/tasks/" + strconv.FormatInt(targetID, 10), nil
@@ -170,7 +175,7 @@ func (s *Service) ImportAIPlan(plan models.AIPlan, destination string, targetID 
 			if firstID == 0 {
 				firstID = task.ID
 			}
-			if err := s.Repo.AddTaskChecklistItems(task.ID, input.Checklist); err != nil {
+			if err := s.Repo.AddTaskChecklistItemsContext(ctx, task.ID, input.Checklist); err != nil {
 				return "", err
 			}
 		}

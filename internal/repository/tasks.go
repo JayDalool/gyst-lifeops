@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -119,30 +120,32 @@ func (r *Repository) TaskChecklist(taskID int64) ([]models.TaskChecklistItem, er
 }
 
 func (r *Repository) AddTaskChecklistItems(taskID int64, items []models.TaskChecklistItem) error {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var offset int
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(sort_order), 0) FROM task_checklist_items WHERE task_id = ?`, taskID).Scan(&offset); err != nil {
-		return err
-	}
-	for i, item := range items {
-		if strings.TrimSpace(item.Title) == "" {
-			continue
-		}
-		status := "pending"
-		if item.Status == "completed" {
-			status = "completed"
-		}
-		_, err = tx.Exec(`INSERT INTO task_checklist_items (task_id, title, status, sort_order, completed_at)
-			VALUES (?, ?, ?, ?, CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END)`, taskID, item.Title, status, offset+i+1, status)
-		if err != nil {
+	return r.AddTaskChecklistItemsContext(context.Background(), taskID, items)
+}
+
+func (r *Repository) AddTaskChecklistItemsContext(ctx context.Context, taskID int64, items []models.TaskChecklistItem) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		tx := immediateStatements{ctx: ctx, conn: conn}
+		var offset int
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(sort_order), 0) FROM task_checklist_items WHERE task_id = ?`, taskID).Scan(&offset); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		for i, item := range items {
+			if strings.TrimSpace(item.Title) == "" {
+				continue
+			}
+			status := "pending"
+			if item.Status == "completed" {
+				status = "completed"
+			}
+			_, err := tx.Exec(`INSERT INTO task_checklist_items (task_id, title, status, sort_order, completed_at)
+				VALUES (?, ?, ?, ?, CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END)`, taskID, item.Title, status, offset+i+1, status)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (r *Repository) SetTaskChecklistStatus(taskID, itemID int64, status string) error {
