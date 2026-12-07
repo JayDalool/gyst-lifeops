@@ -6,7 +6,10 @@ x-logging: &gyst-logging
 
 services:
   gyst-lifeops:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
     container_name: gyst-lifeops
     restart: unless-stopped
     logging: *gyst-logging

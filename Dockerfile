@@ -26,3 +26,6 @@ RUN mkdir -p /app/data
 EXPOSE 8080
 
 CMD ["/app/lifeops"]
+
+ARG GIT_COMMIT=unknown
+LABEL org.opencontainers.image.revision=$GIT_COMMIT
