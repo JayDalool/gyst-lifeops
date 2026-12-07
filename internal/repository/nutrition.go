@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"strings"
 
@@ -16,49 +15,6 @@ import (
 // ErrDiaryItemState means an item was not in the state the change needs
 // (already archived, not archived, or not found).
 var ErrDiaryItemState = errors.New("diary item is not in the expected state")
-
-// immediateTx runs fn inside BEGIN IMMEDIATE on one connection, so a
-// read-then-write sequence can't lose a lock upgrade to another writer.
-func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
-	conn, err := r.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	cleanup := context.WithoutCancel(ctx)
-	committed := false
-	defer func() {
-		if !committed {
-			// BEGIN can report cancellation after acquiring the write lock.
-			// Discard the connection if rollback cannot be confirmed.
-			if _, err := conn.ExecContext(cleanup, "ROLLBACK"); err != nil {
-				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-			}
-		}
-	}()
-
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := fn(conn); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(cleanup, "COMMIT"); err != nil {
-		return err
-	}
-	committed = true
-	return nil
-}
 
 // NutritionDayTotals sums the live items (live item in a live meal) per local
 // day from..to inclusive. A day with no live item is absent. Each sum is nil
