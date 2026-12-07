@@ -3,7 +3,8 @@
 Use this for every GYST deploy from merged master. It was written from the deploy of PR #307 (merge `1c6569722eb8`, 2026-12-07). `docs/runbooks/timezone-data.md` covers only PR #193 and is superseded for general deploys by this file.
 
 Who does what:
-- The lead runs a deploy once, after the PRs in the batch are merged to master.
+- The lead may deploy only while ADR 0003 is in effect. That decision is temporary and needs the verified deploy script. Otherwise Jay deploys.
+- The lead deploys once, after the PRs in the batch are merged to master.
 - A database restore and any pruning are Jay's (ADR 0003). The lead never restores. If a rollback would need a restore, stop and tell Jay.
 
 Run commands from the deploy checkout (`/srv/server/repos/gyst-lifeops`) unless a step says otherwise.
@@ -45,15 +46,15 @@ If `git pull --ff-only` refuses, stop: the deploy checkout has local commits or 
 
 ## 4. Verify
 
-All of these must pass before the deploy counts as done.
+All of these must pass before the deploy counts as done. On production the agent checks only the healthz, tzinfo and log items below. Screen checks are not run by the agent; they go to Jay or a QA-path verifier (rule 6).
 
 - `docker compose ps gyst-lifeops` shows the app `(healthy)`.
 - `docker compose exec -T gyst-lifeops /app/lifeops healthcheck; echo "exit=$?"` prints `exit=0`. This is the app's own check: `/healthz` returns 200 on `127.0.0.1:8080`.
 - `docker compose exec -T gyst-lifeops /app/lifeops tzinfo -check; echo "exit=$?"` prints `exit=0` and `probe: America/Winnipeg, 14 known UTC offsets ... OK`.
 - `docker compose logs --tail 50 gyst-lifeops | grep 'Application timezone'` shows `Application timezone: America/Winnipeg (tzdb 2026f)`.
-- The running image is the one just built: record `docker inspect gyst-lifeops --format '{{.Image}}'`. It must differ from the rollback image.
+- The running image is the one just built: record `docker inspect gyst-lifeops --format '{{.Image}}'`. It must differ from the rollback image. (This check is skipped on a rollback, where the image is the recorded one.)
 - The commit of the running image matches the merged master commit. **Until issue #311 adds an image label, this cannot be read from the container.** Then confirm from the build checkout only and say so in the deploy record.
-- Load the main screens once through a working route. From the deploy host, the Caddy front door on port 3443 may fail the TLS handshake (`tlsv1 alert internal error`); if it does, record that and have a verifier check the screens.
+- Main screens are not loaded by the agent. Record that the screen check is pending for Jay or a QA-path verifier. From the deploy host, the Caddy front door on port 3443 may fail the TLS handshake (`tlsv1 alert internal error`); record that too.
 
 Record the new image ID, the merged commit, the backup filename and the time of the deploy.
 
@@ -62,12 +63,18 @@ Record the new image ID, the merged commit, the backup filename and the time of 
 Roll back at once and tell Jay and the cto. Do not wait for the cause.
 
 ```bash
-git checkout <rollback commit>                                  # from step 2
+git checkout <rollback commit>                                  # from step 2; leaves a detached HEAD
 docker compose build gyst-lifeops
 docker compose up -d gyst-lifeops
 ```
 
-Then repeat the checks in step 4 against the rollback commit. Rollback is a redeploy of the recorded commit; it does not touch the database.
+Then repeat the checks in step 4 against the rollback commit, skipping the "image must differ" check (the rollback image is the recorded one). Rollback is a redeploy of the recorded commit; it does not touch the database.
+
+After the rollback checks pass, return the deploy checkout to master so the next `git pull --ff-only origin master` works:
+
+```bash
+git checkout master
+```
 
 If the rollback would need the database restored (for example, a migration already ran), stop. Do not restore. Tell Jay, with the backup filename from step 1. Restores and pruning are Jay's (ADR 0003).
 
