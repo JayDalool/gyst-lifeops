@@ -17,12 +17,24 @@ It is no longer on all interfaces, so LAN devices cannot reach it.
 
 ## Before deploy (Jay, on the host)
 
-1. `tailscale ip -4`: copy the IPv4 address.
-2. Set `GYST_TAILNET_IP` to that address in the deploy environment file
-   (permissions 600). It must be the Tailscale IPv4 (100.x.y.z) on this host.
-   Never set it to `0.0.0.0`, `::`, `127.0.0.1` or a LAN address: Compose does
-   not check the value, so a wildcard here would publish on every interface.
-   The post-deploy `ss` check below is the catch.
+1. Address check. This is the first command, and it must pass before any `docker compose up`.
+   It refuses anything that is not one IPv4 address in 100.64.0.0/10 (the Tailscale range),
+   including `0.0.0.0`, `::`, `127.0.0.1`, LAN addresses, empty values and lists:
+
+   ```bash
+   python3 -c 'import ipaddress,os,sys
+   try: a=ipaddress.ip_address(os.environ.get("GYST_TAILNET_IP",""))
+   except ValueError: sys.exit(1)
+   sys.exit(0 if a.version==4 and a in ipaddress.ip_network("100.64.0.0/10") else 1)' \
+     && echo "GYST_TAILNET_IP ok" || echo "REFUSE: GYST_TAILNET_IP must be one IPv4 address in 100.64.0.0/10"
+   ```
+
+   Run it with the value exported, for example `set -a; . <deploy env file>; set +a`
+   (do not print the file). If it prints REFUSE, stop; do not run `docker compose up`.
+2. `tailscale ip -4`: copy the IPv4 address. Put it in `GYST_TAILNET_IP` in the deploy
+   environment file (permissions 600), then run step 1 again.
+   Compose itself does not validate the value, so step 1 is the only pre-up check.
+   The post-deploy `ss` check below stays as the second catch.
 3. Find other users of port 3443: monitors, n8n flows, Shortcuts.
 4. Bind probe, using an image already on the host and a TEST-NET address
    that is not on the host:
@@ -65,5 +77,6 @@ without that decision.
 
 ## Tailscale address change
 
-If the node re-registers and its IPv4 changes, the bind breaks. Update the
-address in the environment file and run `docker compose up -d caddy`.
+If the node re-registers and its IPv4 changes, the bind breaks. Jay updates the
+address in the environment file, runs the address check from "Before deploy" step 1,
+then the same deploy and verify steps. The owner runs it, not an agent.
