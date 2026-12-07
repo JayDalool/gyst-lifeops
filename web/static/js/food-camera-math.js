@@ -48,11 +48,10 @@
     var s = String(Math.abs(r)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     return r < 0 ? '\u2212' + s : s;
   }
-  // estimateNote is the day-total label of the Go side (handlers.estimateNote):
-  // "Includes AI estimates: 2 items, about 410 kcal"; kcal null leaves it out.
+  // estimateNote labels the review's meal. A null kcal leaves the kcal clause out.
   function estimateNote(items, kcal) {
     if (!(items > 0)) return '';
-    var n = 'Includes AI estimates: ' + items + (items === 1 ? ' item' : ' items');
+    var n = 'Meal includes AI estimates: ' + items + (items === 1 ? ' item' : ' items');
     if (kcal != null) n += ', about ' + whole(kcal) + ' kcal';
     return n;
   }
