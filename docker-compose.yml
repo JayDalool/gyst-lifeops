@@ -59,7 +59,7 @@ services:
     depends_on:
       - gyst-lifeops
     ports:
-      - "3443:443"
+      - "${GYST_TAILNET_IP:?Set GYST_TAILNET_IP to this host's Tailscale IPv4 address}:3443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # Mount the directory so a tailscaled restart can replace its socket.
