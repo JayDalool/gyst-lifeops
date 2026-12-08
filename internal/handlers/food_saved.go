@@ -49,7 +49,7 @@ func (h *Handler) savedFoodRows() ([]savedFoodRow, error) {
 		default:
 			meta += " · " + formatThousands(*f.Kcal) + " kcal"
 		}
-		meta += " · " + foodSource(f)
+		meta += " · " + foodSource(f) + aiPartNote(f)
 		if f.ArchivedAt != "" {
 			meta += " · inactive"
 		}

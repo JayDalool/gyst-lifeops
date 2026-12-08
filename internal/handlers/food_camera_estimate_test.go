@@ -195,23 +195,31 @@ func TestCameraEstimateWithoutGramsIsNotKept(t *testing.T) {
 // value is.
 func TestDiaryRowLabelsFollowThePerValueRule(t *testing.T) {
 	for _, c := range []struct {
-		name        string
-		edit        map[string]any
-		about, chip bool
+		name  string
+		edit  map[string]any
+		about bool
+		chip  string
 	}{
-		{"no edit", nil, true, true},
-		{"protein edited", map[string]any{"protein_g": 31}, true, true},
-		{"kcal edited", map[string]any{"kcal": 550}, false, true},
-		{"everything edited", map[string]any{"kcal": 550, "protein_g": 31, "carbs_g": 59, "fat_g": 17}, false, false},
+		{"no edit", nil, true, "AI estimate"},
+		{"protein edited", map[string]any{"protein_g": 31}, true, "AI estimate: calories, carbs, fat"},
+		{"kcal edited", map[string]any{"kcal": 550}, false, "AI estimate: protein, carbs, fat"},
+		{"everything edited", map[string]any{"kcal": 550, "protein_g": 31, "carbs_g": 59, "fat_g": 17}, false, ""},
 	} {
 		h := testHandler(t)
 		confirmStew(t, h, analyzeStew(t, h).Nonce, c.edit)
 		body := estGetPage(t, h, "/health/nutrition")
 		if got := strings.Contains(body, "about 600 kcal") || strings.Contains(body, "about 550 kcal"); got != c.about {
-			t.Errorf("%s: about = %v", c.name, got)
+			t.Errorf("%s: page about = %v", c.name, got)
 		}
-		if got := strings.Contains(body, "AI estimate</span>"); got != c.chip {
-			t.Errorf("%s: chip = %v", c.name, got)
+		row := betweenOn(t, "/health/nutrition", body, "Test stew</span>", "<form")
+		if got := strings.Contains(row, "about 600 kcal") || strings.Contains(row, "about 550 kcal"); got != c.about {
+			t.Errorf("%s: row about = %v", c.name, got)
+		}
+		const chip = `<span class="hv3-chip">`
+		_, text, hasChip := strings.Cut(row, chip)
+		got, _, _ := strings.Cut(text, "</span>")
+		if hasChip != (c.chip != "") || got != c.chip {
+			t.Errorf("%s: chip present = %v, text = %q, want %q", c.name, hasChip, got, c.chip)
 		}
 	}
 }

@@ -37,6 +37,7 @@ type diaryItemView struct {
 	// day total uses: calories read "about N kcal" only while they are still the
 	// estimate, and any still-estimated value shows the chip.
 	AIKcal, AIAny bool
+	AIChip        string
 }
 
 type diaryGroupView struct {
@@ -165,6 +166,30 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 			}
 			est := it.Estimated()
 			v.AIKcal, v.AIAny = est.Kcal, est.Any()
+			if v.AIAny {
+				v.AIChip = "AI estimate"
+				var estimated []string
+				var ownerValue bool
+				for _, field := range []struct {
+					name string
+					ai   bool
+					has  bool
+				}{
+					{"calories", est.Kcal, it.Kcal != nil},
+					{"protein", est.ProteinG, it.ProteinG != nil},
+					{"carbs", est.CarbsG, it.CarbsG != nil},
+					{"fat", est.FatG, it.FatG != nil},
+				} {
+					if field.ai {
+						estimated = append(estimated, field.name)
+					} else if field.has {
+						ownerValue = true
+					}
+				}
+				if ownerValue {
+					v.AIChip += ": " + strings.Join(estimated, ", ")
+				}
+			}
 			g.Items = append(g.Items, v)
 		}
 		if len(g.Items) > 0 {

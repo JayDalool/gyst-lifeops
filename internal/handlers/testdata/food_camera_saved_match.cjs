@@ -48,6 +48,16 @@ const setGrams = (li, gi) => { gi.value = '150'; gi.fire('input'); };
 
 (async () => {
   const out = {};
+  const typeValues = values => li => {
+    for (const [name, value] of Object.entries(values)) {
+      const input = find(li, name);
+      input.value = value;
+      input.fire('input');
+    }
+  };
+  out.unmatchedFull = await run(estimate);
+  out.unmatchedPartial = await run(estimate, typeValues({ kcal: '201', carbs_g: '21', fat_g: '7' }));
+  out.unmatchedOwner = await run(estimate, typeValues({ kcal: '201', protein_g: '11', carbs_g: '21', fat_g: '7' }));
   out.allAI = await run(matched('My foods, AI estimate', all), setGrams);
   out.partAI = await run(matched('My foods, AI estimate', protein), setGrams);
   out.ownerSaved = await run(matched('My foods', undefined), setGrams);
