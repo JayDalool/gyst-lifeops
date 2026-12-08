@@ -208,9 +208,12 @@ func TestDiaryRowLabelsFollowThePerValueRule(t *testing.T) {
 		h := testHandler(t)
 		confirmStew(t, h, analyzeStew(t, h).Nonce, c.edit)
 		body := estGetPage(t, h, "/health/nutrition")
+		if got := strings.Contains(body, "about 600 kcal") || strings.Contains(body, "about 550 kcal"); got != c.about {
+			t.Errorf("%s: page about = %v", c.name, got)
+		}
 		row := betweenOn(t, "/health/nutrition", body, "Test stew</span>", "<form")
 		if got := strings.Contains(row, "about 600 kcal") || strings.Contains(row, "about 550 kcal"); got != c.about {
-			t.Errorf("%s: about = %v", c.name, got)
+			t.Errorf("%s: row about = %v", c.name, got)
 		}
 		const chip = `<span class="hv3-chip">`
 		_, text, hasChip := strings.Cut(row, chip)

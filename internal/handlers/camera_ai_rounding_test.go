@@ -144,8 +144,8 @@ for (const r of rows) {
     if (!M.estimateHolds(r.posted[k], r.est[k], r.est_grams, g)) { bad++; console.log('ROW HOLDS', r.est_grams, r.grams_typed, k, r.posted[k]); }
   }
 }
-// The day-total sentence and its whole-number rounding match the Go side
-// (handlers.estimateNote, formatThousands).
+// The expected day-total sentences below are fixed strings in this JS check.
+// They are not generated from the Go code and are not compared with it here.
 const notes = [[0, 410, ''], [2, 410, 'Meal includes AI estimates: 2 items, about 410 kcal'], [1, 1234.5, 'Meal includes AI estimates: 1 item, about 1,235 kcal'], [3, null, 'Meal includes AI estimates: 3 items'], [2, 0.4, 'Meal includes AI estimates: 2 items, about 0 kcal']];
 for (const [n, k, want] of notes) { const got = M.estimateNote(n, k); if (got !== want) { bad++; console.log('NOTE', n, k, got, want); } }
 // GYST-180: the spoken sentence labels kcal only while it is still the AI's.

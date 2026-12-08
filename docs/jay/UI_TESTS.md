@@ -1,3 +1,4 @@
+- [ ] GYST-247 · Today, Health, Nutrition, diary, camera review: AI wording only on AI values · https://github.com/JayDalool/gyst-lifeops/pull/315
 - [ ] GYST-211 · Today, Archive, Roadmap times show your local time · https://github.com/JayDalool/gyst-lifeops/pull/298
 - [ ] GYST-241 · My foods edit page opens; AI foods labelled, unchanged Save · https://github.com/JayDalool/gyst-lifeops/pull/295
 - [ ] GYST-246 · Coach: double-tap Send, one answer, no busy · https://github.com/JayDalool/gyst-lifeops/pull/291
