@@ -560,6 +560,9 @@ func TestStaleLauncherCompleteFromOtherPageIsRefused(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("stale launcher complete from /projects: status %d", rec.Code)
 	}
+	if loc := rec.Header().Get("Location"); loc != "/today" {
+		t.Fatalf("stale launcher complete from /projects redirected to %q, want /today", loc)
+	}
 	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
 	if err != nil || len(completions) != 0 {
 		t.Fatalf("stale launcher complete from /projects wrote %v, error %v", completions, err)

@@ -538,7 +538,7 @@ function launcherChecks() {
   const f = L.buildConfirmForm(fdoc, {kind: 'post', action: '/tasks/4/complete', fields: {occurrence_date: '2026-10-12', return_to: '//evil.example', evil: 'x'}, confirm: 'Mark it done?', label: 'Complete: x'});
   assert.equal(f.tag, 'form'); assert.equal(f.attrs.method, 'post'); assert.equal(f.attrs.action, '/tasks/4/complete');
   const hidden = f.children.filter(c => c.tag === 'input');
-  same(hidden.map(h => [h.attrs.type, h.attrs.name, h.attrs.value]), [['hidden', 'occurrence_date', '2026-10-12']]);
+  same(hidden.map(h => [h.attrs.type, h.attrs.name, h.attrs.value]), [['hidden', 'occurrence_date', '2026-10-12'], ['hidden', 'from_launcher', '1']]);
   const btns = f.children.find(c => c.tag === 'div').children;
   same(btns.map(b => [b.attrs.type, b.textContent]), [['submit', 'Confirm'], ['button', 'Cancel']]);
   assert.equal(f.children.find(c => c.tag === 'p').textContent, 'Mark it done?');

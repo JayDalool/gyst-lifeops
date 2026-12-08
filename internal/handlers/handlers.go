@@ -1025,7 +1025,9 @@ func (h *Handler) setTaskStatus(w http.ResponseWriter, r *http.Request, id int64
 		// The launcher form says where it came from, so a stale dated Complete is
 		// refused from any page, not only Today.
 		if r.PostForm.Get("from_launcher") == "1" && date != h.Service.TodayString() {
-			redirectAfter(w, r, "/today")
+			// Always to the current day: a Referer here is the page the stale
+			// form was submitted from, and returning there would show the stale day again.
+			http.Redirect(w, r, "/today", http.StatusSeeOther)
 			return
 		}
 		ref, _ := url.Parse(sameHostReferer(r, ""))
