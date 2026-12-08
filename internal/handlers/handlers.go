@@ -1022,6 +1022,12 @@ func (h *Handler) setTaskStatus(w http.ResponseWriter, r *http.Request, id int64
 	// rendered. Use the referring view to distinguish those forms from an
 	// explicitly dated action whose return_to only names a destination.
 	if r.PostForm.Get("occurrence_date") != "" {
+		// The launcher form says where it came from, so a stale dated Complete is
+		// refused from any page, not only Today.
+		if r.PostForm.Get("from_launcher") == "1" && date != h.Service.TodayString() {
+			redirectAfter(w, r, "/today")
+			return
+		}
 		ref, _ := url.Parse(sameHostReferer(r, ""))
 		if ref != nil && ref.Path != "" {
 			switch strings.TrimRight(ref.Path, "/") {

@@ -546,6 +546,43 @@ func TestStaleLauncherCompleteFromTodayIsRefused(t *testing.T) {
 	}
 }
 
+// The launcher is shared by every page. A launcher Complete built before
+// midnight and submitted after it from a non-Today page is refused too.
+func TestStaleLauncherCompleteFromOtherPageIsRefused(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	rec := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/projects",
+		url.Values{"occurrence_date": {"2026-11-01"}, "from_launcher": {"1"}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("stale launcher complete from /projects: status %d", rec.Code)
+	}
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 0 {
+		t.Fatalf("stale launcher complete from /projects wrote %v, error %v", completions, err)
+	}
+}
+
+// An explicitly dated save without the launcher marker still works from a
+// non-Today page (task detail, trackers keep their own dated forms).
+func TestExplicitDatedCompleteFromOtherPageStillSaves(t *testing.T) {
+	h := testHandler(t)
+	task := models.Task{Title: "Daily stretch", DueDate: "2026-11-01", RepeatType: "daily"}
+	if err := h.Service.Repo.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	pinClock(t, h, "2026-11-02T05:00:00Z")
+	postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), fmt.Sprintf("/tasks/%d", task.ID),
+		url.Values{"occurrence_date": {"2026-11-01"}})
+	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
+	if err != nil || len(completions) != 1 {
+		t.Fatalf("explicit dated save wrote %v, error %v", completions, err)
+	}
+}
+
 // A stale tracker from Today with a trailing slash is the same page and is refused.
 func TestStaleTrackerFromTodaySlashIsRefused(t *testing.T) {
 	h := testHandler(t)
