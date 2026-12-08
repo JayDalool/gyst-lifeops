@@ -139,10 +139,20 @@ func TestSavedFoodLabelledOnEverySurface(t *testing.T) {
 			if view.Estimated.Items != btoi(labelled)*3 || view.Estimated.Kcal.Present != want.Kcal || view.Estimated.ProteinG.Present != want.ProteinG {
 				t.Errorf("day total %+v", view.Estimated)
 			}
-			label := func(body string) bool { return strings.Contains(strings.ToLower(body), "includes ai estimate") }
-			for _, p := range []string{"/health/nutrition", "/health", "/today"} {
-				if got := label(estGetPage(t, h, p)); got != labelled {
+			for _, p := range []string{"/health/nutrition", "/health"} {
+				if got := strings.Contains(strings.ToLower(estGetPage(t, h, p)), "includes ai estimate"); got != labelled {
 					t.Errorf("%s labelled = %v, want %v", p, got, labelled)
+				}
+			}
+			todayPage := estGetPage(t, h, "/today")
+			const todayLabel = ">Food target minus consumed · AI estimates included</p>"
+			if labelled && !strings.Contains(todayPage, todayLabel) {
+				t.Errorf("/today: want the AI tile wording, not found")
+			}
+			if !labelled {
+				lower := strings.ToLower(todayPage)
+				if strings.Contains(lower, "includes ai estimate") || strings.Contains(lower, "ai estimates included") {
+					t.Errorf("/today: AI wording on an unlabelled food")
 				}
 			}
 			// checklist row: protein only

@@ -61,7 +61,7 @@ func buildTodayHealthSnapshot(view HealthTodayView, err error) TodayHealthSnapsh
 // from the day's food total (GYST-180).
 func foodRemainingDetail(view HealthTodayView) string {
 	if view.Estimated.Present {
-		return "Food target minus consumed · includes AI estimates"
+		return "Food target minus consumed · AI estimates included"
 	}
 	return "Food target minus consumed"
 }

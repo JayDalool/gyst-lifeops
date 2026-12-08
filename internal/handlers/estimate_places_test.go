@@ -32,9 +32,11 @@ func TestEstimateLabelRenderedInEachPlace(t *testing.T) {
 	const note = "Includes AI estimates: 1 item, about 200 kcal"
 	for _, c := range []struct{ page, name, from, to, want string }{
 		{"/health", "Eaten", `<div class="eaten">`, `<div class="burn">`, note},
-		{"/health", "Balance so far", `<div class="bal">`, `</dl>`, "includes AI estimates"},
+		{"/health", "Balance so far", `<div class="bal">`, `</dl>`, "AI estimates included"},
 		{"/health", "Macros", `<h2 id="macros-title"`, `</section>`, note},
-		{"/health/nutrition", "Close the protein gap", `id="gap-title"`, `</section>`, note},
+		{"/health/nutrition", "Macros", `id="macro-estimate"`, "</p>", note},
+		{"/health/nutrition", "Diary", `id="diary-estimate"`, "</p>", note},
+		{"/health/nutrition", "Close the protein gap", `id="gap-title"`, `</section>`, "Today&#39;s food includes AI estimates: 1 item, about 200 kcal"},
 		{"/health/nutrition", "Last 7 days", `id="week-title"`, `</section>`, "Includes AI estimates on 1 of 7 days"},
 	} {
 		if s := betweenOn(t, c.page, estGetPage(t, h, c.page), c.from, c.to); !strings.Contains(s, c.want) {

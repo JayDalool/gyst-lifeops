@@ -47,7 +47,7 @@
           <p>{{if and .Today.RestingEnergy.Present .Today.ActiveEnergy.Present}}{{.Today.RestingEnergy.Value}} resting + {{.Today.ActiveEnergy.Value}} active{{else if .Today.ActiveEnergy.Present}}{{.Today.ActiveEnergy.Value}} active · resting not received{{else}}Not received{{end}}</p></div>
         <div class="bal"><span class="hv3-cal-ico" aria-hidden="true">{{template "gyst.icon" "chart-column"}}</span><dt>Balance so far</dt>
           <dd>{{if .Today.ObservedEnergy.Present}}{{.Today.ObservedEnergy.Value}}{{else}}<span class="hv3-absent">—</span>{{end}}</dd>
-          <p>{{if .Today.ObservedEnergy.Present}}Observed, not final{{if .Today.Estimated.Present}} · includes AI estimates{{end}}{{else}}Needs food and burn data{{end}}</p></div>
+          <p>{{if .Today.ObservedEnergy.Present}}Observed, not final{{if .Today.Estimated.Present}} · AI estimates included{{end}}{{else}}Needs food and burn data{{end}}</p></div>
       </dl>
     </div>
     <details class="hv3-disclose">

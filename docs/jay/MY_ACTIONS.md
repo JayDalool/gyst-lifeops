@@ -1,3 +1,4 @@
+- [ ] GYST-109 · Set GYST_TAILNET_IP, bind probe, deploy caddy, check LAN refused · docs/runbooks/tailnet-bind.md
 - [ ] #247 · Deploy per GYST-235 steps: backup, tag, build, check, up · https://github.com/JayDalool/gyst-lifeops/pull/294
 - [ ] GYST-194 · After deploy: verified backup, dry run, then import 4 food files · https://github.com/JayDalool/gyst-lifeops/blob/master/docs/DATA_SOURCES.md
 - [ ] GYST-203 · Anthropic key on Max credits into Settings, $30 limit · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm

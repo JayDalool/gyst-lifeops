@@ -57,6 +57,9 @@ type nutritionData struct {
 	HasNutrition bool
 	Week         []nutritionDay
 	WeekLabel    string
+
+	CalorieEstimateNote    string
+	ProteinGapEstimateNote string
 	// WeekEstimateNote is "Includes AI estimates on 3 of 7 days" (GYST-180);
 	// empty when no day of the week has an estimated item.
 	WeekEstimateNote string
@@ -219,7 +222,11 @@ func buildNutritionWeekDays(data *nutritionData, days []models.DayIntake, today 
 }
 
 func buildNutritionData(today HealthTodayView) nutritionData {
-	data := nutritionData{Page: "health", Today: today}
+	note := today.Estimated.Note
+	if tail, ok := strings.CutPrefix(note, "Includes AI estimates:"); ok {
+		note = "Today's food includes AI estimates:" + tail
+	}
+	data := nutritionData{Page: "health", Today: today, CalorieEstimateNote: note, ProteinGapEstimateNote: note}
 	for _, macro := range today.Macros {
 		data.HasNutrition = data.HasNutrition || macro.Consumed.Present
 	}

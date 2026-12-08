@@ -119,7 +119,7 @@ func TestEstimateLabelComesFromOneSourceOnEverySurface(t *testing.T) {
 				t.Errorf("Nutrition lacks %s", id)
 			}
 		}
-		if !strings.Contains(estGetPage(t, h, "/today"), "includes AI estimates") {
+		if !strings.Contains(estGetPage(t, h, "/today"), "AI estimates included") {
 			t.Error("Today tile lacks the label")
 		}
 		c := coachToday(HealthData{Today: view})["calories_kcal"].(map[string]any)["ai_estimated"].(map[string]any)

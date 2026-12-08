@@ -336,6 +336,10 @@
     function aiDriven() {
       return !match && aiEst != null && AI_FIELDS.every(aiField) && nut.fiber_g.value.trim() === '';
     }
+    function aiValueNames(fields) {
+      var names = {kcal: 'calories', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat'};
+      return fields.map(function (k) { return names[k]; }).join(', ');
+    }
     // partNote names the AI values of a food that is only partly the AI's.
     function partNote() {
       if (!match.ai) return '';
@@ -344,8 +348,7 @@
       // (the server's note, aiPartNote, looks at the same four values).
       var rest = AI_FIELDS.some(function (k) { return macroVal(k) != null && ai.indexOf(k) < 0; });
       if (!rest || !ai.length) return '';
-      var names = {kcal: 'calories', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat'};
-      return ' (AI: ' + ai.map(function (k) { return names[k]; }).join(', ') + ')';
+      return ' (AI: ' + aiValueNames(ai) + ')';
     }
     function aiAny() { return AI_FIELDS.some(aiField); }
     // _aiShare is what the meal total counts, like the day total: undefined when
@@ -370,8 +373,8 @@
       else tags.appendChild(tag('You confirmed grams'));
       if (match) tags.appendChild(tag('Nutrition from ' + match.source + ': ' + match.name + partNote()));
       else if (aiDriven()) tags.appendChild(tag('Nutrition: AI estimate'));
-      else if (aiAny()) tags.appendChild(tag('Nutrition: partly AI estimate, partly yours'));
-      else if (aiEst) tags.appendChild(tag('Nutrition: yours (edited from an AI estimate)'));
+      else if (aiAny()) tags.appendChild(tag('Nutrition: AI estimate for ' + aiValueNames(AI_FIELDS.filter(aiField)) + '; other values are yours'));
+      else if (aiEst) tags.appendChild(tag('Nutrition: yours'));
       else if (FIELDS.some(function (f) { return nut[f[0]].value !== ''; })) tags.appendChild(tag('Nutrition: yours'));
       else tags.appendChild(tag('No nutrition yet', true));
     }
