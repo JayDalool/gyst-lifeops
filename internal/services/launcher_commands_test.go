@@ -99,7 +99,7 @@ func TestLauncherCommandsFocusTask(t *testing.T) {
 	}
 	cmds, _ = svc.LauncherCommands(false)
 	c, _ = launcherByID(cmds, "complete-focus")
-	want := pending[0]
+	want := *firstNowTask(pending)
 	if c.DisabledReason != "" || c.Action != "/tasks/"+itoa(want.Task.ID)+"/complete" || c.Fields["occurrence_date"] != want.Date || c.Label != "Complete: "+want.Task.Title {
 		t.Fatalf("focus command %+v does not match first pending %+v", c, want)
 	}
