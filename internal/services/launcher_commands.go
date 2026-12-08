@@ -47,11 +47,10 @@ func (s *Service) LauncherCommands(hevyConfigured bool) ([]LauncherCommand, erro
 	}
 
 	learn := LauncherCommand{ID: "continue-learning", Label: "Continue learning", Meta: "Open", Kind: LauncherKindLink, Href: "/courses", Terms: "study course block"}
+	// Study data that cannot be read must not stop the launcher: Continue
+	// learning keeps its plain /courses link (GYST-226).
 	tl, err := s.TodayLearning()
-	if err != nil {
-		return nil, err
-	}
-	if len(tl.Blocks) > 0 {
+	if err == nil && len(tl.Blocks) > 0 {
 		b := tl.Blocks[0]
 		learn.Href = fmt.Sprintf("/courses/%d#block-%d", b.CourseID, b.ID)
 	}
@@ -79,17 +78,17 @@ func (s *Service) LauncherCommands(hevyConfigured bool) ([]LauncherCommand, erro
 	}
 	cmds = append(cmds, water)
 
-	// Complete uses the same first pending occurrence as Today's Focus card.
+	// Complete takes the same task as Today's Now: firstNowTask is the one rule.
 	complete := LauncherCommand{ID: "complete-focus", Label: "Complete: focus task", Meta: "Task", Kind: LauncherKindPost, Terms: "done finish mission now focus"}
 	items, err := s.TaskOccurrencesOn(s.Today())
 	if err != nil {
 		return nil, err
 	}
 	pending, _, _ := SplitOccurrences(items)
-	if len(pending) == 0 {
+	occ := firstNowTask(pending)
+	if occ == nil {
 		complete.DisabledReason = "No pending tasks today"
 	} else {
-		occ := pending[0]
 		title := strings.TrimSpace(occ.Task.Title)
 		if r := []rune(title); len(r) > 60 {
 			title = strings.TrimSpace(string(r[:60])) + "…"
