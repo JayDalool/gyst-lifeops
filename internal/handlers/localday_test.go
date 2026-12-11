@@ -371,7 +371,7 @@ func TestStaleCurrentDayTaskActionsRefreshWithoutSaving(t *testing.T) {
 		req.Header.Set("Referer", "http://example.com"+returnTo)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != returnTo {
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/today" {
 			t.Fatalf("%s: status %d, Location %q", returnTo, rec.Code, rec.Header().Get("Location"))
 		}
 	}
@@ -430,8 +430,8 @@ func TestPastDatedTaskSaveFromTasksViewIsRefused(t *testing.T) {
 	pinClock(t, h, "2026-11-02T05:00:00Z")
 	old := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/tasks",
 		url.Values{"return_to": {"/tasks"}, "occurrence_date": {"2026-11-01"}})
-	// A refused save goes back to return_to (here /tasks), not to /today.
-	if old.Code != http.StatusSeeOther || old.Header().Get("Location") != "/tasks" {
+	// A refused stale save reloads to today, not to the stale return_to.
+	if old.Code != http.StatusSeeOther || old.Header().Get("Location") != "/today" {
 		t.Fatalf("past-dated save from tasks: status %d, Location %q", old.Code, old.Header().Get("Location"))
 	}
 	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
@@ -502,7 +502,7 @@ func TestStaleSaveFromDashboardIsRefused(t *testing.T) {
 	pinClock(t, h, "2026-11-02T05:00:00Z")
 	rec := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), "/",
 		url.Values{"return_to": {"/"}, "occurrence_date": {"2026-11-01"}})
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/today" {
 		t.Fatalf("stale save from dashboard: status %d, Location %q", rec.Code, rec.Header().Get("Location"))
 	}
 	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")

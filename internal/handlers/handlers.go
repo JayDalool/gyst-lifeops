@@ -1025,9 +1025,7 @@ func (h *Handler) setTaskStatus(w http.ResponseWriter, r *http.Request, id int64
 		// The launcher form says where it came from, so a stale dated Complete is
 		// refused from any page, not only Today.
 		if r.PostForm.Get("from_launcher") == "1" && date != h.Service.TodayString() {
-			// Always to the current day: a Referer here is the page the stale
-			// form was submitted from, and returning there would show the stale day again.
-			http.Redirect(w, r, "/today", http.StatusSeeOther)
+			redirectToToday(w, r)
 			return
 		}
 		ref, _ := url.Parse(sameHostReferer(r, ""))
@@ -1035,12 +1033,12 @@ func (h *Handler) setTaskStatus(w http.ResponseWriter, r *http.Request, id int64
 			switch strings.TrimRight(ref.Path, "/") {
 			case "", "/today", "/checklist":
 				if date != h.Service.TodayString() {
-					redirectAfter(w, r, "/today")
+					redirectToToday(w, r)
 					return
 				}
 			case "/tasks":
 				if date != h.Service.TaskActionDate(task) {
-					redirectAfter(w, r, "/today")
+					redirectToToday(w, r)
 					return
 				}
 			}
@@ -3137,6 +3135,13 @@ func greeting(hour int) string {
 	default:
 		return "Good Evening, Jay"
 	}
+}
+
+// redirectToToday is where every refused stale-day save goes (GYST-209 c8: the
+// page reloads to today). return_to and Referer name the stale page, so
+// honouring them would show the same out-of-date day again.
+func redirectToToday(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/today", http.StatusSeeOther)
 }
 
 // redirectBack sends the user back to the page they came from, using only the
