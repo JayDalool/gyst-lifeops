@@ -4,7 +4,87 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
 )
+
+// immediateTxAdmissionTimeout bounds queue wait plus connection checkout
+// (GYST-207 B3). It is separate from the 5 s SQLite busy bound for BEGIN.
+// A var so the tests can shorten it; nothing else changes it.
+var immediateTxAdmissionTimeout = 10 * time.Second
+
+// ErrWriteQueueTimeout: the caller waited the whole admission deadline for its
+// turn or a pooled connection. It wraps context.DeadlineExceeded.
+var ErrWriteQueueTimeout = fmt.Errorf("write queue: %w", context.DeadlineExceeded)
+
+// ErrNestedImmediateTx: the body asked for a second immediate transaction on
+// the same database while holding the first one, which would wait on itself.
+var ErrNestedImmediateTx = errors.New("nested immediate transaction on the same database")
+
+// writeQueues is shared by every Repository and pool that opens the same
+// canonical database file (GYST-199 A1 c8, GYST-200 J1 C8).
+var writeQueues = struct {
+	sync.Mutex
+	byFile map[string]*writeQueue
+}{byFile: map[string]*writeQueue{}}
+
+// txHeldKey marks a context as belonging to a body that holds the turn. Only
+// the test seam hands such a context out; the check is a guard for any future
+// body that is given one (GYST-207 reentry rule).
+type txHeldKey struct{}
+
+// admissionQueue names this repository's database file once and caches the
+// queue. Naming the file needs one connection, so it runs under the caller's
+// admission deadline; later calls never touch the pool for it. An empty file
+// name (in-memory, temp) cannot be shared by path, so it gets a queue of its
+// own per Repository (GYST-207 B4) instead of one global queue.
+func (r *Repository) admissionQueue(ctx context.Context) (*writeQueue, error) {
+	if q := r.queue.Load(); q != nil {
+		return q, nil
+	}
+	select {
+	case r.resolve <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-r.resolve }()
+	if q := r.queue.Load(); q != nil {
+		return q, nil
+	}
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var file string
+	err = conn.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file)
+	conn.Close()
+	if err != nil {
+		return nil, err
+	}
+	var q *writeQueue
+	if file == "" {
+		q = newWriteQueue()
+	} else {
+		key := file
+		if abs, err := filepath.Abs(file); err == nil {
+			key = abs
+		}
+		if real, err := filepath.EvalSymlinks(key); err == nil {
+			key = real
+		}
+		writeQueues.Lock()
+		if q = writeQueues.byFile[key]; q == nil {
+			q = newWriteQueue()
+			writeQueues.byFile[key] = q
+		}
+		writeQueues.Unlock()
+	}
+	r.queue.Store(q)
+	return q, nil
+}
 
 // immediateTxBodyHook is a test seam, nil in production. The repository's
 // caller tests set it to cancel the caller's context or panic once the
@@ -19,9 +99,41 @@ var immediateTxBodyHook func(ctx context.Context)
 // lands inside the driver would leave the write lock held by a pooled
 // connection. BEGIN is bounded by the busy timeout instead.
 func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
-	conn, err := r.db.Conn(ctx)
-	if err != nil {
+	// A body that holds the turn and asks for another would wait on itself.
+	if q := r.queue.Load(); q != nil && ctx.Value(txHeldKey{}) == q {
+		return ErrNestedImmediateTx
+	}
+	// One deadline covers resolving the file, the queue wait and db.Conn.
+	admitCtx, stopAdmit := context.WithTimeout(ctx, immediateTxAdmissionTimeout)
+	defer stopAdmit()
+	// The caller's own cancel wins over our timeout in what is reported.
+	admitErr := func(err error) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return ErrWriteQueueTimeout
+		}
 		return err
+	}
+	queue, err := r.admissionQueue(admitCtx)
+	if err != nil {
+		return admitErr(err)
+	}
+	// Enroll before db.Conn: a second pool for the same file must not get
+	// ahead of the queue by checking out a connection first.
+	if err := queue.acquire(admitCtx); err != nil {
+		return admitErr(err)
+	}
+	// Released exactly once: here on the normal path (after the connection is
+	// back and the transaction is closed), or earlier inside Raw when a failed
+	// ROLLBACK drops the connection.
+	release := sync.OnceFunc(queue.release)
+	defer release()
+
+	conn, err := r.db.Conn(admitCtx)
+	if err != nil {
+		return admitErr(err)
 	}
 	defer conn.Close()
 
@@ -35,7 +147,12 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 			return
 		}
 		if _, err := conn.ExecContext(cleanupCtx, "ROLLBACK"); err != nil {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			// GYST-207 B1: give the turn back before the driver disposes of the
+			// connection, so a stuck disposal cannot strand the queue.
+			_ = conn.Raw(func(any) error {
+				release()
+				return driver.ErrBadConn
+			})
 		}
 	}()
 
@@ -52,7 +169,7 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 		return err
 	}
 	if immediateTxBodyHook != nil {
-		immediateTxBodyHook(ctx)
+		immediateTxBodyHook(context.WithValue(ctx, txHeldKey{}, queue))
 	}
 	if err := fn(conn); err != nil {
 		return err
