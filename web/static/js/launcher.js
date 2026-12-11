@@ -80,6 +80,13 @@
       hidden.setAttribute("value", fields[name]);
       form.appendChild(hidden);
     });
+    // Launcher provenance, independent of the Referer: the server refuses a stale
+    // dated Complete from this form wherever the palette was open (GYST-209).
+    var origin = doc.createElement("input");
+    origin.setAttribute("type", "hidden");
+    origin.setAttribute("name", "from_launcher");
+    origin.setAttribute("value", "1");
+    form.appendChild(origin);
     var message = doc.createElement("p");
     message.className = "launcher-confirm-text";
     message.textContent = text(cmd.confirm, 200) || text(cmd.label, 120);
