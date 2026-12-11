@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -566,6 +567,53 @@ func TestStaleLauncherCompleteFromOtherPageIsRefused(t *testing.T) {
 	completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-01", "2026-11-02")
 	if err != nil || len(completions) != 0 {
 		t.Fatalf("stale launcher complete from /projects wrote %v, error %v", completions, err)
+	}
+}
+
+// A launcher Complete built today and submitted today must still save from
+// pages other than Today; the stale guard may only refuse the stale date.
+func TestFreshLauncherCompleteFromOtherPagesStillSaves(t *testing.T) {
+	for _, page := range []string{"/projects", "/tasks"} {
+		t.Run(page, func(t *testing.T) {
+			h := testHandler(t)
+			task := models.Task{Title: "Daily stretch", DueDate: "2026-11-02", RepeatType: "daily"}
+			if err := h.Service.Repo.CreateTask(&task); err != nil {
+				t.Fatal(err)
+			}
+			pinClock(t, h, "2026-11-02T05:00:00Z")
+			rec := postFormFrom(t, h, fmt.Sprintf("/tasks/%d/complete", task.ID), page,
+				url.Values{"occurrence_date": {"2026-11-02"}, "from_launcher": {"1"}})
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("fresh launcher complete from %s: status %d", page, rec.Code)
+			}
+			completions, err := h.Service.Repo.TaskCompletionsBetween("2026-11-02", "2026-11-03")
+			if err != nil || len(completions) != 1 {
+				t.Fatalf("fresh launcher complete from %s wrote %v, error %v", page, completions, err)
+			}
+		})
+	}
+}
+
+// GYST-209: the server refuses a stale launcher Complete only when the client
+// sends from_launcher=1. A client still running the old launcher.js omits it,
+// so the asset URL and the worker cache must change together with the marker.
+func TestLauncherAssetVersionAndWorkerCacheAreBumped(t *testing.T) {
+	layout, err := os.ReadFile("../../web/templates/layout.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := os.ReadFile("../../web/static/service-worker.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(layout), "launcher.js?v=launcher-5\"") || !strings.Contains(string(layout), "launcher.js?v=launcher-6\"") {
+		t.Fatal("layout must load launcher.js?v=launcher-6")
+	}
+	if strings.Contains(string(worker), "launcher.js?v=launcher-5\"") || !strings.Contains(string(worker), "launcher.js?v=launcher-6\"") {
+		t.Fatal("service worker shell list must carry launcher.js?v=launcher-6")
+	}
+	if strings.Contains(string(worker), "lifeops-shell-v95-") {
+		t.Fatal("service worker cache name must be bumped past v95")
 	}
 }
 
