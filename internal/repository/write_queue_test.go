@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,17 +23,24 @@ import (
 // countingConnector counts opened connections and BEGIN IMMEDIATE statements
 // for one pool, so a test can show a waiter has not reached the database.
 type countingConnector struct {
-	dsn       string
-	connects  *atomic.Int32
-	begins    *atomic.Int32
-	connDelay time.Duration
-	onClose   func()
-	exec      func(context.Context, driver.ExecerContext, string, []driver.NamedValue) (driver.Result, error)
+	dsn        string
+	connects   *atomic.Int32
+	begins     *atomic.Int32
+	connDelay  time.Duration
+	onClose    func()
+	connectErr func() error
+	queryErr   func(string) error
+	exec       func(context.Context, driver.ExecerContext, string, []driver.NamedValue) (driver.Result, error)
 }
 
 func (c countingConnector) Driver() driver.Driver { return &sqlite.Driver{} }
 
 func (c countingConnector) Connect(context.Context) (driver.Conn, error) {
+	if c.connectErr != nil {
+		if err := c.connectErr(); err != nil {
+			return nil, err
+		}
+	}
 	if c.connDelay > 0 {
 		time.Sleep(c.connDelay)
 	}
@@ -64,6 +72,15 @@ func (c countingConn) ExecContext(ctx context.Context, q string, a []driver.Name
 		return c.c.exec(ctx, c.Conn.(driver.ExecerContext), q, a)
 	}
 	return c.Conn.(driver.ExecerContext).ExecContext(ctx, q, a)
+}
+
+func (c countingConn) QueryContext(ctx context.Context, q string, a []driver.NamedValue) (driver.Rows, error) {
+	if c.c.queryErr != nil {
+		if err := c.c.queryErr(q); err != nil {
+			return nil, err
+		}
+	}
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, q, a)
 }
 
 func fileDSN(path string) string {
@@ -121,7 +138,7 @@ func queueOf(t *testing.T, r *Repository) *writeQueue {
 	if err := r.immediateTx(context.Background(), func(*sql.Conn) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	return r.queue
+	return r.queue.Load()
 }
 
 func countWrites(t *testing.T, database *sql.DB) int {
@@ -391,7 +408,7 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 				_ = p.repo.immediateTx(ctx, func(*sql.Conn) error { close(in); <-hold; return nil })
 			}()
 			<-in
-			q := p.repo.queue
+			q := p.repo.queue.Load()
 			for i := 0; i < 3; i++ {
 				i := i
 				wg.Add(1)
@@ -425,7 +442,7 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 			_ = p.repo.immediateTx(ctx, func(*sql.Conn) error { close(in); <-hold; return nil })
 		}()
 		<-in
-		q := p.repo.queue
+		q := p.repo.queue.Load()
 		cctx, cancel := context.WithCancel(ctx)
 		res := make(chan error, 1)
 		go func() { res <- p.repo.immediateTx(cctx, func(*sql.Conn) error { return nil }) }()
@@ -498,7 +515,7 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 		}, func() {
 			if failRollback.Load() && pool != nil {
 				disposals.Add(1)
-				if q := pool.queue; q != nil {
+				if q := pool.queue.Load(); q != nil {
 					q.mu.Lock()
 					if q.held {
 						heldAtDisposal.Add(1)
@@ -527,7 +544,7 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 		if heldAtDisposal.Load() != 0 {
 			t.Fatal("the turn was still held when the driver disposed of the connection")
 		}
-		q := p.repo.queue
+		q := p.repo.queue.Load()
 		progress(t, p.repo)
 		progress(t, p.repo)
 		q.mu.Lock()
@@ -621,8 +638,8 @@ func TestFirstImmediateWriteEnrollsBeforePoolCheckout(t *testing.T) {
 	path := newWritesFile(t)
 	first := openCountedPool(t, path, 1, 0, nil)
 	second := openCountedPool(t, path, 1, 0, nil)
-	q := first.repo.queue
-	if q == nil || q != second.repo.queue {
+	q := first.repo.queue.Load()
+	if q == nil || q != second.repo.queue.Load() {
 		t.Fatal("repositories must share their queue before either has written")
 	}
 
@@ -660,5 +677,56 @@ func TestFirstImmediateWriteEnrollsBeforePoolCheckout(t *testing.T) {
 	}
 	if a, b := <-order, <-order; a != 1 || b != 2 {
 		t.Fatalf("write order = %d, %d; want 1, 2", a, b)
+	}
+}
+
+func TestImmediateWriteRecoversAfterIdentityLookupFailure(t *testing.T) {
+	for _, failure := range []string{"checkout", "metadata"} {
+		t.Run(failure, func(t *testing.T) {
+			path := newWritesFile(t)
+			shared := openCountedPool(t, path, 1, 0, nil)
+			unavailable := true
+			injected := 0
+			fail := func() error {
+				if unavailable {
+					injected++
+					return errors.New("synthetic identity lookup failure")
+				}
+				return nil
+			}
+			connector := countingConnector{dsn: fileDSN(path), connects: new(atomic.Int32), begins: new(atomic.Int32)}
+			if failure == "checkout" {
+				connector.connectErr = fail
+			} else {
+				connector.queryErr = func(query string) error {
+					if strings.Contains(query, "pragma_database_list") {
+						return fail()
+					}
+					return nil
+				}
+			}
+			database := sql.OpenDB(connector)
+			t.Cleanup(func() { database.Close() })
+			database.SetMaxOpenConns(1)
+			r := New(database)
+			if injected != 1 || r.queue.Load() != nil {
+				t.Fatalf("expected one failed eager lookup without a cached queue; got %d", injected)
+			}
+			ctx := context.Background()
+			write := func(conn *sql.Conn) error {
+				_, err := conn.ExecContext(ctx, "INSERT INTO writes VALUES (7)")
+				return err
+			}
+			if err := r.immediateTx(ctx, write); err == nil || injected != 2 || countWrites(t, shared.db) != 0 {
+				t.Fatalf("still-unavailable write returned %v after %d injected failures", err, injected)
+			}
+			unavailable = false
+			if err := r.immediateTx(ctx, write); err != nil {
+				t.Fatal(err)
+			}
+			if r.queue.Load() != shared.repo.queue.Load() || countWrites(t, shared.db) != 1 {
+				t.Fatal("recovery must use the shared FIFO and persist exactly one write")
+			}
+		})
 	}
 }

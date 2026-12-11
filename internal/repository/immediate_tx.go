@@ -36,8 +36,7 @@ var writeQueues = struct {
 // body that is given one (GYST-207 reentry rule).
 type txHeldKey struct{}
 
-// resolveAdmissionQueue runs during repository construction, outside write
-// admission. Temporary and in-memory databases get a queue per repository.
+// Temporary and in-memory databases get a queue per repository.
 func resolveAdmissionQueue(ctx context.Context, database *sql.DB) (*writeQueue, error) {
 	conn, err := database.Conn(ctx)
 	if err != nil {
@@ -70,6 +69,33 @@ func resolveAdmissionQueue(ctx context.Context, database *sql.DB) (*writeQueue, 
 	return q, nil
 }
 
+// admissionQueue usually returns the identity resolved during construction.
+// If that lookup failed, one caller retries under its admission deadline.
+// FIFO ordering starts at enrollment once the file identity is known.
+func (r *Repository) admissionQueue(ctx context.Context) (*writeQueue, error) {
+	if q := r.queue.Load(); q != nil {
+		return q, nil
+	}
+	if r.db == nil {
+		return nil, errors.New("write queue requires a database")
+	}
+	select {
+	case r.resolve <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-r.resolve }()
+	if q := r.queue.Load(); q != nil {
+		return q, nil
+	}
+	q, err := resolveAdmissionQueue(ctx, r.db)
+	if err != nil {
+		return nil, fmt.Errorf("resolve write queue: %w", err)
+	}
+	r.queue.Store(q)
+	return q, nil
+}
+
 // immediateTxBodyHook is a test seam, nil in production. The repository's
 // caller tests set it to cancel the caller's context or panic once the
 // transaction has started, so the cleanup is tested mid-transaction. It is
@@ -83,11 +109,7 @@ var immediateTxBodyHook func(ctx context.Context)
 // lands inside the driver would leave the write lock held by a pooled
 // connection. BEGIN is bounded by the busy timeout instead.
 func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
-	// A body that holds the turn and asks for another would wait on itself.
-	if r.queue != nil && ctx.Value(txHeldKey{}) == r.queue {
-		return ErrNestedImmediateTx
-	}
-	// One deadline covers the queue wait and db.Conn.
+	// One deadline covers identity recovery, queue wait and db.Conn.
 	admitCtx, stopAdmit := context.WithTimeout(ctx, immediateTxAdmissionTimeout)
 	defer stopAdmit()
 	// The caller's own cancel wins over our timeout in what is reported.
@@ -103,12 +125,13 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if r.queueErr != nil {
-		return fmt.Errorf("resolve write queue: %w", r.queueErr)
+	queue, err := r.admissionQueue(admitCtx)
+	if err != nil {
+		return admitErr(err)
 	}
-	queue := r.queue
-	if queue == nil {
-		return errors.New("write queue requires a database")
+	// A body that holds the turn and asks for another would wait on itself.
+	if ctx.Value(txHeldKey{}) == queue {
+		return ErrNestedImmediateTx
 	}
 	// Enroll before db.Conn: a second pool for the same file must not get
 	// ahead of the queue by checking out a connection first.

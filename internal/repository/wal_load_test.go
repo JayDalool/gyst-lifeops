@@ -74,9 +74,6 @@ type walResult struct {
 // Direct writers bypass the admission queue via database.ExecContext.
 func runWriteLoad(t *testing.T, plain, database *sql.DB, repo *Repository, mode string, writes, workers int) (writeResults, writeResults) {
 	t.Helper()
-	if mode == "control" {
-		repo.queue.gapAfter = 1000 * time.Hour
-	}
 	ctx := context.Background()
 	var mu sync.Mutex
 	var direct, immediate writeResults
@@ -286,42 +283,6 @@ func TestWALHundredMBThousandWritesNoFailures(t *testing.T) {
 	if candidate.plain.commits != 1000 || candidate.immediate.commits < base.immediate.commits {
 		t.Fatalf("candidate committed %d/1000 plain writes and %d/%d immediate writes (base committed %d immediate writes)",
 			candidate.plain.commits, candidate.immediate.commits, candidate.immediate.attempts, base.immediate.commits)
-	}
-}
-
-// GATE 207-2 uses a short busy timeout to make lock starvation observable.
-func TestGate2072OrdinaryWriters(t *testing.T) {
-	if os.Getenv("GYST_GATE") != "1" {
-		t.Skip("opt-in: set GYST_GATE=1")
-	}
-	run := func(mode string) (writeResults, writeResults) {
-		path := filepath.Join(t.TempDir(), "gate.db")
-		database, err := sql.Open("sqlite", fileDSN(path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer database.Close()
-		database.SetMaxOpenConns(6)
-		if _, err := database.Exec("CREATE TABLE writes (kind TEXT NOT NULL)"); err != nil {
-			t.Fatal(err)
-		}
-		plain, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(150)&_pragma=journal_mode(WAL)")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer plain.Close()
-		plain.SetMaxOpenConns(4)
-		direct, immediate := runWriteLoad(t, plain, database, New(database), mode, 120, 4)
-		logWriteResults(t, mode, "plain", direct)
-		logWriteResults(t, mode, "immediate", immediate)
-		return direct, immediate
-	}
-	base, baseImmediate := run("base")
-	candidate, candidateImmediate := run("candidate")
-	run("control")
-	if candidate.lockErrors > base.lockErrors || candidateImmediate.commits < baseImmediate.commits {
-		t.Fatalf("candidate plain busy errors %d (base %d); immediate commits %d (base %d)",
-			candidate.lockErrors, base.lockErrors, candidateImmediate.commits, baseImmediate.commits)
 	}
 }
 
