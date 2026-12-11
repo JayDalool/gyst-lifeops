@@ -36,25 +36,10 @@ var writeQueues = struct {
 // body that is given one (GYST-207 reentry rule).
 type txHeldKey struct{}
 
-// admissionQueue names this repository's database file once and caches the
-// queue. Naming the file needs one connection, so it runs under the caller's
-// admission deadline; later calls never touch the pool for it. An empty file
-// name (in-memory, temp) cannot be shared by path, so it gets a queue of its
-// own per Repository (GYST-207 B4) instead of one global queue.
-func (r *Repository) admissionQueue(ctx context.Context) (*writeQueue, error) {
-	if q := r.queue.Load(); q != nil {
-		return q, nil
-	}
-	select {
-	case r.resolve <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-r.resolve }()
-	if q := r.queue.Load(); q != nil {
-		return q, nil
-	}
-	conn, err := r.db.Conn(ctx)
+// resolveAdmissionQueue runs during repository construction, outside write
+// admission. Temporary and in-memory databases get a queue per repository.
+func resolveAdmissionQueue(ctx context.Context, database *sql.DB) (*writeQueue, error) {
+	conn, err := database.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +67,6 @@ func (r *Repository) admissionQueue(ctx context.Context) (*writeQueue, error) {
 		}
 		writeQueues.Unlock()
 	}
-	r.queue.Store(q)
 	return q, nil
 }
 
@@ -100,10 +84,10 @@ var immediateTxBodyHook func(ctx context.Context)
 // connection. BEGIN is bounded by the busy timeout instead.
 func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
 	// A body that holds the turn and asks for another would wait on itself.
-	if q := r.queue.Load(); q != nil && ctx.Value(txHeldKey{}) == q {
+	if r.queue != nil && ctx.Value(txHeldKey{}) == r.queue {
 		return ErrNestedImmediateTx
 	}
-	// One deadline covers resolving the file, the queue wait and db.Conn.
+	// One deadline covers the queue wait and db.Conn.
 	admitCtx, stopAdmit := context.WithTimeout(ctx, immediateTxAdmissionTimeout)
 	defer stopAdmit()
 	// The caller's own cancel wins over our timeout in what is reported.
@@ -116,9 +100,15 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 		}
 		return err
 	}
-	queue, err := r.admissionQueue(admitCtx)
-	if err != nil {
-		return admitErr(err)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.queueErr != nil {
+		return fmt.Errorf("resolve write queue: %w", r.queueErr)
+	}
+	queue := r.queue
+	if queue == nil {
+		return errors.New("write queue requires a database")
 	}
 	// Enroll before db.Conn: a second pool for the same file must not get
 	// ahead of the queue by checking out a connection first.

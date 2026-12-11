@@ -26,6 +26,7 @@ type countingConnector struct {
 	connects  *atomic.Int32
 	begins    *atomic.Int32
 	connDelay time.Duration
+	onClose   func()
 	exec      func(context.Context, driver.ExecerContext, string, []driver.NamedValue) (driver.Result, error)
 }
 
@@ -46,6 +47,13 @@ func (c countingConnector) Connect(context.Context) (driver.Conn, error) {
 type countingConn struct {
 	driver.Conn
 	c countingConnector
+}
+
+func (c countingConn) Close() error {
+	if c.c.onClose != nil {
+		c.c.onClose()
+	}
+	return c.Conn.Close()
 }
 
 func (c countingConn) ExecContext(ctx context.Context, q string, a []driver.NamedValue) (driver.Result, error) {
@@ -70,9 +78,13 @@ type countedPool struct {
 }
 
 func openCountedPool(t *testing.T, path string, maxConns int, delay time.Duration, exec func(context.Context, driver.ExecerContext, string, []driver.NamedValue) (driver.Result, error)) countedPool {
+	return openCountedPoolClose(t, path, maxConns, delay, exec, nil)
+}
+
+func openCountedPoolClose(t *testing.T, path string, maxConns int, delay time.Duration, exec func(context.Context, driver.ExecerContext, string, []driver.NamedValue) (driver.Result, error), onClose func()) countedPool {
 	t.Helper()
 	p := countedPool{connects: new(atomic.Int32), begins: new(atomic.Int32)}
-	p.db = sql.OpenDB(countingConnector{dsn: fileDSN(path), connects: p.connects, begins: p.begins, connDelay: delay, exec: exec})
+	p.db = sql.OpenDB(countingConnector{dsn: fileDSN(path), connects: p.connects, begins: p.begins, connDelay: delay, exec: exec, onClose: onClose})
 	t.Cleanup(func() { p.db.Close() })
 	p.db.SetMaxOpenConns(maxConns)
 	p.repo = New(p.db)
@@ -109,7 +121,7 @@ func queueOf(t *testing.T, r *Repository) *writeQueue {
 	if err := r.immediateTx(context.Background(), func(*sql.Conn) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	return r.queue.Load()
+	return r.queue
 }
 
 func countWrites(t *testing.T, database *sql.DB) int {
@@ -379,7 +391,7 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 				_ = p.repo.immediateTx(ctx, func(*sql.Conn) error { close(in); <-hold; return nil })
 			}()
 			<-in
-			q := p.repo.queue.Load()
+			q := p.repo.queue
 			for i := 0; i < 3; i++ {
 				i := i
 				wg.Add(1)
@@ -413,7 +425,7 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 			_ = p.repo.immediateTx(ctx, func(*sql.Conn) error { close(in); <-hold; return nil })
 		}()
 		<-in
-		q := p.repo.queue.Load()
+		q := p.repo.queue
 		cctx, cancel := context.WithCancel(ctx)
 		res := make(chan error, 1)
 		go func() { res <- p.repo.immediateTx(cctx, func(*sql.Conn) error { return nil }) }()
@@ -475,12 +487,27 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 	t.Run("failed rollback releases once and the queue keeps moving", func(t *testing.T) {
 		path := newWritesFile(t)
 		failRollback := atomic.Bool{}
-		p := openCountedPool(t, path, 2, 0, func(c context.Context, e driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
+		var disposals atomic.Int32
+		var heldAtDisposal atomic.Int32 // GYST-207 B1: turn must be free when the driver disposes of the connection
+		var pool *Repository
+		p := openCountedPoolClose(t, path, 2, 0, func(c context.Context, e driver.ExecerContext, q string, a []driver.NamedValue) (driver.Result, error) {
 			if q == "ROLLBACK" && failRollback.Load() {
 				return nil, errors.New("synthetic rollback failure")
 			}
 			return e.ExecContext(c, q, a)
+		}, func() {
+			if failRollback.Load() && pool != nil {
+				disposals.Add(1)
+				if q := pool.queue; q != nil {
+					q.mu.Lock()
+					if q.held {
+						heldAtDisposal.Add(1)
+					}
+					q.mu.Unlock()
+				}
+			}
 		})
+		pool = p.repo
 		queueOf(t, p.repo)
 		failRollback.Store(true)
 		// Rows are outstanding when the rollback fails.
@@ -494,7 +521,13 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 			t.Fatal("expected the body error")
 		}
 		failRollback.Store(false)
-		q := p.repo.queue.Load()
+		if disposals.Load() == 0 {
+			t.Fatal("failed rollback did not dispose of the connection")
+		}
+		if heldAtDisposal.Load() != 0 {
+			t.Fatal("the turn was still held when the driver disposed of the connection")
+		}
+		q := p.repo.queue
 		progress(t, p.repo)
 		progress(t, p.repo)
 		q.mu.Lock()
@@ -519,7 +552,14 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		err = p.repo.immediateTx(ctx, func(*sql.Conn) error { return nil })
+		errc := make(chan error, 1)
+		go func() { errc <- p.repo.immediateTx(ctx, func(*sql.Conn) error { return nil }) }()
+		select {
+		case err = <-errc:
+		case <-time.After(3 * time.Second):
+			held.Close() // unblock the stuck call so the test can end
+			t.Fatal("db.Conn is not bounded by the admission deadline (GYST-207 B3)")
+		}
 		if !errors.Is(err, ErrWriteQueueTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("got %v", err)
 		}
@@ -575,4 +615,50 @@ func TestImmediateTxAdmissionCleanup(t *testing.T) {
 		}
 		progress(t, p.repo)
 	})
+}
+
+func TestFirstImmediateWriteEnrollsBeforePoolCheckout(t *testing.T) {
+	path := newWritesFile(t)
+	first := openCountedPool(t, path, 1, 0, nil)
+	second := openCountedPool(t, path, 1, 0, nil)
+	q := first.repo.queue
+	if q == nil || q != second.repo.queue {
+		t.Fatal("repositories must share their queue before either has written")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	held, err := first.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	order := make(chan int, 2)
+	done := make(chan error, 2)
+	run := func(r *Repository, n int) {
+		done <- r.immediateTx(ctx, func(*sql.Conn) error {
+			order <- n
+			return nil
+		})
+	}
+	go run(first.repo, 1)
+	waitFor(t, "first turn before pool checkout", func() bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return q.held
+	})
+	go run(second.repo, 2)
+	waitFor(t, "second writer queued behind first", func() bool { return q.length() == 1 })
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a, b := <-order, <-order; a != 1 || b != 2 {
+		t.Fatalf("write order = %d, %d; want 1, 2", a, b)
+	}
 }

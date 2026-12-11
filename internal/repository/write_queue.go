@@ -44,7 +44,7 @@ type writeQueue struct {
 
 func newWriteQueue() *writeQueue {
 	return &writeQueue{
-		now:      time.Now,
+		now:      time.Now, //gyst:instant monotonic elapsed time between contended FIFO handoffs
 		after:    func(d time.Duration, f func()) { time.AfterFunc(d, f) },
 		gapAfter: writeQueueGapAfter,
 		gapFor:   writeQueueGapFor,

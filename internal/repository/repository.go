@@ -1,9 +1,9 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"strings"
-	"sync/atomic"
 
 	"lifeops-tracker/internal/models"
 )
@@ -11,12 +11,10 @@ import (
 type Repository struct {
 	db *sql.DB
 
-	// GYST-249: the admission queue for this repository's database file. It
-	// is resolved on first use (see writeQueue) because naming the file takes
-	// a connection. resolve is a one-slot semaphore so a waiter can give up
-	// on its context.
-	resolve chan struct{}
-	queue   atomic.Pointer[writeQueue]
+	// Resolve the file before publishing the repository. Its first write can
+	// then join the shared FIFO before trying to check out a connection.
+	queue    *writeQueue
+	queueErr error
 }
 
 type scanner interface {
@@ -24,7 +22,13 @@ type scanner interface {
 }
 
 func New(database *sql.DB) *Repository {
-	return &Repository{db: database, resolve: make(chan struct{}, 1)}
+	r := &Repository{db: database}
+	if database != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), immediateTxAdmissionTimeout)
+		defer cancel()
+		r.queue, r.queueErr = resolveAdmissionQueue(ctx, database)
+	}
+	return r
 }
 
 func nullString(value string) any {
