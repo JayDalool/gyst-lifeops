@@ -3,6 +3,7 @@ package services
 import (
 	"strconv"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
 )
 
@@ -88,7 +89,8 @@ func decorateCourse(c models.Course, blocks []models.LearningBlock) models.Cours
 			cw.NextBlock = b
 			cw.HasNextBlock = true
 		}
-		if b.DueDate != "" {
+		// A stored due date that is not a real day is not a deadline (GYST-213).
+		if _, err := clock.ParseLocalDate(b.DueDate); err == nil {
 			if !cw.HasNextDeadline || b.DueDate < cw.NextDeadline.DueDate {
 				cw.NextDeadline = b
 				cw.HasNextDeadline = true
