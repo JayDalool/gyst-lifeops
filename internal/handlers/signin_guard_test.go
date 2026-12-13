@@ -146,7 +146,7 @@ func TestLoginPasswordNeverReadFromURL(t *testing.T) {
 		form url.Values
 	}{"empty body": {"198.51.100.21", url.Values{}}, "other field": {"198.51.100.22", url.Values{"next": {"/tasks"}}}} {
 		r := httptest.NewRequest(http.MethodPost, q, strings.NewReader(tc.form.Encode()))
-		r.Host = "gyst.zaylolabs.com"
+		r.Host = publicHost
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("X-Forwarded-For", "192.0.2.7")
 		r.Header.Set("CF-Connecting-IP", tc.cf)
@@ -162,7 +162,7 @@ func TestLoginPasswordNeverReadFromURL(t *testing.T) {
 func TestLoginSlotReleasedAfterServerError(t *testing.T) {
 	rig := newLogRig(t)
 	rig.breakTable(t, "sessions")
-	const host, peer, cf = "gyst.zaylolabs.com", "192.0.2.7", "198.51.100.9"
+	const host, peer, cf = publicHost, "192.0.2.7", "198.51.100.9"
 	if rec := post(rig.h, host, peer, cf, testPassword); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("broken sessions table: %d, want 500", rec.Code)
 	}
