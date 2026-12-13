@@ -816,8 +816,13 @@ func parseFlexibleDateRaw(value string, today time.Time) string {
 	}
 	for _, layout := range []string{"Jan 2", "January 2", "1/2", "01/02"} {
 		if parsed, err := time.ParseInLocation(layout, value, today.Location()); err == nil {
-			parsed = time.Date(today.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, today.Location())
-			return parsed.Format("2006-01-02")
+			// Feb 29 parses in year 0 but does not exist in a non-leap year; time.Date would
+			// roll it to March 1. Refuse the value instead of storing a different day.
+			date := time.Date(today.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, today.Location())
+			if date.Month() != parsed.Month() || date.Day() != parsed.Day() {
+				return ""
+			}
+			return date.Format("2006-01-02")
 		}
 	}
 	month := monthFromName(value)
