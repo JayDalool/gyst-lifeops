@@ -69,7 +69,10 @@ func TestDenyUnauthenticatedFiltersNextAndVaries(t *testing.T) {
 	// Every hostile path, set on the URL directly so that control characters can be tried too.
 	for _, hostile := range hostileLocalPaths {
 		r := httptest.NewRequest(http.MethodGet, "/tasks", nil)
-		r.URL = &url.URL{Path: hostile}
+		if hostile == "" {
+			continue // an empty request target is the root path, which is safe to return to
+		}
+		r.URL = &url.URL{Opaque: hostile} // RequestURI() then returns the hostile text unescaped
 		if rec := deny(r); rec.Code != http.StatusSeeOther || strings.Contains(rec.Header().Get("Location"), "next=") {
 			t.Errorf("GET %q: %d %q, want a redirect to /login without next", hostile, rec.Code, rec.Header().Get("Location"))
 		}
