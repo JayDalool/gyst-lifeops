@@ -1,4 +1,4 @@
-- [ ] GYST-213 · Project and course edit: bad saved date shows notice, clear saves
+- [ ] GYST-213 · Project and course edit: bad date shows notice, clear saves
 - [ ] GYST-226 · Launcher Complete: names the Now task, confirm, submit works
 - [ ] GYST-247 · New AI wording: Today, Health, Nutrition, review, My foods · https://github.com/JayDalool/gyst-lifeops/pull/315
 - [ ] GYST-211 · Today, Archive, Roadmap times show your local time · https://github.com/JayDalool/gyst-lifeops/pull/298
