@@ -3,9 +3,9 @@ package providers
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"lifeops-tracker/internal/models"
@@ -17,40 +17,46 @@ type GitHub struct {
 	Token  string
 }
 
+var (
+	githubName   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	githubNumber = regexp.MustCompile(`^[0-9]{1,10}$`)
+)
+
+func validGitHubName(s string) bool { return githubName.MatchString(s) && s != "." && s != ".." }
+
 func (p GitHub) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapshot, error) {
 	u, err := url.Parse(link.URL)
 	if err != nil {
-		return LinkSnapshot{}, err
+		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 4 {
-		return LinkSnapshot{}, fmt.Errorf("unsupported GitHub work item URL")
+	if len(parts) < 4 || !validGitHubName(parts[0]) || !validGitHubName(parts[1]) || !githubNumber.MatchString(parts[3]) {
+		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
 	}
-	endpoint := fmt.Sprintf("https://api.github.com/repos/%s/%s/issues/%s", parts[0], parts[1], parts[3])
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	endpoint := (&url.URL{Scheme: "https", Host: "api.github.com", Path: "/repos/" + parts[0] + "/" + parts[1] + "/issues/" + parts[3]}).String()
+	req, err := newRequest(ctx, "github", endpoint)
+	if err != nil {
+		return LinkSnapshot{}, err
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if token := strings.TrimSpace(p.Token); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client := p.Client
-	if client == nil {
-		client = Client()
-	}
-	resp, err := client.Do(req)
+	resp, err := send(p.Client, "github", req)
 	if err != nil {
 		return LinkSnapshot{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return LinkSnapshot{}, fmt.Errorf("GitHub returned %s", resp.Status)
+		return LinkSnapshot{}, fail("github", "unexpected status", resp.StatusCode, nil)
 	}
 	var result struct {
 		Title, State string
 		PullRequest  json.RawMessage `json:"pull_request"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return LinkSnapshot{}, err
+		return LinkSnapshot{}, fail("github", "unreadable answer", 0, nil)
 	}
 	status := result.State
 	if len(result.PullRequest) > 0 {

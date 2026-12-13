@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,3 +103,63 @@ func TestSyncExternalLinkRefusesForeignJiraHost(t *testing.T) {
 		t.Fatalf("snapshot changed: %+v -> %+v", link, after)
 	}
 }
+
+func syncRedirectLink(t *testing.T, service *Service, itemID int64, rawURL, provider string) models.ExternalLink {
+	t.Helper()
+	link, err := service.BuildExternalLink("project_item", itemID, rawURL, "Manual title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.Provider != provider {
+		t.Fatalf("provider = %s", link.Provider)
+	}
+	if err := service.Repo.CreateExternalLink(&link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {
+	service, item := externalLinkService(t)
+	service.ProviderCreds = config.Providers{GitHubToken: "tok-fictional-217"}
+	hits := 0
+	service.ProviderClient = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		hits++
+		h := make(http.Header)
+		h.Set("Location", "https://api.github.com/repos/acme/app/issues/43")
+		return &http.Response{StatusCode: 302, Status: "302 Found", Body: http.NoBody, Header: h, Request: r}, nil
+	})}
+	link := syncRedirectLink(t, service, item.ID, "https://github.com/acme/app/issues/42", "github")
+	err := service.SyncExternalLink(context.Background(), link.ID)
+	if !errors.Is(err, providers.ErrRedirect) || hits != 1 {
+		t.Fatalf("err=%v hits=%d", err, hits)
+	}
+	after, err := service.Repo.ExternalLinkByID(link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Title != link.Title || after.StatusText != link.StatusText || after.SyncSource != link.SyncSource ||
+		after.SyncVersion != link.SyncVersion || after.LastSyncedAt != link.LastSyncedAt || after.UpdatedAt != link.UpdatedAt {
+		t.Fatalf("snapshot changed: %+v -> %+v", link, after)
+	}
+}
+
+// A Service built without ProviderClient (the production shape) must not reach
+// the network in a test: the TestMain guard refuses and the sync fails closed.
+func TestLostInjectionFailsClosed(t *testing.T) {
+	service, item := externalLinkService(t)
+	link := syncRedirectLink(t, service, item.ID, "https://github.com/acme/app/issues/42", "github")
+	before := realProviderHits.Load()
+	err := service.SyncExternalLink(context.Background(), link.ID)
+	if err == nil || err.Error() != "request failed" {
+		t.Fatalf("err = %v", err)
+	}
+	if got := realProviderHits.Load(); got != before+1 {
+		t.Fatalf("guard hits = %d, want %d", got, before+1)
+	}
+	realProviderHits.Store(before) // expected hit: do not fail the run
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
