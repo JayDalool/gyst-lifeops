@@ -180,7 +180,7 @@ func New(cfg Config) (*App, error) {
 	// favicon are matched above and so stay reachable while signed out.
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
-	return &App{DB: database, Handler: handlers.SecurityHeaders(mux), cancel: cancelPush, service: service, background: &background}, nil
+	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(mux)), cancel: cancelPush, service: service, background: &background}, nil
 }
 
 // HealthAIConfig is the Health Coach part of Config.
