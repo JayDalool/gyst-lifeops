@@ -116,7 +116,11 @@ func syncRedirectLink(t *testing.T, service *Service, itemID int64, rawURL, prov
 	if err := service.Repo.CreateExternalLink(&link); err != nil {
 		t.Fatal(err)
 	}
-	return link
+	stored, err := service.Repo.ExternalLinkByID(link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
 }
 
 func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {

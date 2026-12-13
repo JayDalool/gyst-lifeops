@@ -79,7 +79,9 @@ func TestMalformedOrEmptyLocationIsRefused(t *testing.T) {
 	const marker = "MARKER217"
 	for _, location := range []string{"http://[" + marker, "", "/relative"} {
 		f := &redirectFixture{code: 302, location: location}
-		gerr, serr := fetchBoth(f.client())
+		_, gerr := (GitHub{Client: f.client(), Token: fictionalToken}).Fetch(context.Background(), githubLink)
+		f2 := &redirectFixture{code: 302, location: location}
+		_, serr := (Slack{Client: f2.client(), Token: fictionalToken}).Fetch(context.Background(), slackLink)
 		for _, err := range []error{gerr, serr} {
 			if !errors.Is(err, ErrRedirect) {
 				t.Errorf("location %q: err = %v", location, err)
@@ -87,8 +89,8 @@ func TestMalformedOrEmptyLocationIsRefused(t *testing.T) {
 				t.Errorf("location %q leaked into error", location)
 			}
 		}
-		if len(f.seen) != 2 { // one origin call per provider
-			t.Errorf("location %q: %d calls, want 2", location, len(f.seen))
+		if len(f.seen) != 1 || len(f2.seen) != 1 {
+			t.Errorf("location %q: %d and %d calls, want 1 each", location, len(f.seen), len(f2.seen))
 		}
 	}
 }

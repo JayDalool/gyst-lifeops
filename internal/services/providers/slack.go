@@ -48,8 +48,8 @@ func (p Slack) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapsho
 		return LinkSnapshot{}, fail("slack", "unexpected status", resp.StatusCode, nil)
 	}
 	var result struct {
-		OK       bool   `json:"ok"`
-			Messages []struct {
+		OK       bool `json:"ok"`
+		Messages []struct {
 			Text string `json:"text"`
 		} `json:"messages"`
 	}

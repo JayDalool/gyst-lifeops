@@ -72,7 +72,7 @@ func TestSyncFailuresLeakNothing(t *testing.T) {
 			cookie := rig.signIn(t)
 			rig.buf.Reset()
 			w := rig.do(rig.form(http.MethodPost, fmt.Sprintf("/external-links/%d/sync", link.ID), url.Values{}, cookie))
-			if w.Code != http.StatusBadGateway || strings.TrimSpace(w.Body.String()) != "Couldn't refresh this link right now." {
+			if w.Code != http.StatusBadGateway || !strings.HasPrefix(w.Body.String(), "Couldn't refresh this link right now. Reference: ") {
 				t.Fatalf("%d %q", w.Code, w.Body.String())
 			}
 			stored, err := rig.h.Service.Repo.ExternalLinkByID(link.ID)
