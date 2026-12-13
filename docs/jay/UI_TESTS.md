@@ -1,3 +1,5 @@
+- [ ] GYST-208 · Galaxy on iPhone: sign out, Back, no data shows · https://github.com/JayDalool/gyst-lifeops/issues/327
+- [ ] GYST-208 · Safari and iPhone app: sign out, Back, no page shows · https://github.com/JayDalool/gyst-lifeops/issues/327
 - [ ] GYST-213 · Project and course edit: bad date shows notice, clear saves
 - [ ] GYST-226 · Launcher Complete: names the Now task, confirm, submit works
 - [ ] GYST-247 · New AI wording: Today, Health, Nutrition, review, My foods · https://github.com/JayDalool/gyst-lifeops/pull/315
