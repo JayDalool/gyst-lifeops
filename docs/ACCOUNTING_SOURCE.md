@@ -21,6 +21,7 @@ Answer 411: "Family expenses: MyFamilyExpenses; business books (Odoo) later, aft
 ## The accountant
 
 - Proposed: the accountant's source is the MFE Accountant-role report exports, per Q411.
+- Data held / Export or API / Access model: the same as the MyFamilyExpenses lines above (Accountant role, read and export only; PDF, CSV, XLSX and ZIP exports); this is the proposed source, not a confirmed current one.
 - Not confirmed: what the accountant receives today. This note does not claim the accountant already receives MFE exports.
 
 ## ZayloLabs Odoo
