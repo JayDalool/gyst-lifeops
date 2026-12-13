@@ -45,6 +45,6 @@ Later, a risky ticket syncs an allow-listed set of fields into GYST's SQLite. Th
 
 ## What the later ticket must do
 
-1. Check the report routes not read here for the Accountant role first, starting with `app/api/reports/summary/route.ts` (the plan counted three; this note names only that one, so the later ticket must list them).
+1. Check the routes that may write, not read here, for the Accountant role first: `POST app/api/expenses/category-suggestion/route.ts`, `DELETE app/api/household/invites/[id]/route.ts`, and `POST app/api/households/route.ts` (line 37). The later ticket must list the rest of the routes it checks. `app/api/reports/summary/route.ts` is a GET already gated by `canViewReports`, so it is not one of these.
 2. Decide the field allow-list.
 3. Odoo gets its own ticket, after its own check.
