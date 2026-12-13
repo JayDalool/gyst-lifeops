@@ -230,6 +230,9 @@ func TestSignedOutReadsTheCookieOnly(t *testing.T) {
 
 // Extra beyond c1 (state_pages.go:79-80): the retry and back links keep safeNextPath. Back is already
 // filtered inside sameHostReferer, so only the source shape can show its own safeNextPath going.
+// Why no behaviour test for back: sameHostReferer already refuses everything safeNextPath refuses (both end
+// in isLocalPath), so the outer safeNextPath call is a second line of defence and no input can tell the two
+// apart. Only the shape check below notices if that call is removed (GYST-215 mutation M12).
 func TestPageViewLinksAreFiltered(t *testing.T) {
 	flag := func(target, referer string) *pageView {
 		r := httptest.NewRequest(http.MethodGet, target, nil)
