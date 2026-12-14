@@ -89,7 +89,7 @@ func fixtures() map[string]kindFixtures {
 		},
 		"api_token": {
 			Hits: []string{"sk_test_" + mixedRun(11, 24), "ghp_" + mixedRun(12, 36), "AK"+"IA"+seeded(21, 16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "AIza" + mixedRun(13, 35), "xoxb-1234567890-" + mixedRun(14, 12),
-				"ey"+"J"+seeded(22, 12, alnum)+".ey"+"J"+seeded(23, 12, alnum)+"."+seeded(24, 12, alnum), "sk-" + mixedRun(15, 30), mixedRun(16, 40)},
+				"ey"+"J"+seeded(22, 12, alnum)+".ey"+"J"+seeded(23, 12, alnum)+"."+seeded(24, 12, alnum), mixedRun(16, 40)},
 			Near: []string{"task-" + seeded(1, 24, "0123456789"), "ask-me-anything-about-gardening", "skip-this-step-please-now", "sk-short", "key id 123", "my_ghp_notes are fine"},
 		},
 		"private_key": {

@@ -269,7 +269,6 @@ func licenceKeyHit(p *prepared) bool {
 // that documents the format (cited in the PR body); the length after the prefix
 // is a floor, so a short word that happens to start the same way is not a hit.
 var tokenPrefixRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:` + strings.Join([]string{
-	`sk-[A-Za-z0-9_-]{20,}`,
 	`(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}`,
 	`gh[pousr]_[A-Za-z0-9]{30,}`,
 	`github_pat_[A-Za-z0-9_]{30,}`,
@@ -277,7 +276,6 @@ var tokenPrefixRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:` + strings.Join(
 	`xox[bp]-[A-Za-z0-9-]{10,}`,
 	`(?:AKIA|ASIA)[A-Z0-9]{16}`,
 	`AIza[A-Za-z0-9_-]{35}`,
-	`ya29\.[A-Za-z0-9_-]{20,}`,
 	`hf_[A-Za-z0-9]{30,}`,
 	`npm_[A-Za-z0-9]{30,}`,
 	`eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+`,

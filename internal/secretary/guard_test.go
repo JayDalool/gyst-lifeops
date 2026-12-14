@@ -203,3 +203,26 @@ func TestGuard256KBTiming(t *testing.T) {
 		t.Errorf("Guard on 256 KB took %v: that is not linear time", d)
 	}
 }
+
+// sk- (OpenAI) and ya29. (Google OAuth) have no vendor page, so they are not
+// prefixes; the entropy rule has to catch them. Tokens are fictional and built
+// from parts at realistic length.
+func TestGuardDroppedPrefixesCaughtByEntropy(t *testing.T) {
+	sk := "s" + "k-" + mixedRun(31, 48)
+	skProj := "s" + "k-proj-" + mixedRun(32, 60)
+	ya := "ya" + "29." + mixedRun(33, 90)
+	dottedSK := "s" + "k-" + mixedRun(34, 40) + "." + mixedRun(35, 40)
+	dottedYA := "ya" + "29." + mixedRun(36, 50) + "." + mixedRun(37, 50)
+	cases := map[string]string{
+		"sk after key:": "key: " + sk,
+		"sk-proj":       "my key is " + skProj,
+		"ya29":          "token " + ya,
+		"dotted sk":     "key: " + dottedSK,
+		"dotted ya29":   "token " + dottedYA,
+	}
+	for name, text := range cases {
+		if !hasKind(text, "api_token") {
+			t.Errorf("%s got through: not flagged as api_token", name)
+		}
+	}
+}
