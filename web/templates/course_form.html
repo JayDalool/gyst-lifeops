@@ -10,6 +10,7 @@
 </div>
 
 <form class="card form-card form-stack mt-24" method="post" action="{{.Action}}">
+  {{with .Error}}<div role="alert">{{template "gyst.banner" .}}</div>{{end}}
   <label class="field">
     <span>Course name <em class="req">*</em></span>
     <input name="name" required value="{{.Course.Name}}" placeholder="e.g. The Complete SQL Bootcamp">

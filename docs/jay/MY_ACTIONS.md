@@ -1,3 +1,4 @@
+- [ ] GYST-213 · Count bad stored dates on a backup copy · https://github.com/JayDalool/gyst-lifeops/blob/master/scripts/ops/gyst213-bad-dates.sql
 - [ ] GYST-109 · Set GYST_TAILNET_IP, bind probe, deploy caddy, check LAN refused · docs/runbooks/tailnet-bind.md
 - [ ] #247 · Deploy per GYST-235 steps: backup, tag, build, check, up · https://github.com/JayDalool/gyst-lifeops/pull/294
 - [ ] GYST-194 · After deploy: verified backup, dry run, then import 4 food files · https://github.com/JayDalool/gyst-lifeops/blob/master/docs/DATA_SOURCES.md
