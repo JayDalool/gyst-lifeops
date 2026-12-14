@@ -2,7 +2,8 @@
 
 What it is: every AI send (Coach chat, meal photo) goes through one meter. It
 writes one row per send to the `ai_spend_ledger` table before the request
-leaves, and settles it from the reply. Warning at US$15 a month, questions and
+leaves, and settles it from the reply. Jay's corrections are separate rows in
+`ai_spend_corrections`; counted spend reads both tables. Warning at US$15 a month, questions and
 photos refused above US$20, all AI refused above US$30. Alerts such as the
 prayer push never use AI and are not affected.
 
@@ -23,8 +24,9 @@ old fallback and retry. So the order matters.
 2. Check Coach and the camera say AI is not set up.
 3. Start the older binary.
 
-The tables stay. The older binary ignores `ai_spend_ledger`; no down migration
-exists and none is run. Do not delete the table or its migration row.
+The tables stay. The older binary ignores `ai_spend_ledger` and
+`ai_spend_corrections`; no down migration
+exists and none is run. Do not delete the tables or their migration row.
 
 ## Roll forward again
 
@@ -57,8 +59,8 @@ figure in the Anthropic Console. Until then only the Console limit protects.
 
 ## What to check by hand
 
-- Ledger is append-only (triggers refuse DELETE and rewrites). Do not edit rows.
-- Sums: `SELECT state, COUNT(*), SUM(reserved_micro), SUM(settled_micro) FROM ai_spend_ledger GROUP BY state;`
+- `ai_spend_ledger` and `ai_spend_corrections` are append-only (triggers refuse DELETE and rewrites). Do not edit rows.
+- Sums: `SELECT l.state, COUNT(*), SUM(l.reserved_micro), SUM(l.settled_micro), SUM(c.corrected_micro) FROM ai_spend_ledger l LEFT JOIN ai_spend_corrections c ON c.ledger_id = l.id GROUP BY l.state;`
   (micro-USD: 1,000,000 = US$1).
 
 ## Clarification of plan P3 and P4 (for the PR B reviewer)
