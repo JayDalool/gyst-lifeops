@@ -193,7 +193,8 @@ func TestSettingsSpendNoPriceAndOpus(t *testing.T) {
 	if err := f.h.Service.SaveAISettings(services.AISettingsInput{Provider: "openai", APIKey: fakeAIKey}); err != nil {
 		t.Fatal(err)
 	}
-	wantAll(t, f.settings(t), "No verified price for gpt-5.6-sol, so AI chat is refused", "No verified price for gpt-5.6-sol, so AI photos is refused")
+	wantAll(t, f.settings(t), "No verified price for gpt-5.6-sol, so AI chat is refused", "Photos are refused with OpenAI (gpt-6.1-sol): no image price is published. Use Anthropic for photos.")
+	wantNone(t, f.settings(t), "No verified price for gpt-5.6-sol, so AI photos")
 
 	if err := f.h.Service.SaveAISettings(services.AISettingsInput{Provider: "anthropic", ChatModel: "claude-opus-5-5", APIKey: fakeAIKey}); err != nil {
 		t.Fatal(err)

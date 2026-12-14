@@ -1538,3 +1538,20 @@ func TestCorrectionAuditCarriesTheCaller(t *testing.T) {
 		t.Fatalf("audit row = %q %q %q %q", actor, ref, ingress, req)
 	}
 }
+
+// A reservation dated ahead of now expires at startup.
+func TestFutureDatedRowsExpireAtStartupAndCountFromNow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	seed(t, database, fixedNow.Add(48*time.Hour), "reserved", 100)
+	seed(t, database, fixedNow.Add(-time.Minute), "reserved", 100) // recent: stays open
+	if err := l.ExpireStale(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var future, recent string
+	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE id = 1`).Scan(&future)
+	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE id = 2`).Scan(&recent)
+	if future != "expired" || recent != "reserved" {
+		t.Fatalf("future = %q recent = %q, want expired and reserved", future, recent)
+	}
+}

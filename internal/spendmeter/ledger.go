@@ -219,13 +219,15 @@ func (l *Ledger) settle(ctx context.Context, id int64, state string, settled *in
 // tokenCount is the input and output tokens of a reply that had usage.
 type tokenCount struct{ in, out int64 }
 
-// ExpireStale marks reservations older than reservationTTL as 'expired'. It
-// runs on each reservation and may run at startup; a failure there must never
-// stop the app.
+// ExpireStale marks reservations older than reservationTTL as 'expired'. At
+// startup it also expires a reservation dated ahead of now (a clock that was
+// set back): no request can still be in flight for it. A failure there must
+// never stop the app.
 func (l *Ledger) ExpireStale(ctx context.Context) error {
+	now := l.clock.Now().UTC()
 	_, err := l.db.ExecContext(ctx,
-		`UPDATE ai_spend_ledger SET state = 'expired' WHERE state = 'reserved' AND created_at < ?`,
-		clock.FormatInstant(l.clock.Now().UTC().Add(-reservationTTL)))
+		`UPDATE ai_spend_ledger SET state = 'expired' WHERE state = 'reserved' AND (created_at < ? OR created_at > ?)`,
+		clock.FormatInstant(now.Add(-reservationTTL)), clock.FormatInstant(now))
 	return err
 }
 

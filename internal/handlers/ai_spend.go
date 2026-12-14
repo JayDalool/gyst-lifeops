@@ -159,17 +159,29 @@ func (h *Handler) spendModelNotes(ai aiSettingsData) (noPrice, opus []string) {
 	if !on {
 		return nil, nil
 	}
-	resolve := func(model string) string {
+	resolve := func(model string, photoUse bool) string {
 		if model != "" {
 			return model
 		}
 		if provider == services.AIProviderAnthropic {
 			return healthcoach.DefaultAnthropicModel
 		}
+		if photoUse {
+			return healthcoach.DefaultOpenAIVisionModel
+		}
 		return healthcoach.DefaultOpenAIModel
 	}
-	for _, use := range []struct{ label, model string }{{"chat", chat}, {"photos", photo}} {
-		m := resolve(use.model)
+	for _, use := range []struct {
+		label, model string
+		photo        bool
+	}{{"chat", chat, false}, {"photos", photo, true}} {
+		m := resolve(use.model, use.photo)
+		if use.photo && provider == services.AIProviderOpenAI {
+			// OpenAI publishes no image price, so every OpenAI photo is refused
+			// whatever model is chosen (the meter refuses it before any send).
+			noPrice = append(noPrice, fmt.Sprintf("Photos are refused with OpenAI (%s): no image price is published. Use Anthropic for photos.", m))
+			continue
+		}
 		if !spendmeter.HasPrice(m) {
 			noPrice = append(noPrice, fmt.Sprintf("No verified price for %s, so AI %s is refused until one is added.", m, use.label))
 		}

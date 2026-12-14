@@ -293,13 +293,13 @@ var coachPrompts = []string{
 	"Make me dinner using foods I have.",
 }
 
-func (h *Handler) renderCoach(w http.ResponseWriter, status int, question, errText string) {
+func (h *Handler) renderCoach(w http.ResponseWriter, r *http.Request, status int, question, errText string) {
 	coachProvider := h.coach()
 	base, ok := h.healthBase(w)
 	if !ok {
 		return
 	}
-	data := healthCoachData{HealthData: base, Configured: coachProvider != nil, Question: question, Error: errText, Prompts: coachPrompts, SpendWarning: h.coachSpendWarning(context.Background())}
+	data := healthCoachData{HealthData: base, Configured: coachProvider != nil, Question: question, Error: errText, Prompts: coachPrompts, SpendWarning: h.coachSpendWarning(r.Context())}
 	msgs, err := h.Service.Repo.ListCoachMessages(coachShownTurns)
 	if err != nil {
 		serverError(w, err)
@@ -326,24 +326,24 @@ func (h *Handler) healthCoach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		h.renderCoach(w, http.StatusOK, "", "")
+		h.renderCoach(w, r, http.StatusOK, "", "")
 		return
 	}
 	question := strings.TrimSpace(r.PostFormValue("q"))
 	provider := h.coach() // resolved once per request
 	switch {
 	case provider == nil:
-		h.renderCoach(w, http.StatusServiceUnavailable, question, healthcoach.ErrNotConfigured.Error())
+		h.renderCoach(w, r, http.StatusServiceUnavailable, question, healthcoach.ErrNotConfigured.Error())
 		return
 	case question == "":
-		h.renderCoach(w, http.StatusBadRequest, question, "Type a question first")
+		h.renderCoach(w, r, http.StatusBadRequest, question, "Type a question first")
 		return
 	case utf8.RuneCountInString(question) > coachMaxQuestion:
-		h.renderCoach(w, http.StatusBadRequest, question, "Questions can be at most "+strconv.Itoa(coachMaxQuestion)+" characters")
+		h.renderCoach(w, r, http.StatusBadRequest, question, "Questions can be at most "+strconv.Itoa(coachMaxQuestion)+" characters")
 		return
 	}
 	if err := h.coachLimit.acquireWhy(h.Service.Now()); err != nil {
-		h.renderCoach(w, http.StatusTooManyRequests, question, err.Error())
+		h.renderCoach(w, r, http.StatusTooManyRequests, question, err.Error())
 		return
 	}
 	defer h.coachLimit.release()
@@ -388,7 +388,7 @@ func (h *Handler) healthCoach(w http.ResponseWriter, r *http.Request) {
 			slog.String("provider", "health-coach"),
 			slog.String("category", msg),
 			slog.String("request_id", requestIDFrom(r.Context())))
-		h.renderCoach(w, status, question, msg)
+		h.renderCoach(w, r, status, question, msg)
 		return
 	}
 	if _, ok := healthcoach.Destinations[action]; !ok {
