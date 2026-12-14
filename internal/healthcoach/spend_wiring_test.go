@@ -321,15 +321,19 @@ func TestRealBuildersPassTheAllowlistWithToolLoops(t *testing.T) {
 	if res, err := NewOpenAI("test-only-key", "gpt-6.1-sol", m).Respond(context.Background(), req); err != nil || res.Text != "done" {
 		t.Fatalf("openai tool loop: %q %v", res.Text, err)
 	}
-	photo, _ := json.Marshal(goodVision)
-	m.Next = &seqProvider{replies: []string{`{"status":"completed","usage":{"input_tokens":3,"output_tokens":2},"output":[{"type":"message","content":[{"type":"output_text","text":` + string(photo) + `}]}]}`}}
-	if _, err := NewOpenAI("test-only-key", "", m).AnalyzeFoodPhoto(context.Background(), fakeJPEG); err != nil {
-		t.Fatalf("openai photo: %v", err)
+	// OpenAI photos have no verified image price: refused, nothing sent, no row.
+	sent := oai.calls.Load()
+	m.Next = oai
+	if _, err := NewOpenAI("test-only-key", "", m).AnalyzeFoodPhoto(context.Background(), fakeJPEG); !errors.Is(err, ErrSpendNoPrice) {
+		t.Fatalf("openai photo: want ErrSpendNoPrice, got %v", err)
+	}
+	if oai.calls.Load() != sent {
+		t.Fatal("an OpenAI photo reached the provider")
 	}
 	var rows int
 	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows)
-	if rows != 5 {
-		t.Fatalf("ledger rows %d, want 5 (two sends per loop, one photo)", rows)
+	if rows != 4 {
+		t.Fatalf("ledger rows %d, want 4 (two sends per loop)", rows)
 	}
 }
 

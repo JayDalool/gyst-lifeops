@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptrace"
@@ -126,6 +127,11 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	shape, err := shapeOf(body)
 	if err != nil {
 		return nil, err
+	}
+	// OpenAI publishes no image rule for the photo model, so an OpenAI request
+	// carrying an image has no verified price and is refused (plan Q5).
+	if provider == "openai" && shape.images > 0 {
+		return nil, fmt.Errorf("%w: openai image input", ErrNoPrice)
 	}
 	amount, err := Bound(body)
 	if err != nil {
