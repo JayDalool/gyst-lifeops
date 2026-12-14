@@ -49,3 +49,14 @@ func TestFormatUSDRoundsToCents(t *testing.T) {
 		}
 	}
 }
+
+func TestCADRateStaleAfterNinetyDays(t *testing.T) {
+	for date, want := range map[string]bool{
+		"2026-12-13": false, "2026-11-27": false, "2026-09-14": false, // 90 days
+		"2026-09-13": true, "2025-01-01": true, "": true, "bad": true,
+	} {
+		if got := CADRateStale(date, cadNow); got != want {
+			t.Errorf("CADRateStale(%q) = %v, want %v", date, got, want)
+		}
+	}
+}

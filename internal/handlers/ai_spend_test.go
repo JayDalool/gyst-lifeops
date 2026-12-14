@@ -495,3 +495,16 @@ func TestParseConsoleAmount(t *testing.T) {
 		}
 	}
 }
+
+// A CAD rate more than 90 days old is still shown, with a notice; a fresh one has none.
+func TestSettingsSpendCADNoticeWhenTheRateIsOld(t *testing.T) {
+	oldRate, oldDate := cadRate, cadRateDate
+	t.Cleanup(func() { cadRate, cadRateDate = oldRate, oldDate })
+	f := newSpendFixture(t)
+	f.seed(t, "coach", "claude-sonnet-5-5", "settled", 10_000_000, 10_000_000, time.Hour)
+	wantNone(t, f.settings(t), "more than 90 days old")
+	cadRateDate = "2026-09-13" // exactly 91 days before spendNow
+	wantAll(t, f.settings(t), "C$14.25", "This rate is more than 90 days old, so the CAD figure may be off.")
+	cadRateDate = "2026-09-14" // 90 days: not yet
+	wantNone(t, f.settings(t), "more than 90 days old")
+}

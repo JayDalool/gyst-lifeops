@@ -39,6 +39,21 @@ func FormatCAD(micro int64, rate float64, rateDate string, now time.Time) (strin
 	return fmt.Sprintf("C$%d.%02d", cents/100, cents%100), true
 }
 
+// CADStaleDays is how old the rate may get before the page says so. The figure
+// is still shown (CAD is display only and never blocks); only a notice is added.
+const CADStaleDays = 90
+
+// CADRateStale says whether the rate's date is more than CADStaleDays before
+// now. A date that does not parse counts as stale.
+func CADRateStale(rateDate string, now time.Time) bool {
+	day, err := time.Parse("2006-01-02", rateDate)
+	if err != nil {
+		return true
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return today.Sub(day) > CADStaleDays*24*time.Hour
+}
+
 // FormatUSD renders micro-USD as "US$1.23", rounded half up to whole cents.
 func FormatUSD(micro int64) string {
 	cents := (micro + 5_000) / 10_000

@@ -111,7 +111,10 @@ func (h *Handler) spendCard(ctx context.Context, ai aiSettingsData, notice, errT
 	if cad == "" {
 		v.CADNote = "CAD not shown."
 	} else {
-		v.CADNote = fmt.Sprintf("CAD is for display only, at %.4f (%s, %s). Limits are in USD.", cadRate, services.USDCADSource, cadRateDate)
+		v.CADNote = fmt.Sprintf("CAD is an estimate before tax, for display only, at %.4f (%s, %s). Limits are in USD.", cadRate, services.USDCADSource, cadRateDate)
+		if services.CADRateStale(cadRateDate, h.Ledger.Now()) {
+			v.CADNote += fmt.Sprintf(" This rate is more than %d days old, so the CAD figure may be off.", services.CADStaleDays)
+		}
 	}
 	bar := min(snap.CountedMicro, spendLastBarMicro)
 	v.BarValue = strconv.FormatFloat(float64(bar)/1e6, 'f', 2, 64)
