@@ -40,7 +40,7 @@ figure in the Anthropic Console. Until then only the Console limit protects.
 
 ## A paused or refused answer
 
-- "AI is paused until an unclear charge is checked": three or more sends in a row
+- "AI is paused because several recent answers could not be confirmed. Nothing was sent. Try again later.": three or more sends in a row
   ended with an unclear bill (a timeout, a busy answer, a reply that could not be
   read). The pause grows 15 min, 1 h, 6 h, 24 h and lets one probe through after
   each. It is read from the ledger, so a restart does not clear it. A good answer
