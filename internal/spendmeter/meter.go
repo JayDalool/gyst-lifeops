@@ -142,6 +142,11 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
+	// A request cancelled while it was being checked never reserves.
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+
 	settleCtx := func() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.WithoutCancel(req.Context()), settleTimeout)
 	}

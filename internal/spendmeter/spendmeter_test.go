@@ -1555,3 +1555,28 @@ func TestFutureDatedRowsExpireAtStartupAndCountFromNow(t *testing.T) {
 		t.Fatalf("future = %q recent = %q, want expired and reserved", future, recent)
 	}
 }
+
+// A cancelled request never reserves and never sends, even when the cancel
+// lands while the body is being checked (a body reader that cancels mid-read).
+func TestCancelledRequestNeverReserves(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx, cancel := context.WithCancel(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}))
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("a cancelled request must never be sent")
+		return nil, nil
+	}), Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: "x.test", Path: "/v1/messages"}}}
+	body := io.NopCloser(readerFunc(func(p []byte) (int, error) { cancel(); return 0, io.EOF }))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://x.test/v1/messages", body)
+	// An empty body is refused before the cancel matters; give it real bytes first.
+	req.Body = io.NopCloser(io.MultiReader(bytes.NewReader(smallBody("claude-sonnet-5-5", 10)), body))
+	if _, err := m.RoundTrip(req); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if n := countRows(t, database, "ai_spend_ledger"); n != 0 {
+		t.Fatalf("a cancelled request wrote %d rows", n)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
