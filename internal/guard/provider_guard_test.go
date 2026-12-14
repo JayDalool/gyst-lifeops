@@ -1,6 +1,7 @@
 // Package guard holds repository-wide guard tests. This one keeps every AI
 // send behind the spend meter (GYST-199, Issue #348): it walks the syntax of
-// every production Go file under cmd and internal and fails on anything the
+// every production Go file under cmd, internal and scripts, plus the root
+// main.go, and fails on anything the
 // exact lists below do not name.
 package guard
 
@@ -172,33 +173,90 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// The real tree has no violation, and every listed file still exists, so a
-// file that leaves a list cannot keep its permission silently.
-func TestEveryAICallLeavesThroughTheMeter(t *testing.T) {
-	root := repoRoot(t)
-	seen := map[string]bool{}
-	var problems []string
-	for _, dir := range []string{"cmd", "internal"} {
+// guardedGoFiles lists, as slash paths relative to root, every production Go
+// file the guard covers: all of cmd, internal and scripts, plus the module
+// root's own main.go.
+func guardedGoFiles(root string) ([]string, error) {
+	var out []string
+	for _, dir := range []string{"cmd", "internal", "scripts"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
+				if os.IsNotExist(err) && p == filepath.Join(root, dir) {
+					return nil
+				}
 				return err
 			}
 			if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 				return nil
 			}
 			rel, _ := filepath.Rel(root, p)
-			rel = filepath.ToSlash(rel)
-			seen[rel] = true
-			src, rerr := readFile(p)
-			if rerr != nil {
-				return rerr
-			}
-			problems = append(problems, violations(rel, src)...)
+			out = append(out, filepath.ToSlash(rel))
 			return nil
 		})
 		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "main.go")); err == nil {
+		out = append(out, "main.go")
+	}
+	return out, nil
+}
+
+// The walk reaches scripts/ and the root main.go, and a violation planted in
+// either is reported.
+func TestWalkCoversScriptsAndRootMain(t *testing.T) {
+	root := t.TempDir()
+	bad := "package main\nimport \"net/http\"\nfunc main() { http.Get(\"https://x.invalid\") }\n"
+	for rel, src := range map[string]string{
+		"main.go":                  bad,
+		"scripts/ops/tool/main.go": bad,
+		"cmd/a/main.go":            "package main\nfunc main() {}\n",
+		"internal/x/x.go":          "package x\n",
+		"internal/x/x_test.go":     bad,
+	} {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rels, err := guardedGoFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(rels)
+	want := "cmd/a/main.go internal/x/x.go main.go scripts/ops/tool/main.go"
+	if got := strings.Join(rels, " "); got != want {
+		t.Fatalf("walk covers %q, want %q", got, want)
+	}
+	for _, rel := range []string{"main.go", "scripts/ops/tool/main.go"} {
+		src, _ := readFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if len(violations(rel, src)) == 0 {
+			t.Errorf("%s: planted violation not caught", rel)
+		}
+	}
+}
+
+// The real tree has no violation, and every listed file still exists, so a
+// file that leaves a list cannot keep its permission silently.
+func TestEveryAICallLeavesThroughTheMeter(t *testing.T) {
+	root := repoRoot(t)
+	seen := map[string]bool{}
+	var problems []string
+	rels, err := guardedGoFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range rels {
+		seen[rel] = true
+		src, rerr := readFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		problems = append(problems, violations(rel, src)...)
 	}
 	lists := []map[string]bool{httpAllowed, sdkAllowed, webpushAllowed}
 	for _, sites := range constructorSites {
