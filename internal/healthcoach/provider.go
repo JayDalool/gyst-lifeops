@@ -68,12 +68,12 @@ var (
 	ErrCreditExhausted = errors.New("The AI credit has run out. Add credit in the Anthropic Console, or switch provider in Settings.")
 	ErrSpendLimit      = errors.New("The monthly AI spend limit is reached. Raise it in the Anthropic Console, or switch provider in Settings.")
 	// Spend-guard refusals (GYST-199). Nothing was sent when one of these shows.
-	ErrSpendPaused           = errors.New("AI is paused until an unclear charge is checked in Settings. Nothing was sent.")
+	ErrSpendPaused           = errors.New("AI is paused because several recent answers could not be confirmed. Nothing was sent. Try again later.")
 	ErrSpendOperatingLimit   = errors.New("The AI budget for this month is used up for questions and photos. It opens again on the 1st.")
-	ErrSpendHardCap          = errors.New("The monthly AI limit is reached, so AI is off until next month. Nothing was sent.")
-	ErrSpendNoPrice          = errors.New("The chosen AI model has no verified price, so it was not sent. Choose another model in Settings.")
+	ErrSpendHardCap          = errors.New("AI is off for the rest of this month because the monthly limit is reached. It opens again on the 1st.")
+	ErrSpendNoPrice          = errors.New("This AI model has no verified price, so nothing was sent. Choose another model in Settings.")
 	ErrSpendTooLarge         = errors.New("This is too large to send to AI. Shorten the question or use a smaller photo.")
-	ErrSpendLedgerUnreadable = errors.New("AI is off because the spending record could not be read. Nothing was sent.")
+	ErrSpendLedgerUnreadable = errors.New("AI is off because the spending record could not be read. Nothing was sent. Check the database, then try again.")
 	ErrSpendRefused          = errors.New("This AI request was refused by the spend guard, so nothing was sent.")
 )
 
