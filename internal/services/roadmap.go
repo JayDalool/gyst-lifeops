@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/xp"
@@ -752,8 +753,12 @@ func parseTagList(value string) []string {
 }
 
 func inferDateFromText(value string, today time.Time) string {
-	if match := isoDateRE.FindString(value); match != "" {
-		return match
+	// An ISO-looking match counts only when it is a real day (not 2026-02-30 or
+	// year 0000); otherwise keep looking (GYST-213).
+	for _, match := range isoDateRE.FindAllString(value, -1) {
+		if _, err := clock.ParseLocalDate(match); err == nil {
+			return match
+		}
 	}
 	lower := strings.ToLower(value)
 	if strings.Contains(lower, "before november") || strings.Contains(lower, "by november") {
@@ -779,7 +784,20 @@ func inferDateFromText(value string, today time.Time) string {
 	return ""
 }
 
+// parseFlexibleDate returns a canonical real date or "". The result must pass
+// clock.ParseLocalDate, which closes year 0000 (GYST-213).
 func parseFlexibleDate(value string, today time.Time) string {
+	parsed := parseFlexibleDateRaw(value, today)
+	if parsed == "" {
+		return ""
+	}
+	if _, err := clock.ParseLocalDate(parsed); err != nil {
+		return ""
+	}
+	return parsed
+}
+
+func parseFlexibleDateRaw(value string, today time.Time) string {
 	value = strings.TrimSpace(strings.Trim(value, ".,()[]"))
 	if value == "" {
 		return ""
@@ -798,8 +816,13 @@ func parseFlexibleDate(value string, today time.Time) string {
 	}
 	for _, layout := range []string{"Jan 2", "January 2", "1/2", "01/02"} {
 		if parsed, err := time.ParseInLocation(layout, value, today.Location()); err == nil {
-			parsed = time.Date(today.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, today.Location())
-			return parsed.Format("2006-01-02")
+			// Feb 29 parses in year 0 but does not exist in a non-leap year; time.Date would
+			// roll it to March 1. Refuse the value instead of storing a different day.
+			date := time.Date(today.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, today.Location())
+			if date.Month() != parsed.Month() || date.Day() != parsed.Day() {
+				return ""
+			}
+			return date.Format("2006-01-02")
 		}
 	}
 	month := monthFromName(value)

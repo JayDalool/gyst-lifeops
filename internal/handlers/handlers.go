@@ -1018,6 +1018,32 @@ func (h *Handler) setTaskStatus(w http.ResponseWriter, r *http.Request, id int64
 	if !ok {
 		return
 	}
+	// Current-day views carry a dated occurrence from when they were
+	// rendered. Use the referring view to distinguish those forms from an
+	// explicitly dated action whose return_to only names a destination.
+	if r.PostForm.Get("occurrence_date") != "" {
+		// The launcher form says where it came from, so a stale dated Complete is
+		// refused from any page, not only Today.
+		if r.PostForm.Get("from_launcher") == "1" && date != h.Service.TodayString() {
+			redirectToToday(w, r)
+			return
+		}
+		ref, _ := url.Parse(sameHostReferer(r, ""))
+		if ref != nil && ref.Path != "" {
+			switch strings.TrimRight(ref.Path, "/") {
+			case "", "/today", "/checklist":
+				if date != h.Service.TodayString() {
+					redirectToToday(w, r)
+					return
+				}
+			case "/tasks":
+				if date != h.Service.TaskActionDate(task) {
+					redirectToToday(w, r)
+					return
+				}
+			}
+		}
+	}
 	var before models.PlayerStats
 	var haveBefore bool
 	if status == "completed" {
@@ -1283,6 +1309,9 @@ func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 			serverError(w, err)
 			return
 		}
+		if !formDatesOK(w, r, "start_date", "target_date") {
+			return
+		}
 		if err := h.Service.Repo.CreateProject(&project); err != nil {
 			serverError(w, err)
 			return
@@ -1468,11 +1497,17 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request, id int64) 
 			notFoundOrError(w, err)
 			return
 		}
-		h.renderEditProject(w, id, project, nil, http.StatusOK)
+		h.renderEditProject(w, id, project, badStoredDateBanner(
+			dateField{"start date", project.StartDate},
+			dateField{"target date", project.TargetDate},
+		), http.StatusOK)
 	case http.MethodPost:
 		project, err := projectFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "start_date", "target_date") {
 			return
 		}
 		project.ID = id
@@ -1678,6 +1713,9 @@ func (h *Handler) projectItems(w http.ResponseWriter, r *http.Request, projectID
 		item, err := projectItemFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "due_date") {
 			return
 		}
 		item.ProjectID = projectID
@@ -2470,6 +2508,9 @@ func (h *Handler) createRoadmapWeeklyReview(w http.ResponseWriter, r *http.Reque
 		serverError(w, err)
 		return
 	}
+	if !formDatesOK(w, r, "week_start") {
+		return
+	}
 	review := models.RoadmapWeeklyReview{
 		WeekStart: strings.TrimSpace(r.FormValue("week_start")),
 		Finished:  strings.TrimSpace(r.FormValue("finished")),
@@ -2621,6 +2662,19 @@ func (h *Handler) trackers(w http.ResponseWriter, r *http.Request, segments []st
 	logDate, err := h.formLocalDate(r.FormValue("log_date"))
 	if err != nil {
 		invalidDate(w, "log_date")
+		return
+	}
+	// The tracker on Today posts its rendered date. A separately dated
+	// request can still log an earlier day.
+	ref, _ := url.Parse(sameHostReferer(r, ""))
+	// Trailing slashes are the same page: "/today/" and "/" are both Today.
+	todayPage := ref != nil && ref.Path != "" && (strings.TrimRight(ref.Path, "/") == "" || strings.TrimRight(ref.Path, "/") == "/today")
+	if todayPage && logDate != h.Service.TodayString() {
+		if wantsJSON(r) {
+			http.Error(w, "The app day has changed. Refresh Today and try again.", http.StatusConflict)
+		} else {
+			http.Redirect(w, r, ref.String(), http.StatusSeeOther)
+		}
 		return
 	}
 	next, err := h.Service.Repo.ToggleTrackerLogByKey(segments[1], logDate)
@@ -3000,6 +3054,42 @@ func invalidDate(w http.ResponseWriter, field string) {
 	http.Error(w, field+" must be a valid YYYY-MM-DD date", http.StatusBadRequest)
 }
 
+// dateField is one stored date shown on an edit form: a label for the notice
+// and the stored text.
+type dateField struct{ Label, Value string }
+
+// badStoredDateBanner builds the warn notice for stored dates that are not real
+// days (GYST-213), or nil when every one is empty or valid. The stored text is
+// only ever placed in the banner message, which html/template escapes.
+func badStoredDateBanner(fields ...dateField) *UIBanner {
+	var parts []string
+	for _, f := range fields {
+		if validDueDate(f.Value) {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("The saved %s (%s) is not a real date. Pick a date, or leave it empty to clear it.", f.Label, f.Value))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return &UIBanner{State: UIState{Kind: "warn", Word: "Check date"}, Message: strings.Join(parts, " ")}
+}
+
+// formDatesOK checks the RAW posted value of each named date field: it must be
+// exactly empty or a real YYYY-MM-DD day. The check reads the value before any
+// TrimSpace, so a padded or whitespace-only value is refused here instead of
+// being trimmed into something that looks valid (GYST-213). The first bad field
+// is answered with 400 naming it, and the caller returns before any write.
+func formDatesOK(w http.ResponseWriter, r *http.Request, fields ...string) bool {
+	for _, field := range fields {
+		if !validDueDate(r.FormValue(field)) {
+			invalidDate(w, field)
+			return false
+		}
+	}
+	return true
+}
+
 // validDueDate reports whether a task due date is empty or a canonical date.
 func validDueDate(value string) bool {
 	if value == "" {
@@ -3096,6 +3186,13 @@ func greeting(hour int) string {
 	default:
 		return "Good Evening, Jay"
 	}
+}
+
+// redirectToToday is where every refused stale-day save goes (GYST-209 c8: the
+// page reloads to today). return_to and Referer name the stale page, so
+// honouring them would show the same out-of-date day again.
+func redirectToToday(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/today", http.StatusSeeOther)
 }
 
 // redirectBack sends the user back to the page they came from, using only the
