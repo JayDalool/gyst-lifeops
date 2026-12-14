@@ -280,6 +280,8 @@ type healthCoachData struct {
 	Question   string
 	Error      string
 	Prompts    []string
+	// SpendWarning is the AI spending warning from US$15.00, or "".
+	SpendWarning string
 }
 
 var coachPrompts = []string{
@@ -297,7 +299,7 @@ func (h *Handler) renderCoach(w http.ResponseWriter, status int, question, errTe
 	if !ok {
 		return
 	}
-	data := healthCoachData{HealthData: base, Configured: coachProvider != nil, Question: question, Error: errText, Prompts: coachPrompts}
+	data := healthCoachData{HealthData: base, Configured: coachProvider != nil, Question: question, Error: errText, Prompts: coachPrompts, SpendWarning: h.coachSpendWarning(context.Background())}
 	msgs, err := h.Service.Repo.ListCoachMessages(coachShownTurns)
 	if err != nil {
 		serverError(w, err)

@@ -143,6 +143,8 @@ func New(cfg Config) (*App, error) {
 	webHandler.Auth = services.AuthConfig{PasswordHash: cfg.PasswordHash}
 	webHandler.AuthDisabled = cfg.AuthDisabled
 	webHandler.Meter = spendMeter
+	webHandler.Ledger = spendLedger
+	webHandler.AIEnvChatModel, webHandler.AIEnvPhotoModel = cfg.HealthAI.Model, cfg.HealthAI.VisionModel
 	webHandler.Coach = healthCoachProvider(cfg.HealthAI, spendMeter)
 	// The environment wins over Settings (GYST-169): when it names a provider
 	// or holds a provider key, saved settings are ignored and the form is off.

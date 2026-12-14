@@ -36,6 +36,8 @@ type aiSettingsData struct {
 type aiForm struct {
 	Provider, ChatModel, PhotoModel string
 	Notice, Error                   string
+	// SpendNotice and SpendError belong to the AI spending card.
+	SpendNotice, SpendError string
 }
 
 // aiNotice maps the ?ai= redirect marker to fixed text; anything else is "".
@@ -102,10 +104,11 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 		view.Provider, view.ChatModel, view.PhotoModel = form.Provider, form.ChatModel, form.PhotoModel
 	}
 	ai := aiSettingsData{EnvManaged: h.AIEnvManaged, AISettingsView: view, Notice: form.Notice, Error: form.Error}
+	spend := h.spendCard(r.Context(), ai, form.SpendNotice, form.SpendError)
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai})
+	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend})
 }
 
 // aiAudit writes one settings.ai_key.* row. It has no detail, and a failure
