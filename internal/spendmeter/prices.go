@@ -29,18 +29,24 @@ const (
 // Price is micro-USD per million tokens: $15 per MTok is 15_000_000.
 // One token then costs Price/1e6 micro-USD.
 //
-// UNVERIFIED: these two rows are placeholders that keep the bound testable.
-// They must be checked against Anthropic's pricing page before the ledger
-// goes live (A2). Unknown models are refused (ErrNoPrice), so a missing row
-// fails closed.
+// Every row is copied from a published page on the date given in its source
+// comment. A model with no row is refused (ErrNoPrice), so a model that is not
+// priced here fails closed rather than going out unmetered.
 type Price struct {
 	InPerMTok  int64
 	OutPerMTok int64
 }
 
 var prices = map[string]Price{
-	"claude-opus-5-5": {InPerMTok: 15_000_000, OutPerMTok: 75_000_000},
-	"claude-sonnet-5": {InPerMTok: 3_000_000, OutPerMTok: 15_000_000},
+	// Anthropic, base input and output, https://platform.claude.com/docs/en/about-claude/pricing
+	// checked 2026-12-13. Cache writes are bounded at the 1h rate (2x input).
+	"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
+	"claude-sonnet-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+	// OpenAI, standard text tier, short context (<=272K input),
+	// https://developers.openai.com/api/docs/pricing checked 2026-12-13.
+	// Cached input is priced at the full input rate here, which errs high.
+	"gpt-5.6-sol": {InPerMTok: 5_000_000, OutPerMTok: 30_000_000},
+	"gpt-6.1-sol": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
 }
 
 // fallbackModel is the named fallback priced in when a request carries a
@@ -132,6 +138,13 @@ func countImages(v any) (count, b64 int64) {
 					count++
 					b64 += int64(len(data))
 				}
+			}
+		}
+		// OpenAI photo blocks carry the image as a data URL in image_url.
+		if t["type"] == "input_image" {
+			if url, ok := t["image_url"].(string); ok {
+				count++
+				b64 += int64(len(url))
 			}
 		}
 		for _, child := range t {

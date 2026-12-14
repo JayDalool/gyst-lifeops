@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"lifeops-tracker/internal/spendmeter"
 	"strings"
 )
 
@@ -44,6 +45,7 @@ func (o *OpenAI) AnalyzeFoodPhoto(ctx context.Context, jpeg []byte) (FoodPhotoRe
 	if len(jpeg) == 0 || len(jpeg) > maxPhotoBytes {
 		return FoodPhotoResult{}, ErrUnavailable
 	}
+	ctx = spendmeter.WithLabel(ctx, photoLabel)
 	dataURL := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
 	body := map[string]any{
 		"model":        o.photoModel(),

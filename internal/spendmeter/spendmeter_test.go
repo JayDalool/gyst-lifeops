@@ -90,7 +90,7 @@ func TestBoundMatchesFormula(t *testing.T) {
 	}
 	// inTokens = body bytes + 2048 margin; input priced at 2x; output at max_tokens; +10% geo.
 	in := int64(len(body)) + fixedMarginTokens
-	cost := ceilDiv(in*2*3_000_000, 1_000_000) + ceilDiv(100*15_000_000, 1_000_000)
+	cost := ceilDiv(in*2*2_000_000, 1_000_000) + ceilDiv(100*10_000_000, 1_000_000)
 	want := ceilDiv(cost*11, 10)
 	if got != want {
 		t.Fatalf("Bound = %d, want %d", got, want)
@@ -160,7 +160,7 @@ func TestConcurrentReservationsNeverCrossTheLine(t *testing.T) {
 	database, l, _ := newFixture(t)
 	seed(t, database, fixedNow.Add(-time.Hour), "settled", usd(19.90))
 
-	amount, err := Bound(smallBody("claude-sonnet-5", 1))
+	amount, err := Bound(smallBody("claude-sonnet-5", 4000))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestTenConcurrentRequestsAtNineteenNinetyStayUnderTwenty(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
-				http.MethodPost, srv.URL+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 1)))
+				http.MethodPost, srv.URL+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 4000)))
 			resp, err := client.Do(req)
 			if err == nil {
 				resp.Body.Close()
@@ -488,5 +488,42 @@ func TestUnwiredRefusesEverySend(t *testing.T) {
 		http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
 	if _, err := Unwired.RoundTrip(req); !errors.Is(err, ErrNotWired) {
 		t.Fatalf("err = %v, want ErrNotWired", err)
+	}
+}
+
+// The price rows are copied from the published pages (checked 2026-12-13);
+// a change here must come with a new check of those pages.
+func TestPriceRowsAreTheVerifiedOnes(t *testing.T) {
+	want := map[string]Price{
+		"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
+		"claude-sonnet-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+		"gpt-5.6-sol":     {InPerMTok: 5_000_000, OutPerMTok: 30_000_000},
+		"gpt-6.1-sol":     {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+	}
+	if len(prices) != len(want) {
+		t.Fatalf("%d price rows, want %d", len(prices), len(want))
+	}
+	for model, p := range want {
+		if prices[model] != p {
+			t.Errorf("%s: %+v, want %+v", model, prices[model], p)
+		}
+	}
+}
+
+// An OpenAI photo sends its image as a data URL. The image bytes leave the
+// input cap (they are counted per image instead), so a normal-sized photo is
+// not refused as too large.
+func TestOpenAIPhotoDataURLLeavesTheInputCap(t *testing.T) {
+	data := strings.Repeat("A", 300_000)
+	body := []byte(fmt.Sprintf(`{"model":"gpt-6.1-sol","max_output_tokens":4000,"input":[{"role":"user","content":[{"type":"input_text","text":"hi"},{"type":"input_image","image_url":"data:image/jpeg;base64,%s","detail":"high"}]}]}`, data))
+	s, err := shapeOf(body)
+	if err != nil {
+		t.Fatalf("shapeOf: %v", err)
+	}
+	if s.images != 1 {
+		t.Fatalf("images %d, want 1", s.images)
+	}
+	if _, err := Bound(body); err != nil {
+		t.Fatalf("Bound: %v", err)
 	}
 }

@@ -99,6 +99,7 @@ type openAIItem struct {
 
 func (o *OpenAI) Respond(ctx context.Context, req Request) (Response, error) {
 	var out Response
+	ctx = spendmeter.WithLabel(ctx, coachLabel)
 	tools := make([]openAITool, 0, len(req.Tools))
 	byName := map[string]Tool{}
 	for _, t := range req.Tools {
@@ -216,6 +217,9 @@ func (o *OpenAI) post(ctx context.Context, body map[string]any) (openAIResponse,
 	httpReq.Header.Set("Content-Type", "application/json")
 	res, err := o.client.Do(httpReq)
 	if err != nil {
+		if s := spendRefusal(err); s != nil {
+			return openAIResponse{}, s
+		}
 		return openAIResponse{}, ErrUnavailable
 	}
 	defer res.Body.Close()

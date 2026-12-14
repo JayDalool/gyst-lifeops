@@ -24,8 +24,9 @@ import (
 // can change it, and only to a loopback address.
 var anthropicBaseURL = "https://api.anthropic.com/"
 
-// DefaultAnthropicModel is used when HEALTH_AI_MODEL is unset.
-const DefaultAnthropicModel = "claude-opus-5-5"
+// DefaultAnthropicModel is used when HEALTH_AI_MODEL is unset. Sonnet is the
+// everyday model (GYST-199 c6); Opus runs only when Jay names it in Settings.
+const DefaultAnthropicModel = "claude-sonnet-5"
 
 // maxSteps bounds the tool loop: a handful of reads, then an answer.
 const maxSteps = 6
@@ -102,6 +103,7 @@ func (a *Anthropic) Name() string { return "anthropic" }
 
 func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) {
 	var out Response
+	ctx = spendmeter.WithLabel(ctx, coachLabel)
 	tools := make([]anthropic.BetaToolUnionParam, 0, len(req.Tools))
 	byName := map[string]Tool{}
 	for _, t := range req.Tools {
@@ -267,6 +269,9 @@ func noRetryOnCredit(req *http.Request, next option.MiddlewareNext) (*http.Respo
 // mapAnthropicError keeps vendor detail (which may echo request content) out
 // of the page and the logs.
 func mapAnthropicError(err error) error {
+	if s := spendRefusal(err); s != nil {
+		return s
+	}
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
 		if known := creditFailure(apiErr.StatusCode, []byte(apiErr.RawJSON())); known != nil {

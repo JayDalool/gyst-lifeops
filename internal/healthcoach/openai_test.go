@@ -229,7 +229,8 @@ func TestOpenAIDoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 	}))
 	defer first.Close()
-	o := NewOpenAI("test-only-key", "", nil)
+	// Redirect rules are under test here, not the spend guard: a plain transport.
+	o := NewOpenAI("test-only-key", "", http.DefaultTransport)
 	o.baseURL = first.URL + "/v1"
 	if _, err := o.Respond(context.Background(), oaiReq()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err %v", err)
@@ -244,7 +245,8 @@ func TestOpenAIRedirect301Refused(t *testing.T) {
 		http.Redirect(w, r, "http://attacker.invalid/", http.StatusMovedPermanently)
 	}))
 	defer first.Close()
-	o := NewOpenAI("test-only-key", "", nil)
+	// Redirect rules are under test here, not the spend guard: a plain transport.
+	o := NewOpenAI("test-only-key", "", http.DefaultTransport)
 	o.baseURL = first.URL + "/v1"
 	if _, err := o.Respond(context.Background(), oaiReq()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err %v", err)

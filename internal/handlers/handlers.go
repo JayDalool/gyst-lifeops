@@ -60,6 +60,9 @@ type Handler struct {
 	// Coach answers Health questions (Issue #64). Nil means no AI provider is
 	// configured: the Coach page shows that state and the rest of Health works.
 	Coach healthcoach.Provider
+	// Meter is the spend-guarded transport every dynamic AI provider sends
+	// through (GYST-199). Nil means spendmeter.Unwired, which refuses every call.
+	Meter http.RoundTripper
 	// AIEnvManaged is true when the server environment configures the AI
 	// provider (HEALTH_AI_PROVIDER or a provider key). The environment then
 	// takes precedence: the Settings form is disabled and saved settings are

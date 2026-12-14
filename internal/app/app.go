@@ -72,6 +72,17 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 
+	// The AI spend meter (GYST-199): every AI send reserves and settles one
+	// ledger row here. Stale reservations are expired once at startup; a
+	// failure is logged and never stops the app.
+	spendClock := clock.System()
+	spendClock.Loc = location
+	spendLedger := spendmeter.NewLedger(database, spendClock)
+	if err := spendLedger.ExpireStale(context.Background()); err != nil {
+		log.Printf("spend ledger: expire stale reservations at startup failed: %v", err)
+	}
+	spendMeter := &spendmeter.Meter{Ledger: spendLedger}
+
 	repo := repository.New(database)
 	// Group projects that have no roadmap into the dashboard roadmap once, here,
 	// so GET requests never have to (GYST-VN-028). Idempotent.
@@ -131,7 +142,8 @@ func New(cfg Config) (*App, error) {
 	webHandler.N8NURL = cfg.N8NURL
 	webHandler.Auth = services.AuthConfig{PasswordHash: cfg.PasswordHash}
 	webHandler.AuthDisabled = cfg.AuthDisabled
-	webHandler.Coach = healthCoachProvider(cfg.HealthAI)
+	webHandler.Meter = spendMeter
+	webHandler.Coach = healthCoachProvider(cfg.HealthAI, spendMeter)
 	// The environment wins over Settings (GYST-169): when it names a provider
 	// or holds a provider key, saved settings are ignored and the form is off.
 	webHandler.AIEnvManaged = cfg.HealthAI.EnvManaged()
@@ -189,18 +201,18 @@ type HealthAIConfig = config.HealthAI
 
 // healthCoachProvider returns nil (Coach disabled) unless a supported provider
 // and its key are both set. Each provider only ever uses its own key.
-func healthCoachProvider(c HealthAIConfig) healthcoach.Provider {
+func healthCoachProvider(c HealthAIConfig, meter http.RoundTripper) healthcoach.Provider {
 	switch strings.ToLower(strings.TrimSpace(c.Provider)) {
 	case "anthropic":
 		if c.AnthropicKey != "" {
 			log.Printf("Health Coach: provider anthropic enabled")
-			return healthcoach.NewAnthropic(c.AnthropicKey, c.Model, spendmeter.Unwired).WithPhotoModel(c.VisionModel)
+			return healthcoach.NewAnthropic(c.AnthropicKey, c.Model, meter).WithPhotoModel(c.VisionModel)
 		}
 		log.Printf("Health Coach: disabled (ANTHROPIC_API_KEY not set)")
 	case "openai":
 		if c.OpenAIKey != "" {
 			log.Printf("Health Coach: provider openai enabled")
-			return healthcoach.NewOpenAI(c.OpenAIKey, c.Model, spendmeter.Unwired).WithVisionModel(c.VisionModel)
+			return healthcoach.NewOpenAI(c.OpenAIKey, c.Model, meter).WithVisionModel(c.VisionModel)
 		}
 		log.Printf("Health Coach: disabled (OPENAI_API_KEY not set)")
 	case "":

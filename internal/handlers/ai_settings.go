@@ -56,6 +56,10 @@ func (h *Handler) coach() healthcoach.Provider {
 	if h.Coach != nil || h.AIEnvManaged || h.Service == nil {
 		return h.Coach
 	}
+	meter := h.Meter
+	if meter == nil {
+		meter = spendmeter.Unwired
+	}
 	cfg, ok := h.Service.AIEffective()
 	if !ok {
 		return nil
@@ -68,9 +72,9 @@ func (h *Handler) coach() healthcoach.Provider {
 	var built healthcoach.Provider
 	switch cfg.Provider {
 	case services.AIProviderAnthropic:
-		built = healthcoach.NewAnthropic(cfg.Key, cfg.ChatModel, spendmeter.Unwired).WithPhotoModel(cfg.PhotoModel)
+		built = healthcoach.NewAnthropic(cfg.Key, cfg.ChatModel, meter).WithPhotoModel(cfg.PhotoModel)
 	case services.AIProviderOpenAI:
-		built = healthcoach.NewOpenAI(cfg.Key, cfg.ChatModel, spendmeter.Unwired).WithVisionModel(cfg.PhotoModel)
+		built = healthcoach.NewOpenAI(cfg.Key, cfg.ChatModel, meter).WithVisionModel(cfg.PhotoModel)
 	default:
 		return nil
 	}

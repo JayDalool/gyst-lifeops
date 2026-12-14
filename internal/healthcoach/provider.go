@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // Message is one visible turn of the conversation.
@@ -65,7 +67,45 @@ var (
 	// page replaces any 503 with "set up yet".
 	ErrCreditExhausted = errors.New("The AI credit has run out. Add credit in the Anthropic Console, or switch provider in Settings.")
 	ErrSpendLimit      = errors.New("The monthly AI spend limit is reached. Raise it in the Anthropic Console, or switch provider in Settings.")
+	// Spend-guard refusals (GYST-199). Nothing was sent when one of these shows.
+	ErrSpendPaused         = errors.New("AI is paused until an unclear charge is checked in Settings. Nothing was sent.")
+	ErrSpendOperatingLimit = errors.New("This month's AI spend target is reached, so this request was not sent. Essential alerts still work.")
+	ErrSpendHardCap        = errors.New("The monthly AI limit is reached, so AI is off until next month. Nothing was sent.")
+	ErrSpendNoPrice        = errors.New("The chosen AI model has no verified price, so it was not sent. Choose another model in Settings.")
+	ErrSpendTooLarge       = errors.New("This is too large to send to AI. Shorten the question or use a smaller photo.")
+	ErrSpendRefused        = errors.New("This AI request was refused by the spend guard, so nothing was sent.")
 )
+
+// SpendRefusals are the user-facing sentences for every spend-guard refusal.
+// Handlers list them next to the provider errors so the page shows a sentence.
+var SpendRefusals = []error{ErrSpendPaused, ErrSpendOperatingLimit, ErrSpendHardCap, ErrSpendNoPrice, ErrSpendTooLarge, ErrSpendRefused}
+
+// Labels the adapters put on every call so the spend ledger can say what it
+// paid for. Coach chat and meal photos are both normal-class spending.
+var (
+	coachLabel = spendmeter.Label{Agent: "coach", Task: "chat", Class: spendmeter.ClassNormal}
+	photoLabel = spendmeter.Label{Agent: "camera", Task: "meal_photo", Class: spendmeter.ClassNormal}
+)
+
+// spendRefusal maps a spend-guard refusal to its user sentence, or nil when
+// err is not one. Provider failures keep their existing mapping.
+func spendRefusal(err error) error {
+	switch {
+	case errors.Is(err, spendmeter.ErrPaused):
+		return ErrSpendPaused
+	case errors.Is(err, spendmeter.ErrOperatingLimit):
+		return ErrSpendOperatingLimit
+	case errors.Is(err, spendmeter.ErrHardCap):
+		return ErrSpendHardCap
+	case errors.Is(err, spendmeter.ErrNoPrice):
+		return ErrSpendNoPrice
+	case errors.Is(err, spendmeter.ErrTooLarge):
+		return ErrSpendTooLarge
+	case errors.Is(err, spendmeter.ErrNotWired), errors.Is(err, spendmeter.ErrNoLabel), errors.Is(err, spendmeter.ErrNotRecognised):
+		return ErrSpendRefused
+	}
+	return nil
+}
 
 // Destinations is the navigation allowlist. The model may only name one of
 // these keys; the server maps it to a route. Model-written URLs are never used.
