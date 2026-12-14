@@ -282,7 +282,7 @@ var tokenPrefixRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:` + strings.Join(
 }, "|") + `)`)
 
 var (
-	jsonEscapes = strings.NewReplacer(`<`, "<", `>`, ">", `&`, "&")
+	jsonEscapes = strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&")
 	msgIDRe     = regexp.MustCompile(`<[^<>\s]*@[^<>\s]*>`)
 	urlRe       = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]*|\bwww\.[^\s"'<>]*`)
 	emailRe     = regexp.MustCompile("[A-Za-z0-9._%+/=!#$&'*?^`{|}~-]+@[A-Za-z0-9.-]+")
