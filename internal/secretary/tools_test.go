@@ -788,3 +788,145 @@ func TestHevyToolsCleanNamesAnyShape(t *testing.T) {
 		}
 	}
 }
+
+// ---- the guard (Issue #242) ------------------------------------------------------------
+
+// c9/c11 (point 2): a number at the end of one row and a keyword at the start of
+// the next are two rows, not one text.
+func TestRowCheckCrossRowNoHit(t *testing.T) {
+	e := secretarytest.New(t)
+	h := namedHealth{foods: []string{"Reference 482913", "verification code"}}
+	cat := namedCatalogue(t, e, h)
+	// What the model would read if rows were glued together hits.
+	flat, _ := json.Marshal(h.foodsRows())
+	if !secretary.Guard(string(flat)) {
+		t.Fatalf("the fixture must hit as one text, or the test proves nothing: %s", flat)
+	}
+	ctx, cancel := secretary.WithGate(context.Background())
+	defer cancel(nil)
+	out, err := toolOf(t, cat, "get_food_products").Run(ctx, json.RawMessage(`{}`))
+	if err != nil || ctx.Err() != nil {
+		t.Fatalf("a row hit across rows: %v %v", err, context.Cause(ctx))
+	}
+	m := asMap(t, out)
+	if _, has := m["hidden_sensitive"]; has || !strings.Contains(out, "Reference 482913") || !strings.Contains(out, "verification code") {
+		t.Errorf("neither row may be hidden: %s", out)
+	}
+}
+
+func (h namedHealth) foodsRows() []any {
+	v, _ := h.FoodProducts()
+	return v.(map[string]any)["foods"].([]any)
+}
+
+// c9: for every kind planted in a task title, project name, course block title
+// and food name, the encoded result lacks the text and counts it as hidden.
+func TestToolsHideSensitivePerItem(t *testing.T) {
+	for _, kind := range kindOrder {
+		text := planted()[kind]
+		t.Run(kind, func(t *testing.T) {
+			e := secretarytest.New(t)
+			addTask(t, e, text, secretarytest.Today, "")
+			addTask(t, e, "Buy milk", secretarytest.Today, "")
+			addProject(t, e, text)
+			addProject(t, e, "Garden shed")
+			addCourseBlock(t, e, "Pottery", text)
+			cat := namedCatalogue(t, e, namedHealth{foods: []string{text}})
+			for tool, ordinary := range map[string]string{"list_tasks": "Buy milk", "list_projects": "Garden shed", "get_courses": "", "get_food_products": "Rolled oats"} {
+				out, err := secretarytest.Run(t, cat, tool, `{}`)
+				if err != nil {
+					t.Fatalf("%s: %v", tool, err)
+				}
+				if strings.Contains(out, text) {
+					t.Errorf("%s still holds the %s fixture: %s", tool, kind, out)
+				}
+				if got := asMap(t, out)["hidden_sensitive"]; got != float64(1) {
+					t.Errorf("%s: hidden_sensitive = %v, want 1: %s", tool, got, out)
+				}
+				if ordinary != "" && !strings.Contains(out, ordinary) {
+					t.Errorf("%s lost its ordinary row: %s", tool, out)
+				}
+			}
+		})
+	}
+}
+
+// c9 (point 3): Clean caps a field and can cut a key in two, so the raw text is
+// checked first.
+func TestRawTitleCheckedBeforeCap(t *testing.T) {
+	key := "sk_test_" + mixedRun(77, 24)
+	e := secretarytest.New(t)
+	long := func(filler int) string { return strings.Repeat("a", filler) + " " + key }
+	addTask(t, e, long(99), secretarytest.Today, "")
+	addProject(t, e, long(70))
+	addCourseBlock(t, e, long(70), "Wheel basics")
+	e.SeedHevy(e.Svc.Now().Add(-5 * time.Minute))
+	cat := namedCatalogue(t, e, namedHealth{exercises: []string{long(70)}})
+	// The cap leaves only the start of the key, which no rule would match.
+	if cut, _ := secretary.Clean(long(99), secretary.TaskTitleCap); secretary.Guard(cut) {
+		t.Fatalf("the cut title must not hit by itself, or the test proves nothing: %q", cut)
+	}
+	for _, tool := range []string{"list_tasks", "list_projects", "get_courses", "get_recent_workouts"} {
+		out, err := secretarytest.Run(t, cat, tool, `{}`)
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		if strings.Contains(out, "sk_test_") || asMap(t, out)["hidden_sensitive"] != float64(1) {
+			t.Errorf("%s did not hide the long title: %s", tool, out)
+		}
+	}
+	// A brief task title and a brief workout title.
+	_, m := build(t, briefCatalogue(t, e, secretarytest.FakeHealth{}, nil), "today")
+	if got := m["tasks"].(map[string]any)["hidden_sensitive"]; got != float64(1) {
+		t.Errorf("the brief did not hide the long task title: %v", m["tasks"])
+	}
+}
+
+// c9/c11 (point 2): a hit hides its own row only. The others stay and the turn
+// goes on: the counting provider receives its next request.
+func TestRowCheckHidesOnlyThatRow(t *testing.T) {
+	e := secretarytest.New(t)
+	addTask(t, e, "Set up 2FA", secretarytest.Today, "")
+	addTask(t, e, "Buy milk", secretarytest.Today, "")
+	addTask(t, e, "Your sign-in code is 482913", secretarytest.Today, "")
+	cat := catalogue(t, e)
+	ctx, cancel := secretary.WithGate(context.Background())
+	defer cancel(nil)
+	p := &countingProvider{}
+	if err := p.respond(ctx, healthcoach.Request{System: "rules", Tools: cat.Tools()}, []toolCall{{"list_tasks", `{}`}}); err != nil {
+		t.Fatalf("the turn was stopped: %v", context.Cause(ctx))
+	}
+	if p.count() != 2 {
+		t.Fatalf("the provider must receive the next request, got %d", p.count())
+	}
+	out, err := toolOf(t, cat, "list_tasks").Run(ctx, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := asMap(t, out)
+	if m["hidden_sensitive"] != float64(1) || len(titles(m, "tasks", "title")) != 2 || strings.Contains(out, "482913") {
+		t.Errorf("only the sign-in row is hidden: %s", out)
+	}
+	if got := strings.Join(titles(m, "tasks", "title"), "|"); !strings.Contains(got, "Set up 2FA") || !strings.Contains(got, "Buy milk") {
+		t.Errorf("the other two rows must stay: %s", got)
+	}
+}
+
+// Decision pin: a passport task with a reminder time matches c7 in its own row
+// (a digit within 40 characters), fails closed and costs that one row.
+func TestPassportReminderRowHidden(t *testing.T) {
+	e := secretarytest.New(t)
+	addTask(t, e, "Renew passport", secretarytest.Today, "09:00")
+	addTask(t, e, "Buy milk", secretarytest.Today, "")
+	cat := catalogue(t, e)
+	ctx, cancel := secretary.WithGate(context.Background())
+	defer cancel(nil)
+	out, err := toolOf(t, cat, "list_tasks").Run(ctx, json.RawMessage(`{}`))
+	if err != nil || ctx.Err() != nil {
+		t.Fatalf("the turn must go on: %v %v", err, context.Cause(ctx))
+	}
+	m := asMap(t, out)
+	if m["hidden_sensitive"] != float64(1) || strings.Contains(out, "passport") || !strings.Contains(out, "Buy milk") {
+		t.Errorf("the reminder row must be hidden and nothing else: %s", out)
+	}
+}
