@@ -61,17 +61,28 @@ func newFixture(t *testing.T) (*sql.DB, *Ledger, *fakeClock) {
 	return database, NewLedger(database, c), fc
 }
 
-// seed inserts one already-settled row worth usd dollars this month.
+// seed inserts one row worth micro micro-USD in the given state. A row starts
+// reserved, as the ledger's triggers require, then moves to its state the way
+// a settlement would.
 func seed(t *testing.T, database *sql.DB, at time.Time, state string, micro int64) {
 	t.Helper()
+	res, err := database.Exec(`INSERT INTO ai_spend_ledger
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?)`,
+		micro, clock.FormatInstant(at))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state == "reserved" {
+		return
+	}
+	id, _ := res.LastInsertId()
 	settled := any(nil)
 	if state == "settled" {
 		settled = micro
 	}
-	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, settled_micro, price_date, price_rev, created_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', ?, ?, ?, '2026-12-13', 1, ?)`,
-		state, micro, settled, clock.FormatInstant(at)); err != nil {
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET state = ?, settled_micro = ?, settled_at = ? WHERE id = ?`,
+		state, settled, clock.FormatInstant(at), id); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -517,15 +528,7 @@ func probeReservation() reservation {
 }
 
 // seedUnclear inserts one unclear row that settled at the given instant.
-func seedUnclear(t *testing.T, database *sql.DB, at time.Time) {
-	t.Helper()
-	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, settled_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'unclear', 1, '2026-12-13', 1, ?, ?)`,
-		clock.FormatInstant(at), clock.FormatInstant(at)); err != nil {
-		t.Fatal(err)
-	}
-}
+func seedUnclear(t *testing.T, database *sql.DB, at time.Time) { seed(t, database, at, "unclear", 1) }
 
 // One or two unclear rows in a row do not pause anything.
 func TestFewUnclearRowsDoNotPause(t *testing.T) {
@@ -595,7 +598,7 @@ func TestBreakerSurvivesRestartAndEndsOnGoodOrCorrectedRow(t *testing.T) {
 		t.Fatalf("after correction: err = %v, want nil", err)
 	}
 	// A settled row after three unclear rows also ends the run.
-	database.Exec(`UPDATE ai_spend_ledger SET state = 'settled', settled_micro = 1 WHERE id = (SELECT MAX(id) FROM ai_spend_ledger)`)
+	seed(t, database, fixedNow, "settled", 1)
 	if _, err := l.reserve(ctx, probeReservation()); err != nil {
 		t.Fatalf("after a good row: err = %v, want nil", err)
 	}
@@ -933,5 +936,57 @@ func TestRowStoresPriceDateAndRev(t *testing.T) {
 	}
 	if date != PriceDate || rev != PriceRev {
 		t.Fatalf("stored %s rev %d, want %s rev %d", date, rev, PriceDate, PriceRev)
+	}
+}
+
+// The ledger is append-only: these changes are refused by the table's triggers,
+// and a settle, a late settle and a correction are accepted.
+func TestLedgerTriggersRefuseRewrites(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	refuse := func(name, stmt string, args ...any) {
+		t.Helper()
+		if _, err := database.Exec(stmt, args...); err == nil {
+			t.Errorf("%s: expected the trigger to refuse", name)
+		}
+	}
+	ins := `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at) VALUES ('a','t','anthropic','claude-sonnet-5','normal', ?, 100, '2026-12-13', 1, ?)`
+	at := clock.FormatInstant(fixedNow)
+	refuse("insert as settled", ins, "settled", at)
+	refuse("insert as unclear", ins, "unclear", at)
+	seed(t, database, fixedNow, "settled", 100)  // id 1
+	seed(t, database, fixedNow, "unclear", 100)  // id 2
+	seed(t, database, fixedNow, "released", 0)   // id 3
+	seed(t, database, fixedNow, "expired", 100)  // id 4
+	seed(t, database, fixedNow, "reserved", 100) // id 5
+	refuse("OR REPLACE", `INSERT OR REPLACE INTO ai_spend_ledger (id, agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at) VALUES (5,'a','t','anthropic','claude-sonnet-5','normal','reserved',1,'2026-12-13',1,?)`, at)
+	refuse("delete", `DELETE FROM ai_spend_ledger WHERE id = 5`)
+	refuse("identity change", `UPDATE ai_spend_ledger SET reserved_micro = 1 WHERE id = 5`)
+	refuse("price stamp change", `UPDATE ai_spend_ledger SET price_rev = 2 WHERE id = 5`)
+	refuse("change a settled row", `UPDATE ai_spend_ledger SET settled_micro = 1 WHERE id = 1`)
+	refuse("correct a settled row", `UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 1`)
+	refuse("change a released row", `UPDATE ai_spend_ledger SET state = 'settled' WHERE id = 3`)
+	refuse("rewrite an unclear row", `UPDATE ai_spend_ledger SET settled_micro = 5 WHERE id = 2`)
+	refuse("unclear back to settled", `UPDATE ai_spend_ledger SET state = 'settled', settled_micro = 5 WHERE id = 2`)
+	refuse("correct a reserved row", `UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 5`)
+	refuse("correct upwards", `UPDATE ai_spend_ledger SET corrected_micro = 101 WHERE id = 2`)
+	refuse("expired back to reserved", `UPDATE ai_spend_ledger SET state = 'reserved' WHERE id = 4`)
+
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 40 WHERE id = 2`); err != nil {
+		t.Fatalf("correct an unclear row: %v", err)
+	}
+	refuse("second correction", `UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 2`)
+	refuse("settle a corrected row", `UPDATE ai_spend_ledger SET state = 'settled' WHERE id = 2`)
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 4`); err != nil {
+		t.Fatalf("correct an expired row: %v", err)
+	}
+	// A normal settle and a late settle (expired row, no correction) still work.
+	if err := l.settle(ctx, 5, "settled", func() *int64 { v := int64(7); return &v }(), 1, 1); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	var state string
+	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE id = 5`).Scan(&state)
+	if state != "settled" {
+		t.Fatalf("row 5 state %q after settle", state)
 	}
 }
