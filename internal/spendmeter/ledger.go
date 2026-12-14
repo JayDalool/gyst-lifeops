@@ -60,13 +60,22 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 	}
 	defer conn.Close()
 
+	// A cancel can land after the driver has taken the write lock but before it
+	// reports BEGIN as done, so a failed BEGIN is rolled back too. The rollback
+	// runs on its own timeout, which the caller's cancel cannot end.
+	rollback := func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+		defer cancel()
+		conn.ExecContext(rctx, "ROLLBACK")
+	}
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		rollback()
 		return 0, err
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+			rollback()
 		}
 	}()
 

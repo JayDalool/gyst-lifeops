@@ -843,3 +843,38 @@ func TestUnreadableLedgerRefusesAndSendsNothing(t *testing.T) {
 		t.Fatalf("%d sends with an unreadable ledger", sent)
 	}
 }
+
+// A reservation cancelled at any point (before, during or after BEGIN and
+// COMMIT) never leaves the write lock held: a second connection writes at once
+// after every round.
+func TestCancelledReservationNeverHoldsTheWriteLock(t *testing.T) {
+	database, l, _ := newFixture(t)
+	if _, err := database.Exec(`PRAGMA busy_timeout = 300`); err != nil {
+		t.Log("busy_timeout:", err)
+	}
+	for round := 0; round < 200; round++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			l.reserve(ctx, reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5-5", class: ClassNormal, amount: 1})
+		}()
+		time.Sleep(time.Duration(round%20) * 25 * time.Microsecond)
+		cancel()
+		<-done
+
+		conn, err := database.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err = conn.ExecContext(context.Background(), "BEGIN IMMEDIATE")
+		if err == nil {
+			_, err = conn.ExecContext(context.Background(), "COMMIT")
+		}
+		conn.Close()
+		if err != nil || time.Since(start) > 250*time.Millisecond {
+			t.Fatalf("round %d: second writer waited %v, err %v: the write lock was left held", round, time.Since(start), err)
+		}
+	}
+}
