@@ -40,7 +40,11 @@ type Price struct {
 var prices = map[string]Price{
 	// Anthropic, base input and output, https://platform.claude.com/docs/en/about-claude/pricing
 	// checked 2026-12-13. Cache writes are bounded at the 1h rate (2x input).
-	"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
+	"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
+	// Cache reads are priced at 0.2 USD per MTok (0.1x the 2 USD input rate, the
+	// multiplier in usageCost), from the pricing page above checked 2026-12-13.
+	// The plan lists 0.10 for Sonnet 5.5, read from the same page on 2026-11-30.
+	// The higher figure is kept: it errs high, which is safe for a cap.
 	"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
 	"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
 	// OpenAI, standard text tier, short context (<=272K input),
