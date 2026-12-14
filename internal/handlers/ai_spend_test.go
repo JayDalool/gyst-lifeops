@@ -426,6 +426,7 @@ func TestCorrectionRefusals(t *testing.T) {
 		{"exponent", func() map[string][]string { return correctForm(held, "1e3", "billed_less", testPassword) }, http.StatusBadRequest, spendMsgAmount},
 		{"empty", func() map[string][]string { return correctForm(held, "", "billed_less", testPassword) }, http.StatusBadRequest, spendMsgAmount},
 		{"too many decimals", func() map[string][]string { return correctForm(held, "0.1234567", "billed_less", testPassword) }, http.StatusBadRequest, spendMsgAmount},
+		{"not billed with an amount", func() map[string][]string { return correctForm(held, "0.40", "not_billed", testPassword) }, http.StatusBadRequest, spendMsgNotBilled},
 		{"bad reason", func() map[string][]string { return correctForm(held, "0.40", "because", testPassword) }, http.StatusBadRequest, spendMsgReason},
 		{"bad row", func() map[string][]string {
 			v := correctForm(held, "0.40", "billed_less", testPassword)

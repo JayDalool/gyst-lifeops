@@ -22,6 +22,7 @@ const (
 	spendMsgCorrected    = "Correction saved. The held amount was lowered."
 	spendMsgPassword     = "Incorrect password. Nothing was changed."
 	spendMsgAmount       = "Enter the amount the Console shows in dollars, for example 1.25."
+	spendMsgNotBilled    = "If the Console billed nothing, enter 0. For a lower amount, choose the other option."
 	spendMsgReason       = "Choose what the Console showed."
 	spendMsgRefused      = "Nothing was changed. The amount is above what is held, or the row can no longer be corrected."
 	spendMsgAlready      = "Nothing was changed. This row was already corrected."
@@ -278,6 +279,10 @@ func (h *Handler) aiSpendCorrectPost(w http.ResponseWriter, r *http.Request) {
 		reason = spendmeter.ReasonBilledLess
 	default:
 		fail(http.StatusBadRequest, spendMsgReason)
+		return
+	}
+	if reason == spendmeter.ReasonNotBilled && micro != 0 {
+		fail(http.StatusBadRequest, spendMsgNotBilled)
 		return
 	}
 	if err := h.Ledger.Correct(r.Context(), rowID, micro, reason); err != nil {

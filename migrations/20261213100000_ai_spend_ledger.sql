@@ -8,7 +8,8 @@
 --
 -- Instants are written by the app through clock.FormatInstant: no SQL default.
 CREATE TABLE ai_spend_ledger (
-    id INTEGER PRIMARY KEY,
+    -- id > 0: a row with id -1 would sort below every insert and block them.
+    id INTEGER PRIMARY KEY CHECK (id > 0),
     agent TEXT NOT NULL CHECK (length(agent) BETWEEN 1 AND 40),
     task TEXT NOT NULL CHECK (length(task) BETWEEN 1 AND 40),
     provider TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai')),
@@ -21,8 +22,10 @@ CREATE TABLE ai_spend_ledger (
     price_date TEXT NOT NULL CHECK (length(price_date) = 10 AND price_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     price_rev INTEGER NOT NULL CHECK (price_rev >= 1),
     settled_micro INTEGER CHECK (settled_micro IS NULL OR settled_micro >= 0),
-    input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
-    output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    -- NULL when the reply gave no usable usage (unclear, released): 0 would
+    -- read as "nothing was used".
+    input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+    output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
     created_at TEXT NOT NULL CHECK (length(created_at) = 30),
     settled_at TEXT CHECK (settled_at IS NULL OR length(settled_at) = 30)
 );
@@ -50,6 +53,12 @@ CREATE TRIGGER ai_spend_ledger_no_reopen BEFORE UPDATE ON ai_spend_ledger
 WHEN OLD.state = 'expired' AND NEW.state = 'reserved'
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger reservation cannot reopen'); END;
 
+-- A row is released only from 'reserved': an expired row (its settle was late or
+-- lost) may become settled, unclear or held, never released.
+CREATE TRIGGER ai_spend_ledger_release_from_reserved BEFORE UPDATE ON ai_spend_ledger
+WHEN NEW.state = 'released' AND OLD.state <> 'reserved'
+BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger only a reserved row can be released'); END;
+
 CREATE TRIGGER ai_spend_ledger_identity BEFORE UPDATE ON ai_spend_ledger
 WHEN NEW.id IS NOT OLD.id OR NEW.agent IS NOT OLD.agent OR NEW.task IS NOT OLD.task
   OR NEW.provider IS NOT OLD.provider OR NEW.model IS NOT OLD.model OR NEW.class IS NOT OLD.class
@@ -64,7 +73,7 @@ BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger is append-only'); END;
 -- ledger row, written with its audit record in one transaction. It never changes
 -- or deletes a ledger row; counted spend reads the ledger and these rows.
 CREATE TABLE ai_spend_corrections (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY CHECK (id > 0),
     ledger_id INTEGER NOT NULL UNIQUE REFERENCES ai_spend_ledger(id),
     corrected_micro INTEGER NOT NULL CHECK (typeof(corrected_micro) = 'integer' AND corrected_micro >= 0),
     reason TEXT NOT NULL CHECK (reason IN ('console_not_billed', 'console_billed_less')),
@@ -72,9 +81,11 @@ CREATE TABLE ai_spend_corrections (
 );
 
 -- Only a held row (unclear, expired or held), only downwards (never above what was
--- held), once. A settled, released or reserved row cannot be corrected.
+-- held), once. A settled, released or reserved row cannot be corrected. "The
+-- Console billed nothing" means exactly 0.
 CREATE TRIGGER ai_spend_corrections_insert BEFORE INSERT ON ai_spend_corrections
-WHEN EXISTS (SELECT 1 FROM ai_spend_corrections WHERE id = NEW.id OR ledger_id = NEW.ledger_id)
+WHEN (NEW.reason = 'console_not_billed' AND NEW.corrected_micro <> 0)
+  OR EXISTS (SELECT 1 FROM ai_spend_corrections WHERE id = NEW.id OR ledger_id = NEW.ledger_id)
   OR NOT EXISTS (SELECT 1 FROM ai_spend_ledger WHERE id = NEW.ledger_id
                  AND state IN ('unclear', 'expired', 'held') AND NEW.corrected_micro <= reserved_micro)
 BEGIN SELECT RAISE(ABORT, 'correction refused'); END;

@@ -48,7 +48,8 @@ func (l *Ledger) Correct(ctx context.Context, rowID, corrected int64, reason str
 }
 
 func (l *Ledger) correct(ctx context.Context, rowID, corrected int64, reason string, audit auditInsert) error {
-	if corrected < 0 || (reason != ReasonNotBilled && reason != ReasonBilledLess) {
+	// "The Console billed nothing" means exactly 0 (the migration's trigger says so too).
+	if corrected < 0 || (reason != ReasonNotBilled && reason != ReasonBilledLess) || (reason == ReasonNotBilled && corrected != 0) {
 		return ErrCorrectionRefused
 	}
 	conn, err := l.db.Conn(ctx)

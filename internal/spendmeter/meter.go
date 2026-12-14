@@ -191,14 +191,14 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 			zero := int64(0)
 			state, settled = "released", &zero
 		}
-		m.settle(id, state, settled, 0, 0)
+		m.settle(id, state, settled, nil)
 		return nil, sendErr
 	}
 
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	resp.Body.Close()
 	if readErr != nil || len(raw) > maxResponseBytes {
-		m.settle(id, "unclear", nil, 0, 0)
+		m.settle(id, "unclear", nil, nil)
 		return nil, ErrResponseRead
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(raw))
@@ -209,15 +209,15 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 			cost, in, out, st := usageCost(u, shape.model, shape.fallback)
 			switch st {
 			case priceOK:
-				m.settle(id, "settled", &cost, in, out)
+				m.settle(id, "settled", &cost, &tokenCount{in, out})
 				return resp, nil
 			case priceHeld:
-				m.settle(id, "held", nil, in, out)
+				m.settle(id, "held", nil, &tokenCount{in, out})
 				return resp, nil
 			}
 		}
 	}
-	m.settle(id, "unclear", nil, 0, 0)
+	m.settle(id, "unclear", nil, nil)
 	return resp, nil
 }
 
@@ -255,10 +255,10 @@ func checkHeaders(h http.Header, provider, query string, shape requestShape) err
 
 // settle writes the outcome with its own context; a failure leaves the row
 // 'reserved', which expires after reservationTTL, still counted.
-func (m *Meter) settle(id int64, state string, settled *int64, in, out int64) {
+func (m *Meter) settle(id int64, state string, settled *int64, tokens *tokenCount) {
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
-	_ = m.Ledger.settle(ctx, id, state, settled, in, out)
+	_ = m.Ledger.settle(ctx, id, state, settled, tokens)
 }
 
 // readBody reads the request body and restores it on the request.

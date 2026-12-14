@@ -596,7 +596,7 @@ func TestBreakerLadderOnFakeClock(t *testing.T) {
 			t.Fatalf("%d rows: a second probe while one is in flight: err = %v, want ErrPaused", step.rows, err)
 		}
 		// The probe comes back unclear: the run is one longer, the pause restarts.
-		if err := l.settle(ctx, id, "unclear", nil, 0, 0); err != nil {
+		if err := l.settle(ctx, id, "unclear", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		at = at.Add(step.pause)
@@ -991,7 +991,11 @@ func TestLedgerTriggersRefuseRewrites(t *testing.T) {
 	refuse("price stamp change", `UPDATE ai_spend_ledger SET price_rev = 2 WHERE id = 5`)
 	refuse("change a settled row", `UPDATE ai_spend_ledger SET settled_micro = 1 WHERE id = 1`)
 	corr := func(id int, micro int) string {
-		return fmt.Sprintf(`INSERT INTO ai_spend_corrections (ledger_id, corrected_micro, reason, corrected_at) VALUES (%d, %d, 'console_not_billed', '2026-12-13T15:00:00.000000000Z')`, id, micro)
+		reason := "console_not_billed"
+		if micro != 0 {
+			reason = "console_billed_less"
+		}
+		return fmt.Sprintf(`INSERT INTO ai_spend_corrections (ledger_id, corrected_micro, reason, corrected_at) VALUES (%d, %d, '%s', '2026-12-13T15:00:00.000000000Z')`, id, micro, reason)
 	}
 	refuse("correct a settled row", corr(1, 0))
 	refuse("correct a released row", corr(3, 0))
@@ -1011,7 +1015,7 @@ func TestLedgerTriggersRefuseRewrites(t *testing.T) {
 	}
 	refuse("late settle of a corrected expired row", `UPDATE ai_spend_ledger SET state = 'settled', settled_micro = 1 WHERE id = 4`)
 	// A normal settle and a late settle (expired row, no correction) still work.
-	if err := l.settle(ctx, 5, "settled", func() *int64 { v := int64(7); return &v }(), 1, 1); err != nil {
+	if err := l.settle(ctx, 5, "settled", func() *int64 { v := int64(7); return &v }(), &tokenCount{1, 1}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
 	var state string
@@ -1203,7 +1207,8 @@ func dumpLedger(t *testing.T, database *sql.DB) string {
 	defer rows.Close()
 	var out strings.Builder
 	for rows.Next() {
-		var id, res, rev, in, outT int64
+		var id, res, rev int64
+		var in, outT sql.NullInt64
 		var agent, task, prov, model, class, state, pd, created string
 		var settled sql.NullInt64
 		var settledAt sql.NullString
@@ -1387,4 +1392,121 @@ func TestHeaderAllowlist(t *testing.T) {
 			t.Fatalf("err = %v, want ErrNotRecognised", err)
 		}
 	})
+}
+
+// The migration's own limits (binding 6): positive ids, release only from
+// reserved, "not billed" only at 0.
+func TestMigrationLimits(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	at := clock.FormatInstant(fixedNow)
+	for _, id := range []int{-1, 0} {
+		if _, err := database.Exec(`INSERT INTO ai_spend_ledger (id, agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
+			VALUES (?, 'a','t','anthropic','claude-sonnet-5','normal','reserved',1,'2026-12-13',1,?)`, id, at); err == nil {
+			t.Errorf("ledger id %d was accepted", id)
+		}
+	}
+	seed(t, database, fixedNow, "unclear", 100) // id 1
+	seed(t, database, fixedNow, "expired", 100) // id 2
+	seed(t, database, fixedNow, "reserved", 100)
+	for _, id := range []int{-1, 0} {
+		if _, err := database.Exec(`INSERT INTO ai_spend_corrections (id, ledger_id, corrected_micro, reason, corrected_at)
+			VALUES (?, 1, 0, 'console_not_billed', '2026-12-13T15:00:00.000000000Z')`, id); err == nil {
+			t.Errorf("correction id %d was accepted", id)
+		}
+	}
+	// A new row after the refused ones still inserts: nothing sits at a low id.
+	seed(t, database, fixedNow, "reserved", 1)
+
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET state = 'released', settled_micro = 0 WHERE id = 2`); err == nil {
+		t.Error("an expired row was released")
+	}
+	if err := l.settle(ctx, 2, "released", func() *int64 { v := int64(0); return &v }(), nil); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE id = 2`).Scan(&state)
+	if state != "expired" {
+		t.Errorf("a late release changed an expired row to %q", state)
+	}
+	if err := l.settle(ctx, 3, "released", func() *int64 { v := int64(0); return &v }(), nil); err != nil {
+		t.Fatal(err)
+	}
+	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE id = 3`).Scan(&state)
+	if state != "released" {
+		t.Errorf("a reserved row released to %q", state)
+	}
+	// An expired row may still settle late.
+	if err := l.settle(ctx, 2, "settled", func() *int64 { v := int64(5); return &v }(), &tokenCount{1, 1}); err != nil {
+		t.Fatal(err)
+	}
+	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE id = 2`).Scan(&state)
+	if state != "settled" {
+		t.Errorf("a late settle left the row %q", state)
+	}
+
+	if _, err := database.Exec(`INSERT INTO ai_spend_corrections (ledger_id, corrected_micro, reason, corrected_at)
+		VALUES (1, 5, 'console_not_billed', '2026-12-13T15:00:00.000000000Z')`); err == nil {
+		t.Error("console_not_billed with a non-zero amount was accepted by the trigger")
+	}
+	if err := l.Correct(ctx, 1, 5, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+		t.Errorf("Correct not billed at 5: err = %v, want refused", err)
+	}
+	if err := l.Correct(ctx, 1, 5, ReasonBilledLess); err != nil {
+		t.Errorf("billed_less at 5 refused: %v", err)
+	}
+}
+
+// Rows without usage keep NULL token columns (binding 6); a settled row keeps its tokens.
+func TestTokenColumnsAreNullWithoutUsage(t *testing.T) {
+	read := func(handler http.HandlerFunc, closed bool) (state string, in, out sql.NullInt64) {
+		t.Helper()
+		database, l, _ := newFixture(t)
+		var host string
+		if closed {
+			ln, _ := net.Listen("tcp", "127.0.0.1:0")
+			host = ln.Addr().String()
+			ln.Close()
+		} else {
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+			host = strings.TrimPrefix(srv.URL, "http://")
+		}
+		m := &Meter{Ledger: l, Next: http.DefaultTransport, Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: host, Path: "/v1/messages"}}}
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			http.MethodPost, "http://"+host+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5-5", 10)))
+		if resp, err := (&http.Client{Transport: m}).Do(req); err == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+		if err := database.QueryRow(`SELECT state, input_tokens, output_tokens FROM ai_spend_ledger`).Scan(&state, &in, &out); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for name, c := range map[string]struct {
+		h      http.HandlerFunc
+		closed bool
+		state  string
+		nulls  bool
+	}{
+		"unclear without usage": {statusReply(200, `{"id":"x"}`), false, "unclear", true},
+		"unclear empty usage":   {statusReply(200, `{"model":"claude-sonnet-5-5","usage":{}}`), false, "unclear", true},
+		"unclear on 500":        {statusReply(500, `{}`), false, "unclear", true},
+		"released":              {nil, true, "released", true},
+		"settled":               {statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2}}`), false, "settled", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state, in, out := read(c.h, c.closed)
+			if state != c.state {
+				t.Fatalf("state = %q, want %q", state, c.state)
+			}
+			if c.nulls && (in.Valid || out.Valid) {
+				t.Fatalf("tokens = %v/%v, want NULL", in, out)
+			}
+			if !c.nulls && (!in.Valid || in.Int64 != 5 || !out.Valid || out.Int64 != 2) {
+				t.Fatalf("tokens = %v/%v, want 5/2", in, out)
+			}
+		})
+	}
 }

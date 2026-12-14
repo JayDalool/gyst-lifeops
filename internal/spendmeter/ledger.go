@@ -194,17 +194,30 @@ scan:
 
 // settle writes the outcome of one reservation. Only an open row ('reserved'
 // or 'expired') can change, so a late settle cannot rewrite a corrected row.
-func (l *Ledger) settle(ctx context.Context, id int64, state string, settled *int64, inTok, outTok int64) error {
-	var amount any
+//
+// tokens is nil when the reply gave no usable usage: the columns are then NULL,
+// not 0. A release applies to a 'reserved' row only (the migration says so too).
+func (l *Ledger) settle(ctx context.Context, id int64, state string, settled *int64, tokens *tokenCount) error {
+	var amount, inTok, outTok any
 	if settled != nil {
 		amount = *settled
 	}
+	if tokens != nil {
+		inTok, outTok = tokens.in, tokens.out
+	}
+	open := `('reserved', 'expired')`
+	if state == "released" {
+		open = `('reserved')`
+	}
 	_, err := l.db.ExecContext(ctx, `UPDATE ai_spend_ledger
 		SET state = ?, settled_micro = ?, input_tokens = ?, output_tokens = ?, settled_at = ?
-		WHERE id = ? AND state IN ('reserved', 'expired')`,
+		WHERE id = ? AND state IN `+open,
 		state, amount, inTok, outTok, clock.FormatInstant(l.clock.Now().UTC()), id)
 	return err
 }
+
+// tokenCount is the input and output tokens of a reply that had usage.
+type tokenCount struct{ in, out int64 }
 
 // ExpireStale marks reservations older than reservationTTL as 'expired'. It
 // runs on each reservation and may run at startup; a failure there must never
