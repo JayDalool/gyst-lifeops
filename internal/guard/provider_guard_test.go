@@ -1,0 +1,245 @@
+// Package guard holds repository-wide guard tests. This one keeps every AI
+// send behind the spend meter (GYST-199, Issue #348): it walks the syntax of
+// every production Go file under cmd and internal and fails on anything the
+// exact lists below do not name.
+package guard
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const mod = "lifeops-tracker/internal/"
+
+// httpUse is a name from net/http that makes or configures an outgoing call.
+var httpUse = map[string]bool{
+	"Get": true, "Post": true, "PostForm": true, "Head": true,
+	"NewRequest": true, "NewRequestWithContext": true,
+	"DefaultClient": true, "DefaultTransport": true, "Client": true, "Transport": true,
+}
+
+// Files that may make or configure an outgoing HTTP call. Everything else is a
+// violation, so a new outbound call needs a line here and a reason in review.
+var httpAllowed = map[string]bool{
+	"internal/providers/hevy/hevy.go":          true,
+	"internal/services/providers/github.go":    true,
+	"internal/services/providers/jira.go":      true,
+	"internal/services/providers/slack.go":     true,
+	"internal/services/providers/providers.go": true,
+	"internal/app/healthcheck_cmd.go":          true,
+	"internal/healthcoach/anthropic.go":        true,
+	"internal/healthcoach/openai.go":           true,
+	"internal/spendmeter/meter.go":             true, // the meter's own Next, http.DefaultTransport
+}
+
+// Provider SDK import prefixes and the only files that may import them.
+var sdkPrefixes = []string{"github.com/anthropics/anthropic-sdk-go", "github.com/openai/openai-go"}
+var sdkAllowed = map[string]bool{
+	"internal/healthcoach/anthropic.go":        true,
+	"internal/healthcoach/anthropic_vision.go": true,
+}
+
+// Web push has its own sender and is not an AI call.
+const webpushImport = "github.com/SherClockHolmes/webpush-go"
+
+var webpushAllowed = map[string]bool{"internal/services/push.go": true, "cmd/vapid/main.go": true}
+
+// Adapter constructors and the meter itself may be built only here.
+var constructorSites = map[string]map[string]bool{
+	"NewAnthropic": {"internal/app/app.go": true, "internal/handlers/ai_settings.go": true},
+	"NewOpenAI":    {"internal/app/app.go": true, "internal/handlers/ai_settings.go": true},
+	"Meter":        {"internal/app/app.go": true},
+}
+
+// The essential-alert code: it must work with AI broken, so it may not import
+// the meter or the coach.
+func isAlertFile(rel string) bool {
+	base := filepath.Base(rel)
+	if filepath.Dir(rel) != "internal/services" {
+		return false
+	}
+	return base == "push.go" || strings.HasPrefix(base, "attention")
+}
+
+var alertBanned = []string{mod + "spendmeter", mod + "healthcoach"}
+
+// violations lists what is wrong with one file. rel is slash-separated and
+// relative to the repository root.
+func violations(rel string, src []byte) []string {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, rel, src, 0)
+	if err != nil {
+		return []string{rel + ": does not parse: " + err.Error()}
+	}
+	var out []string
+	httpName := ""
+	for _, imp := range f.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		name := ""
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		switch {
+		case path == "net/http":
+			httpName = "http"
+			if name != "" {
+				httpName = name
+			}
+		case path == webpushImport && !webpushAllowed[rel]:
+			out = append(out, rel+": imports web push outside services/push.go")
+		}
+		for _, p := range sdkPrefixes {
+			if strings.HasPrefix(path, p) && !sdkAllowed[rel] {
+				out = append(out, rel+": imports a provider SDK ("+path+")")
+			}
+		}
+		if isAlertFile(rel) {
+			for _, b := range alertBanned {
+				if path == b {
+					out = append(out, rel+": essential-alert code imports "+path)
+				}
+			}
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if httpName != "" && id.Name == httpName && httpUse[sel.Sel.Name] && !httpAllowed[rel] {
+			out = append(out, rel+": uses http."+sel.Sel.Name+" outside the allowed files")
+		}
+		if sites, ok := constructorSites[sel.Sel.Name]; ok && (id.Name == "healthcoach" || id.Name == "spendmeter") && !sites[rel] {
+			out = append(out, rel+": builds "+id.Name+"."+sel.Sel.Name+" outside its call sites")
+		}
+		return true
+	})
+	return out
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// The real tree has no violation, and every listed file still exists, so a
+// file that leaves a list cannot keep its permission silently.
+func TestEveryAICallLeavesThroughTheMeter(t *testing.T) {
+	root := repoRoot(t)
+	seen := map[string]bool{}
+	var problems []string
+	for _, dir := range []string{"cmd", "internal"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return nil
+			}
+			rel, _ := filepath.Rel(root, p)
+			rel = filepath.ToSlash(rel)
+			seen[rel] = true
+			src, rerr := readFile(p)
+			if rerr != nil {
+				return rerr
+			}
+			problems = append(problems, violations(rel, src)...)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lists := []map[string]bool{httpAllowed, sdkAllowed, webpushAllowed}
+	for _, sites := range constructorSites {
+		lists = append(lists, sites)
+	}
+	for _, l := range lists {
+		for rel := range l {
+			if !seen[rel] {
+				problems = append(problems, rel+": on an allowlist but not in the tree")
+			}
+		}
+	}
+	sort.Strings(problems)
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+
+// Each planted case must be caught; this keeps the guard honest.
+func TestGuardCatchesPlantedViolations(t *testing.T) {
+	cases := []struct {
+		name string
+		rel  string
+		src  string
+	}{
+		{"http.Get", "internal/services/x.go", `package services
+import "net/http"
+func f() { http.Get("https://example.invalid") }`},
+		{"http.Client", "internal/handlers/x.go", `package handlers
+import "net/http"
+var c = &http.Client{}`},
+		{"http.NewRequest", "internal/services/x.go", `package services
+import "net/http"
+func f() { http.NewRequest("POST", "https://api.anthropic.com/v1/messages", nil) }`},
+		{"aliased net/http", "internal/services/x.go", `package services
+import h "net/http"
+func f() { h.Post("https://x.invalid", "", nil) }`},
+		{"anthropic SDK import", "internal/services/x.go", `package services
+import _ "github.com/anthropics/anthropic-sdk-go"`},
+		{"openai SDK import", "internal/services/x.go", `package services
+import _ "github.com/openai/openai-go/v2"`},
+		{"anthropic.NewClient style import in a new adapter", "internal/healthcoach/new_adapter.go", `package healthcoach
+import "github.com/anthropics/anthropic-sdk-go/option"
+var _ = option.WithAPIKey`},
+		{"new adapter built elsewhere", "internal/services/x.go", `package services
+import "lifeops-tracker/internal/healthcoach"
+func f() { healthcoach.NewAnthropic("k", "", nil) }`},
+		{"meter built elsewhere", "internal/handlers/x.go", `package handlers
+import "lifeops-tracker/internal/spendmeter"
+var m = &spendmeter.Meter{}`},
+		{"push.go imports the meter", "internal/services/push.go", `package services
+import "lifeops-tracker/internal/spendmeter"
+var _ = spendmeter.Unwired`},
+		{"push.go imports healthcoach", "internal/services/push.go", `package services
+import "lifeops-tracker/internal/healthcoach"
+var _ = healthcoach.ErrBusy`},
+		{"attention producer imports healthcoach", "internal/services/attention_sources.go", `package services
+import "lifeops-tracker/internal/healthcoach"
+var _ = healthcoach.ErrBusy`},
+		{"web push outside push.go", "internal/services/other.go", `package services
+import _ "github.com/SherClockHolmes/webpush-go"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := violations(c.rel, []byte(c.src)); len(got) == 0 {
+				t.Fatal("the guard did not catch this")
+			}
+		})
+	}
+	// And an allowed use is not flagged.
+	if got := violations("internal/app/app.go", []byte(`package app
+import "lifeops-tracker/internal/healthcoach"
+func f() { healthcoach.NewAnthropic("k", "", nil) }`)); len(got) != 0 {
+		t.Fatalf("an allowed call site was flagged: %v", got)
+	}
+}
+
+func readFile(p string) ([]byte, error) { return os.ReadFile(p) }

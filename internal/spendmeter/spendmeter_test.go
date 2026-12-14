@@ -990,3 +990,31 @@ func TestLedgerTriggersRefuseRewrites(t *testing.T) {
 		t.Fatalf("row 5 state %q after settle", state)
 	}
 }
+
+// A ledger locked by another writer refuses a reservation (it cannot take the
+// write lock in time) and nothing is written; the lock is not left held.
+func TestLockedLedgerRefusesReservation(t *testing.T) {
+	database, l, _ := newFixture(t)
+	holder, err := database.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := l.reserve(ctx, probeReservation()); err == nil {
+		t.Fatal("a locked ledger must refuse")
+	}
+	holder.ExecContext(context.Background(), "ROLLBACK")
+	holder.Close()
+	var rows int
+	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows)
+	if rows != 0 {
+		t.Fatalf("%d rows written while locked", rows)
+	}
+	if _, err := l.reserve(context.Background(), probeReservation()); err != nil {
+		t.Fatalf("after the lock is released: %v", err)
+	}
+}
