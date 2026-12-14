@@ -23,10 +23,13 @@ func TestCoachSpendRefusalShowsSentence(t *testing.T) {
 	if strings.Contains(body, healthcoach.ErrUnavailable.Error()) {
 		t.Fatal("refusal showed the generic provider failure text")
 	}
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("status %d, want 429", w.Code)
+	}
 }
 
 // Every spend-guard refusal on the camera gets its fixed sentence in the JSON
-// error, with 502 (never 503, which the camera script replaces with "set up yet").
+// error, with 429 (never 503, which the camera script replaces with "set up yet").
 func TestPhotoSpendRefusalsShowSentences(t *testing.T) {
 	for _, known := range healthcoach.SpendRefusals {
 		h := visionHandler(t, &fakeVision{err: fmt.Errorf("send: %w", known)})
@@ -35,8 +38,8 @@ func TestPhotoSpendRefusalsShowSentences(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["error"] != known.Error() {
 			t.Errorf("%v: body %s", known, w.Body.String())
 		}
-		if w.Code != http.StatusBadGateway {
-			t.Errorf("%v: status %d, want 502", known, w.Code)
+		if w.Code != http.StatusTooManyRequests {
+			t.Errorf("%v: status %d, want 429", known, w.Code)
 		}
 	}
 }

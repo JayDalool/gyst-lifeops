@@ -374,7 +374,9 @@ func (h *Handler) healthCoach(w http.ResponseWriter, r *http.Request) {
 				msg = known.Error()
 			}
 		}
-		if errors.Is(err, healthcoach.ErrBusy) {
+		if errors.Is(err, healthcoach.ErrBusy) || isSpendRefusal(err) {
+			// A spend refusal is 429 with its fixed sentence: the camera script
+			// replaces any 503 and the Coach banner treats 502 as a fault.
 			status = http.StatusTooManyRequests
 		}
 		// The vendor error can echo the prompt, which holds health values, so
@@ -465,4 +467,14 @@ func (h *Handler) healthProfile(w http.ResponseWriter, r *http.Request) {
 		data.Fields = append(data.Fields, struct{ Key, Name, Label, Hint, Value string }{f.Key, strings.TrimPrefix(f.Key, "health.profile."), f.Label, f.Hint, v})
 	}
 	h.render(w, "health_profile.html", data)
+}
+
+// isSpendRefusal reports whether err is one of the spend guard's refusals.
+func isSpendRefusal(err error) bool {
+	for _, known := range healthcoach.SpendRefusals {
+		if errors.Is(err, known) {
+			return true
+		}
+	}
+	return false
 }

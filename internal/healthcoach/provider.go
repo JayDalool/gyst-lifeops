@@ -68,17 +68,18 @@ var (
 	ErrCreditExhausted = errors.New("The AI credit has run out. Add credit in the Anthropic Console, or switch provider in Settings.")
 	ErrSpendLimit      = errors.New("The monthly AI spend limit is reached. Raise it in the Anthropic Console, or switch provider in Settings.")
 	// Spend-guard refusals (GYST-199). Nothing was sent when one of these shows.
-	ErrSpendPaused         = errors.New("AI is paused until an unclear charge is checked in Settings. Nothing was sent.")
-	ErrSpendOperatingLimit = errors.New("This month's AI spend target is reached, so this request was not sent. Essential alerts still work.")
-	ErrSpendHardCap        = errors.New("The monthly AI limit is reached, so AI is off until next month. Nothing was sent.")
-	ErrSpendNoPrice        = errors.New("The chosen AI model has no verified price, so it was not sent. Choose another model in Settings.")
-	ErrSpendTooLarge       = errors.New("This is too large to send to AI. Shorten the question or use a smaller photo.")
-	ErrSpendRefused        = errors.New("This AI request was refused by the spend guard, so nothing was sent.")
+	ErrSpendPaused           = errors.New("AI is paused until an unclear charge is checked in Settings. Nothing was sent.")
+	ErrSpendOperatingLimit   = errors.New("The AI budget for this month is used up for questions and photos. It opens again on the 1st.")
+	ErrSpendHardCap          = errors.New("The monthly AI limit is reached, so AI is off until next month. Nothing was sent.")
+	ErrSpendNoPrice          = errors.New("The chosen AI model has no verified price, so it was not sent. Choose another model in Settings.")
+	ErrSpendTooLarge         = errors.New("This is too large to send to AI. Shorten the question or use a smaller photo.")
+	ErrSpendLedgerUnreadable = errors.New("AI is off because the spending record could not be read. Nothing was sent.")
+	ErrSpendRefused          = errors.New("This AI request was refused by the spend guard, so nothing was sent.")
 )
 
 // SpendRefusals are the user-facing sentences for every spend-guard refusal.
 // Handlers list them next to the provider errors so the page shows a sentence.
-var SpendRefusals = []error{ErrSpendPaused, ErrSpendOperatingLimit, ErrSpendHardCap, ErrSpendNoPrice, ErrSpendTooLarge, ErrSpendRefused}
+var SpendRefusals = []error{ErrSpendPaused, ErrSpendOperatingLimit, ErrSpendHardCap, ErrSpendNoPrice, ErrSpendTooLarge, ErrSpendLedgerUnreadable, ErrSpendRefused}
 
 // Labels the adapters put on every call so the spend ledger can say what it
 // paid for. Coach chat and meal photos are both normal-class spending.
@@ -99,6 +100,8 @@ func spendRefusal(err error) error {
 		return ErrSpendHardCap
 	case errors.Is(err, spendmeter.ErrNoPrice):
 		return ErrSpendNoPrice
+	case errors.Is(err, spendmeter.ErrLedgerUnreadable):
+		return ErrSpendLedgerUnreadable
 	case errors.Is(err, spendmeter.ErrTooLarge):
 		return ErrSpendTooLarge
 	case errors.Is(err, spendmeter.ErrNotWired), errors.Is(err, spendmeter.ErrNoLabel), errors.Is(err, spendmeter.ErrNotRecognised):

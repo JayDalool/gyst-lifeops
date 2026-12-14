@@ -205,4 +205,7 @@ var (
 	ErrHardCap        = errors.New("spendmeter: the AI hard cap for this month is reached")
 	ErrNotWired       = errors.New("spendmeter: no meter is wired; AI calls are refused")
 	ErrResponseRead   = errors.New("spendmeter: the provider reply could not be read")
+	// ErrLedgerUnreadable is returned when the ledger cannot be read or locked
+	// (closed, locked, missing or corrupt). Nothing is sent.
+	ErrLedgerUnreadable = errors.New("spendmeter: the spending ledger could not be read")
 )

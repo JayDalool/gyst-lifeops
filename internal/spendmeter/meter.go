@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptrace"
@@ -142,7 +143,12 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	})
 	cancel()
 	if err != nil {
-		return nil, err
+		if errors.Is(err, ErrPaused) || errors.Is(err, ErrOperatingLimit) || errors.Is(err, ErrHardCap) {
+			return nil, err
+		}
+		// Any other failure is a ledger that cannot be read or locked. The
+		// underlying text is dropped: it is not shown and not logged.
+		return nil, ErrLedgerUnreadable
 	}
 
 	next := m.Next

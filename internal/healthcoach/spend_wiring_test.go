@@ -203,6 +203,8 @@ func TestSpendRefusalsMapToUserSentences(t *testing.T) {
 		spendmeter.ErrTooLarge:       ErrSpendTooLarge,
 		spendmeter.ErrNotWired:       ErrSpendRefused,
 		spendmeter.ErrNoLabel:        ErrSpendRefused,
+
+		spendmeter.ErrLedgerUnreadable: ErrSpendLedgerUnreadable,
 	}
 	for in, want := range cases {
 		if got := spendRefusal(fmt.Errorf("send: %w", in)); !errors.Is(got, want) {
@@ -325,5 +327,25 @@ func TestRealBuildersPassTheAllowlistWithToolLoops(t *testing.T) {
 	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows)
 	if rows != 5 {
 		t.Fatalf("ledger rows %d, want 5 (two sends per loop, one photo)", rows)
+	}
+}
+
+// The plan's sentences, word for word, and the ledger-unreadable case: a
+// closed database is refused with its own sentence, never the generic failure.
+func TestFixedSpendSentencesAndUnreadableLedger(t *testing.T) {
+	if got := ErrSpendOperatingLimit.Error(); got != "The AI budget for this month is used up for questions and photos. It opens again on the 1st." {
+		t.Fatalf("over-20 sentence: %q", got)
+	}
+	fake := &recordingProvider{reply: message("end_turn", `[{"type":"text","text":"ok"}]`)}
+	m, database := wiredMeter(t, fake)
+	database.Close()
+	_, err := NewAnthropic("test-only-key", "", m).Respond(context.Background(), coachRequest())
+	if !errors.Is(err, ErrSpendLedgerUnreadable) || fake.calls.Load() != 0 {
+		t.Fatalf("closed ledger: err %v, sends %d", err, fake.calls.Load())
+	}
+	for _, e := range SpendRefusals {
+		if e.Error() == ErrUnavailable.Error() || e.Error() == ErrCreditExhausted.Error() {
+			t.Fatalf("a spend sentence reads like a provider failure: %v", e)
+		}
 	}
 }
