@@ -162,10 +162,14 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	if next == nil {
 		next = http.DefaultTransport
 	}
-	// "No connection" means the transport never obtained one: GotConn did not
-	// fire. Only then can nothing have been sent, so only then is a row released.
-	var connected atomic.Bool
-	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	// "No connection" means the transport asked for one (GetConn fired) and never
+	// got one (GotConn did not). Only then can nothing have been sent. A
+	// RoundTripper that fires no hooks proves nothing, so it is never released.
+	var asked, connected atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GetConn: func(string) { asked.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}
 	clone := req.Clone(httptrace.WithClientTrace(req.Context(), trace))
 	clone.Body = io.NopCloser(bytes.NewReader(body))
 	clone.ContentLength = int64(len(body))
@@ -180,7 +184,7 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, sendErr := next.RoundTrip(clone)
 	if sendErr != nil {
 		state, settled := "unclear", (*int64)(nil)
-		if !connected.Load() {
+		if asked.Load() && !connected.Load() {
 			zero := int64(0)
 			state, settled = "released", &zero
 		}

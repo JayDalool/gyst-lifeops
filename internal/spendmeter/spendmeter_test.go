@@ -492,6 +492,25 @@ func TestSettleOutcomes(t *testing.T) {
 			t.Fatalf("state = %q err = %v, want no row and an error", state, err)
 		}
 	})
+	t.Run("a transport without trace hooks is never released", func(t *testing.T) {
+		database, l, _ := newFixture(t)
+		m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("boom")
+		}), Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: "x.test", Path: "/v1/messages"}}}
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			http.MethodPost, "http://x.test/v1/messages", bytes.NewReader(smallBody(sonnet, 10)))
+		if _, err := m.RoundTrip(req); err == nil {
+			t.Fatal("want the transport error")
+		}
+		var state string
+		var settled sql.NullInt64
+		if err := database.QueryRow(`SELECT state, settled_micro FROM ai_spend_ledger`).Scan(&state, &settled); err != nil {
+			t.Fatal(err)
+		}
+		if state != "unclear" || settled.Valid {
+			t.Fatalf("state = %q settled = %v, want unclear with no settled amount", state, settled)
+		}
+	})
 	t.Run("dial failure releases", func(t *testing.T) {
 		state, settled, err := settleRow(t, "http", nil, sonnet, nil, true)
 		if err == nil || state != "released" || !settled.Valid || settled.Int64 != 0 {
