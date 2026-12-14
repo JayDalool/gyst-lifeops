@@ -77,13 +77,8 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 		return 0, err
 	}
 
-	var unclear int
-	if err := conn.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM ai_spend_ledger WHERE state = 'unclear' AND corrected_micro IS NULL`).Scan(&unclear); err != nil {
+	if err := breaker(ctx, conn, now); err != nil {
 		return 0, err
-	}
-	if unclear > 0 {
-		return 0, ErrPaused
 	}
 
 	var counted int64
@@ -112,6 +107,81 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 	}
 	committed = true
 	return res.LastInsertId()
+}
+
+// breakerPause is how long AI stays paused after n unclear rows in a row. The
+// ladder is the plan's: 3, 4, 5 and 6 or more rows pause 15 min, 1 h, 6 h, 24 h.
+func breakerPause(n int) time.Duration {
+	switch {
+	case n < 3:
+		return 0
+	case n == 3:
+		return 15 * time.Minute
+	case n == 4:
+		return time.Hour
+	case n == 5:
+		return 6 * time.Hour
+	}
+	return 24 * time.Hour
+}
+
+// breakerRows is how many of the newest rows the breaker reads; the ladder
+// stops growing at 6, so a few more are enough to find the end of a run.
+const breakerRows = 40
+
+// breaker reads the trailing run of unclear rows from the ledger, so the state
+// survives a restart and no memory is involved. A run is the newest rows that
+// are 'unclear' and not corrected; a settled row, a released row or a corrected
+// row ends it. Expired rows (a settle that never arrived) neither extend nor
+// end it but do restart the pause, and a fresh 'reserved' row newer than the
+// run is the one probe in flight. After each pause exactly one probe may go.
+func breaker(ctx context.Context, conn *sql.Conn, now time.Time) error {
+	rows, err := conn.QueryContext(ctx, `SELECT state, corrected_micro IS NOT NULL, created_at, COALESCE(settled_at, created_at)
+		FROM ai_spend_ledger ORDER BY id DESC LIMIT ?`, breakerRows)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	run := 0
+	probeInFlight := false
+	var anchor time.Time
+	for rows.Next() {
+		var state, created, settled string
+		var corrected bool
+		if err := rows.Scan(&state, &corrected, &created, &settled); err != nil {
+			return err
+		}
+		switch {
+		case state == "reserved":
+			if run == 0 {
+				probeInFlight = true
+			}
+			continue
+		case state == "expired":
+			if t, err := clock.ParseInstant(created); err == nil && t.After(anchor) {
+				anchor = t
+			}
+			continue
+		case state == "unclear" && !corrected:
+			run++
+			if t, err := clock.ParseInstant(settled); err == nil && t.After(anchor) {
+				anchor = t
+			}
+			continue
+		}
+		break
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	pause := breakerPause(run)
+	if pause == 0 {
+		return nil
+	}
+	if probeInFlight || now.Before(anchor.Add(pause)) {
+		return ErrPaused
+	}
+	return nil
 }
 
 // settle writes the outcome of one reservation. Only an open row ('reserved'

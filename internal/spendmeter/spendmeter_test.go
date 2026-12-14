@@ -417,17 +417,92 @@ func TestRefusalsWriteNoRow(t *testing.T) {
 	}
 }
 
-func TestUnclearRowPausesUntilCorrected(t *testing.T) {
-	database, l, _ := newFixture(t)
-	seed(t, database, fixedNow.Add(-time.Hour), "unclear", usd(0.01))
-	if _, err := l.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassNormal, amount: 1}); !errors.Is(err, ErrPaused) {
-		t.Fatalf("with an uncorrected unclear row: err = %v, want ErrPaused", err)
-	}
-	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE state = 'unclear'`); err != nil {
+func probeReservation() reservation {
+	return reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassNormal, amount: 1}
+}
+
+// seedUnclear inserts one unclear row that settled at the given instant.
+func seedUnclear(t *testing.T, database *sql.DB, at time.Time) {
+	t.Helper()
+	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
+		(agent, task, provider, model, class, state, reserved_micro, created_at, settled_at)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'unclear', 1, ?, ?)`,
+		clock.FormatInstant(at), clock.FormatInstant(at)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassNormal, amount: 1}); err != nil {
+}
+
+// One or two unclear rows in a row do not pause anything.
+func TestFewUnclearRowsDoNotPause(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seedUnclear(t, database, fixedNow.Add(-time.Minute))
+	seedUnclear(t, database, fixedNow.Add(-time.Minute))
+	if _, err := l.reserve(context.Background(), probeReservation()); err != nil {
+		t.Fatalf("two unclear rows: err = %v, want nil", err)
+	}
+}
+
+// The ladder on a fake clock: 3, 4, 5, 6 trailing unclear rows pause 15 min,
+// 1 h, 6 h, 24 h; one probe goes after each pause; a good row ends the run.
+func TestBreakerLadderOnFakeClock(t *testing.T) {
+	database, l, fc := newFixture(t)
+	ctx := context.Background()
+	seed(t, database, fixedNow.Add(-24*time.Hour), "settled", usd(0.01)) // an older good row ends the run
+	for i := 0; i < 3; i++ {
+		seedUnclear(t, database, fixedNow)
+	}
+	ladder := []struct {
+		rows  int
+		pause time.Duration
+	}{{3, 15 * time.Minute}, {4, time.Hour}, {5, 6 * time.Hour}, {6, 24 * time.Hour}, {7, 24 * time.Hour}}
+	at := fixedNow
+	for i, step := range ladder {
+		// Just inside the pause: refused.
+		fc.set(at.Add(step.pause - time.Second))
+		if _, err := l.reserve(ctx, probeReservation()); !errors.Is(err, ErrPaused) {
+			t.Fatalf("%d rows, inside the pause: err = %v, want ErrPaused", step.rows, err)
+		}
+		// At the end of the pause: exactly one probe.
+		fc.set(at.Add(step.pause))
+		id, err := l.reserve(ctx, probeReservation())
+		if err != nil {
+			t.Fatalf("%d rows, after the pause: probe err = %v", step.rows, err)
+		}
+		if _, err := l.reserve(ctx, probeReservation()); !errors.Is(err, ErrPaused) {
+			t.Fatalf("%d rows: a second probe while one is in flight: err = %v, want ErrPaused", step.rows, err)
+		}
+		// The probe comes back unclear: the run is one longer, the pause restarts.
+		if err := l.settle(ctx, id, "unclear", nil, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(step.pause)
+		_ = i
+	}
+}
+
+// State is read from the ledger, so a new Ledger on the same file (a restart)
+// still pauses; a correction or a good row ends the run.
+func TestBreakerSurvivesRestartAndEndsOnGoodOrCorrectedRow(t *testing.T) {
+	database, l, fc := newFixture(t)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		seedUnclear(t, database, fixedNow)
+	}
+	restarted := NewLedger(database, clock.Clock{Now: fc.Now})
+	if _, err := restarted.reserve(ctx, probeReservation()); !errors.Is(err, ErrPaused) {
+		t.Fatalf("after restart: err = %v, want ErrPaused", err)
+	}
+	// Correcting the newest unclear row ends the run.
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = (SELECT MAX(id) FROM ai_spend_ledger)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.reserve(ctx, probeReservation()); err != nil {
 		t.Fatalf("after correction: err = %v, want nil", err)
+	}
+	// A settled row after three unclear rows also ends the run.
+	database.Exec(`UPDATE ai_spend_ledger SET state = 'settled', settled_micro = 1 WHERE id = (SELECT MAX(id) FROM ai_spend_ledger)`)
+	if _, err := l.reserve(ctx, probeReservation()); err != nil {
+		t.Fatalf("after a good row: err = %v, want nil", err)
 	}
 }
 
