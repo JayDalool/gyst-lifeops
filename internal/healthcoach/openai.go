@@ -39,18 +39,20 @@ type OpenAI struct {
 // NewOpenAI builds the adapter against the pinned OpenAI base URL. Every send
 // goes through meter (GYST-199); a nil meter fails closed through spendmeter.Unwired.
 func NewOpenAI(apiKey, model string, meter http.RoundTripper) *OpenAI {
+	return newOpenAI(apiKey, model, openAIBaseURL, meter)
+}
+
+// newOpenAI requires the meter; a nil meter fails closed through spendmeter.Unwired.
+func newOpenAI(apiKey, model, baseURL string, meter http.RoundTripper) *OpenAI {
 	if meter == nil {
 		meter = spendmeter.Unwired
 	}
-	return newOpenAI(apiKey, model, openAIBaseURL, &http.Client{
+	client := &http.Client{
 		Timeout:   60 * time.Second,
 		Transport: meter,
 		// A redirect would re-send the key and health data elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	})
-}
-
-func newOpenAI(apiKey, model, baseURL string, client *http.Client) *OpenAI {
+	}
 	if model == "" {
 		model = DefaultOpenAIModel
 	}

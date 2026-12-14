@@ -65,18 +65,15 @@ func (a *Anthropic) photoModelName() string {
 // only inside the SDK client. Every send goes through meter (GYST-199): a nil
 // meter fails closed through spendmeter.Unwired.
 func NewAnthropic(apiKey, model string, meter http.RoundTripper) *Anthropic {
+	return newAnthropic(apiKey, model, meter)
+}
+
+// newAnthropic requires the meter, so no path builds an unmetered client; a nil
+// meter fails closed through spendmeter.Unwired. Tests point it at a local server.
+func newAnthropic(apiKey, model string, meter http.RoundTripper, extra ...option.RequestOption) *Anthropic {
 	if meter == nil {
 		meter = spendmeter.Unwired
 	}
-	return newAnthropic(apiKey, model, option.WithHTTPClient(&http.Client{
-		Transport: meter,
-		// Same redirect rule as the default client: a 3xx is an ordinary error.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}))
-}
-
-// newAnthropic lets tests point the client at a local server.
-func newAnthropic(apiKey, model string, extra ...option.RequestOption) *Anthropic {
 	if model == "" {
 		model = DefaultAnthropicModel
 	}
@@ -90,6 +87,7 @@ func newAnthropic(apiKey, model string, extra ...option.RequestOption) *Anthropi
 		// host, which pinning the first URL does not prevent (docs/RULES.md
 		// §1.6). The 3xx comes back as an ordinary error instead.
 		option.WithHTTPClient(&http.Client{
+			Transport:     meter,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}),
 		// Pinned so an environment variable (ANTHROPIC_BASE_URL) can't redirect

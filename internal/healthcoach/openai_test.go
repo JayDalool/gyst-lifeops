@@ -42,7 +42,7 @@ func newOAIFake(t *testing.T, replies ...func(http.ResponseWriter)) (*OpenAI, *o
 	f := &oaiFake{replies: replies}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	return newOpenAI("test-only-key", "", srv.URL+"/v1", srv.Client()), f
+	return newOpenAI("test-only-key", "", srv.URL+"/v1", srv.Client().Transport), f
 }
 
 const oaiMsg = `{"status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"Looks steady."}]}]}`

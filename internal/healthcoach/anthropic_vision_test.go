@@ -34,7 +34,7 @@ func newRetryingFake(t *testing.T, replies ...func(http.ResponseWriter)) (*Anthr
 	f := &fakeAPI{replies: replies}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	return newAnthropic("test-only-key", "", option.WithBaseURL(srv.URL)), f
+	return newAnthropic("test-only-key", "", http.DefaultTransport, option.WithBaseURL(srv.URL)), f
 }
 
 func withRetryAfter(reply func(http.ResponseWriter)) func(http.ResponseWriter) {
@@ -354,7 +354,7 @@ func TestAnthropicDoesNotFollowRedirects(t *testing.T) {
 			http.Redirect(w, r, target.URL+"/v1/messages", status)
 		}))
 		t.Cleanup(origin.Close)
-		a := newAnthropic("test-only-key", "", option.WithBaseURL(origin.URL))
+		a := newAnthropic("test-only-key", "", http.DefaultTransport, option.WithBaseURL(origin.URL))
 		if _, err := a.AnalyzeFoodPhoto(context.Background(), fakeJPEG); !errors.Is(err, ErrUnavailable) {
 			t.Errorf("%d camera: %v", status, err)
 		}
@@ -391,7 +391,7 @@ func TestAnthropicIgnoresLibraryEnvironment(t *testing.T) {
 				f := &fakeAPI{replies: []func(http.ResponseWriter){textMessage("end_turn", goodVision)}}
 				srv := httptest.NewServer(f)
 				defer srv.Close()
-				a := newAnthropic(key, "", option.WithBaseURL(srv.URL))
+				a := newAnthropic(key, "", http.DefaultTransport, option.WithBaseURL(srv.URL))
 				if _, err := a.AnalyzeFoodPhoto(context.Background(), fakeJPEG); err != nil || len(f.headers) != 1 {
 					t.Fatalf("%v (%d requests)", err, len(f.headers))
 				}
