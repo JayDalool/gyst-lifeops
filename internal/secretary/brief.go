@@ -252,19 +252,31 @@ func (c *Catalogue) briefTasks(day Day, nowAsOf any) json.RawMessage {
 		}
 	}
 	var titles []string
+	total, hidden := 0, 0
 	for _, o := range occ {
 		if o.Status == "pending" {
+			total++
 			t, _ := Clean(o.Task.Title, TitleCap)
+			// Raw before the cap, then as the model would read it (Issue #242).
+			if Guard(o.Task.Title) || Guard(encodeJSON(t)) {
+				hidden++
+				continue
+			}
 			titles = append(titles, t)
 		}
 	}
-	total := len(titles)
+	c.noteSkips(hidden)
+	kept := len(titles)
 	titles = titles[:min(len(titles), briefTasksListed)]
 	return fitList("tasks", capTasks, titles, func(listed []string, more int) any {
 		if listed == nil {
 			listed = []string{}
 		}
-		return map[string]any{"as_of": nowAsOf, "stale": false, "late": len(late), "due": total, "no_date": noDate, "titles": listed, "more": total - len(listed)}
+		res := map[string]any{"as_of": nowAsOf, "stale": false, "late": len(late), "due": total, "no_date": noDate, "titles": listed, "more": kept - len(listed)}
+		if hidden > 0 {
+			res["hidden_sensitive"] = hidden
+		}
+		return res
 	})
 }
 
@@ -352,7 +364,12 @@ func (c *Catalogue) briefTraining(asOf func(time.Time) any) (json.RawMessage, ti
 	}
 	if newest != nil {
 		title, _ := Clean(newest.Title, TitleCap)
-		last = map[string]any{"date": svc.DateOf(newest.StartedAt), "title": title}
+		if Guard(newest.Title) || Guard(encodeJSON(title)) {
+			c.noteSkips(1)
+			last = map[string]any{"hidden_sensitive": 1}
+		} else {
+			last = map[string]any{"date": svc.DateOf(newest.StartedAt), "title": title}
+		}
 	}
 	// No snapshot yet means unknown, not zero workouts (RULES 3.2): the week is
 	// null until Hevy has synced once; 0 is only a synced week with none.

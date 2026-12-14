@@ -20,6 +20,7 @@
 //     course and workout titles are Jay's own and are cleaned and capped.
 //   - Logs hold the source, the outcome and the duration. Never a title, a name
 //     or a tool result.
+//   - A key, code or ID number never reaches the model (see "The guard").
 //
 // # GET versus POST (Issue #188)
 //
@@ -30,6 +31,48 @@
 // most once per Catalogue, and the Catalogue has one wait budget for all of the
 // turn's tools together (Deps.Budget, WebBudget by default), counted as time
 // actually spent blocked, not the model's time between tool calls.
+//
+// # The guard (Issue #242)
+//
+// Guard (guard.go) finds keys, codes and ID numbers: licence_key, api_token,
+// private_key, password, otp, recovery_code, card_number, bank, sin,
+// drivers_licence (secretary-brain 8.1) and, only next to a keyword, passport
+// and health_card (19A S16). A hit withholds the whole item; nothing is ever
+// partly masked. gate.go says what a hit does.
+//
+// Unit rule: the guard never checks two pieces of data as one text. The units
+// are the owner's typed question, each History message, each row of each tool
+// result, each row of the day brief, and the rules text. A row is one JSON
+// object's own scalar fields; each scalar in an array is a row; walkRows goes
+// down into every object and array. Free text is checked raw, before Clean caps
+// it, because a cap can cut a key in two.
+//
+//   - A list tool (list_tasks, list_projects, get_courses, the Health tools,
+//     the brief's task titles and last workout) leaves out a hitting item and
+//     adds hidden_sensitive: n, only when n is above 0.
+//   - Catalogue.Tools wraps every tool. A hit it still finds drops the result
+//     and, if the context came from WithGate, cancels it with ErrWithheld, so
+//     the provider's tool loop sends no further request. Without WithGate the
+//     result is still dropped (fail closed). The provider loops reuse the
+//     context for the next request, so a cancelled one cannot send it.
+//   - Call order for the turn code (GYST-256): CheckText(question), then
+//     CheckRequest(rules, brief, history), both before the chat row is
+//     stored, before any log of the text and before the spend reservation
+//     (GYST-199). A refused question is never stored and nothing is written or
+//     logged for it. The brief is passed as its own part, not inside System.
+//     When Cause(ctx) is ErrWithheld the turn answers with its sentence.
+//   - Text over 1 MB, or not valid UTF-8, counts as a hit.
+//   - Logs are counts only: secretary.guard.skip with count=1 for each withheld
+//     row or left-out message, and secretary.guard.daily with the app day's
+//     total. Never an id, a kind, the text or a hash.
+//
+// What the fold does not catch (no NFKC, no new dependency): homoglyphs from
+// other scripts, spaced-out or dotted digits, digits written in words,
+// leetspeak, base64 or other encodings, and text split across two items. The
+// entropy rule does not catch hex-only secrets (they are exempt, so ids and
+// hashes pass) or secrets under 32 characters. The calendar tickets (#237,
+// #240) must Guard each event title, description and guest name raw, before
+// Clean shortens it, and as its own row.
 //
 // # The brief and project privacy
 //

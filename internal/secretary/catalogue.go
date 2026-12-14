@@ -51,10 +51,20 @@ var hevyValidators = map[string]func(json.RawMessage) error{
 func healthBuilder(c *Catalogue) []ToolSpec {
 	specs := healthSpecs(c.deps.Health)
 	for i := range specs {
+		inner := specs[i].Run
 		if !hevyBacked[specs[i].Name] {
+			// Secretary only: a list item that holds a key or ID number is left
+			// out, and a result with no hit is returned as it is (the Coach's
+			// bytes). The wrap is on this copy of the spec, not the Coach's.
+			specs[i].Run = func(ctx context.Context, input json.RawMessage) (any, error) {
+				v, err := inner(ctx, input)
+				if err != nil {
+					return nil, err
+				}
+				return c.hideSensitive(v), nil
+			}
 			continue
 		}
-		inner := specs[i].Run
 		specs[i].Sources = []string{SourceHevy}
 		// Without a Validate, bad input would reach EnsureFresh and could start
 		// a Hevy fetch (GYST-164). These set it on the Catalogue's copy only.
@@ -98,6 +108,11 @@ func (c *Catalogue) hevyAnswer(ctx context.Context, input json.RawMessage, inner
 	m, err := asObject(v)
 	if err != nil {
 		return nil, errUnavailable
+	}
+	// Hide a hitting list item on the raw text, before cleanNames caps it: a
+	// key that crosses the cap would be cut in two and no longer match.
+	if pm, ok := c.hideSensitiveDoc(m, m).(map[string]any); ok {
+		m = pm
 	}
 	m["as_of"] = cache.SyncedAt.In(svc.Location()).Format(minuteLayout)
 	m["stale"] = svc.Now().Sub(cache.SyncedAt) >= freshLimit[SourceHevy]
@@ -206,6 +221,7 @@ func New(d Deps) (*Catalogue, error) {
 		slots[name] = s
 	}
 	c := &Catalogue{deps: d}
+	rollGuardDay(d.Service.Clock.TodayString())
 	c.fresh = NewFreshener(slots, d.Budget, d.Service.Now)
 	var all []ToolSpec
 	for _, build := range builders {
@@ -264,7 +280,7 @@ func (c *Catalogue) Tools() []healthcoach.Tool {
 	before := func(ctx context.Context, sources []string) { c.fresh.EnsureFresh(ctx, sources...) }
 	out := make([]healthcoach.Tool, 0, len(c.specs))
 	for _, s := range c.specs {
-		out = append(out, s.tool(before))
+		out = append(out, c.gate(s.tool(before)))
 	}
 	return out
 }
