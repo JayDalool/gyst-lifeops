@@ -87,6 +87,8 @@ func seed(t *testing.T, database *sql.DB, at time.Time, state string, micro int6
 	}
 }
 
+var testWho = Who{ActorRef: "session:0a1b2c3d", Ingress: "tailnet", RequestID: "0a1b2c3d4e5f6071"}
+
 func usd(d float64) int64 { return int64(d*1_000_000 + 0.5) }
 
 // smallBody is a valid Anthropic-shaped request with a fixed size.
@@ -1143,7 +1145,7 @@ func TestDatedSnapshotIsHeldAndOutsideThePauseUntilVerified(t *testing.T) {
 		t.Fatalf("held rows %d, counted %d, reserved %d: held rows must count at their worst case", held, counted, reserved)
 	}
 	// A held row can be corrected like an unclear one.
-	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled); err != nil {
+	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled, testWho); err != nil {
 		t.Fatalf("correct a held row: %v", err)
 	}
 	// A wrong-family served name is unclear and does count toward the pause.
@@ -1179,7 +1181,7 @@ func TestCorrectionIgnoresTheCallersCancel(t *testing.T) {
 	seedUnclear(t, database, fixedNow)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	audit := defaultAudit(l)
+	audit := defaultAudit(l, testWho)
 	err := l.correct(ctx, 1, 0, ReasonNotBilled, func(c context.Context, conn *sql.Conn, id, held, corrected int64) error {
 		if err := audit(c, conn, id, held, corrected); err != nil {
 			return err
@@ -1241,7 +1243,7 @@ func TestCorrectionNeverUpdatesOrDeletesALedgerRow(t *testing.T) {
 	before := dumpLedger(t, database)
 	countedBefore, _ := l.Counted(ctx)
 
-	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled, testWho); err != nil {
 		t.Fatalf("correct: %v", err)
 	}
 	if after := dumpLedger(t, database); after != before {
@@ -1262,10 +1264,10 @@ func TestCorrectionNeverUpdatesOrDeletesALedgerRow(t *testing.T) {
 		t.Fatalf("counted %d -> %d, want one micro-USD less", countedBefore, countedAfter)
 	}
 	// Only a held row: the settled row cannot be corrected.
-	if err := l.Correct(ctx, 4, 0, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+	if err := l.Correct(ctx, 4, 0, ReasonNotBilled, testWho); !errors.Is(err, ErrCorrectionRefused) {
 		t.Fatalf("correct a settled row: %v, want ErrCorrectionRefused", err)
 	}
-	if err := l.Correct(ctx, 2, 5, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+	if err := l.Correct(ctx, 2, 5, ReasonNotBilled, testWho); !errors.Is(err, ErrCorrectionRefused) {
 		t.Fatalf("correct above the held amount: %v, want ErrCorrectionRefused", err)
 	}
 }
@@ -1275,10 +1277,10 @@ func TestSecondCorrectionOnTheSameRowIsRefused(t *testing.T) {
 	database, l, _ := newFixture(t)
 	ctx := context.Background()
 	seedUnclear(t, database, fixedNow)
-	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled, testWho); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Correct(ctx, 1, 0, ReasonBilledLess); !errors.Is(err, ErrCorrectionRefused) {
+	if err := l.Correct(ctx, 1, 0, ReasonBilledLess, testWho); !errors.Is(err, ErrCorrectionRefused) {
 		t.Fatalf("second correction: %v, want ErrCorrectionRefused", err)
 	}
 	if countRows(t, database, "ai_spend_corrections") != 1 || countRows(t, database, "audit_events") != 1 {
@@ -1304,7 +1306,7 @@ func TestFailedAuditInsertWritesNeitherRow(t *testing.T) {
 		t.Fatal("the ledger changed")
 	}
 	// The row can still be corrected afterwards.
-	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled); err != nil {
+	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled, testWho); err != nil {
 		t.Fatalf("correct after a failed attempt: %v", err)
 	}
 }
@@ -1449,10 +1451,10 @@ func TestMigrationLimits(t *testing.T) {
 		VALUES (1, 5, 'console_not_billed', '2026-12-13T15:00:00.000000000Z')`); err == nil {
 		t.Error("console_not_billed with a non-zero amount was accepted by the trigger")
 	}
-	if err := l.Correct(ctx, 1, 5, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+	if err := l.Correct(ctx, 1, 5, ReasonNotBilled, testWho); !errors.Is(err, ErrCorrectionRefused) {
 		t.Errorf("Correct not billed at 5: err = %v, want refused", err)
 	}
-	if err := l.Correct(ctx, 1, 5, ReasonBilledLess); err != nil {
+	if err := l.Correct(ctx, 1, 5, ReasonBilledLess, testWho); err != nil {
 		t.Errorf("billed_less at 5 refused: %v", err)
 	}
 }
@@ -1508,5 +1510,31 @@ func TestTokenColumnsAreNullWithoutUsage(t *testing.T) {
 				t.Fatalf("tokens = %v/%v, want 5/2", in, out)
 			}
 		})
+	}
+}
+
+// The audit row carries the real actor reference, ingress and request id; a
+// caller without them writes nothing.
+func TestCorrectionAuditCarriesTheCaller(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	seedUnclear(t, database, fixedNow)
+	for _, who := range []Who{{}, {ActorRef: "s", Ingress: "public"}, {ActorRef: "s", RequestID: "r"}, {Ingress: "public", RequestID: "r"}, {ActorRef: "s", Ingress: "elsewhere", RequestID: "r"}} {
+		if err := l.Correct(ctx, 1, 0, ReasonNotBilled, who); !errors.Is(err, ErrNoActor) {
+			t.Fatalf("who %+v: err = %v, want ErrNoActor", who, err)
+		}
+	}
+	if countRows(t, database, "ai_spend_corrections") != 0 || countRows(t, database, "audit_events") != 0 {
+		t.Fatal("a refused caller wrote rows")
+	}
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled, testWho); err != nil {
+		t.Fatal(err)
+	}
+	var ref, ingress, req, actor string
+	if err := database.QueryRow(`SELECT actor_type, actor_ref, ingress, request_id FROM audit_events`).Scan(&actor, &ref, &ingress, &req); err != nil {
+		t.Fatal(err)
+	}
+	if actor != "human" || ref != testWho.ActorRef || ingress != testWho.Ingress || req != testWho.RequestID {
+		t.Fatalf("audit row = %q %q %q %q", actor, ref, ingress, req)
 	}
 }

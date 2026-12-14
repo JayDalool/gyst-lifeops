@@ -21,18 +21,39 @@ const (
 // negative, the reason is unknown, or the row already has a correction.
 var ErrCorrectionRefused = errors.New("spendmeter: the correction was refused")
 
+// ErrNoActor is returned when a correction arrives without the actor reference,
+// ingress or request id its audit record needs. Nothing is written.
+var ErrNoActor = errors.New("spendmeter: a correction needs an actor, an ingress and a request id")
+
+// Who is the caller of a correction, as the handler knows it: the same actor
+// reference, ingress and request id the other settings audit rows carry.
+type Who struct {
+	ActorRef  string
+	Ingress   string // public, tailnet, internal or job
+	RequestID string
+}
+
+func (w Who) valid() bool {
+	switch w.Ingress {
+	case "public", "tailnet", "internal", "job":
+	default:
+		return false
+	}
+	return w.ActorRef != "" && w.RequestID != ""
+}
+
 // auditInsert writes the audit record of a correction inside its transaction.
 // It carries fixed words and numbers only: row id, held, corrected.
 type auditInsert func(ctx context.Context, conn *sql.Conn, rowID, held, corrected int64) error
 
-func defaultAudit(l *Ledger) auditInsert {
+func defaultAudit(l *Ledger, who Who) auditInsert {
 	return func(ctx context.Context, conn *sql.Conn, rowID, held, corrected int64) error {
 		_, err := conn.ExecContext(ctx, `INSERT INTO audit_events
 			(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
-			VALUES (?, 'human', '', 'public', ?, ?, 'success', ?, '')`,
-			clock.FormatInstant(l.clock.Now().UTC()), AuditActionCorrect,
+			VALUES (?, 'human', ?, ?, ?, ?, 'success', ?, ?)`,
+			clock.FormatInstant(l.clock.Now().UTC()), who.ActorRef, who.Ingress, AuditActionCorrect,
 			fmt.Sprintf("ai_spend_ledger:%d", rowID),
-			fmt.Sprintf("held=%d corrected=%d", held, corrected))
+			fmt.Sprintf("held=%d corrected=%d", held, corrected), who.RequestID)
 		return err
 	}
 }
@@ -43,8 +64,11 @@ func defaultAudit(l *Ledger) auditInsert {
 // written. It never updates or deletes a ledger row, and the triggers refuse a
 // settled, released or reserved row, an amount above the held one, and a second
 // correction. The caller has already checked Jay's password.
-func (l *Ledger) Correct(ctx context.Context, rowID, corrected int64, reason string) error {
-	return l.correct(ctx, rowID, corrected, reason, defaultAudit(l))
+func (l *Ledger) Correct(ctx context.Context, rowID, corrected int64, reason string, who Who) error {
+	if !who.valid() {
+		return ErrNoActor
+	}
+	return l.correct(ctx, rowID, corrected, reason, defaultAudit(l, who))
 }
 
 func (l *Ledger) correct(ctx context.Context, rowID, corrected int64, reason string, audit auditInsert) error {

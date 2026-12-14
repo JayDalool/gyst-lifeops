@@ -31,7 +31,7 @@ func TestSnapshotReadsHeldRowsReadingAndEstimate(t *testing.T) {
 		t.Error("above-estimate set with no such row")
 	}
 	// A correction removes the row from the held list and lowers counted spend.
-	if err := l.Correct(ctx, snap.Held[0].ID, usd(0.25), ReasonBilledLess); err != nil {
+	if err := l.Correct(ctx, snap.Held[0].ID, usd(0.25), ReasonBilledLess, testWho); err != nil {
 		t.Fatal(err)
 	}
 	snap, _ = l.Snapshot(ctx)

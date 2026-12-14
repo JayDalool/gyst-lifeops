@@ -84,6 +84,8 @@ func (f *spendFixture) correct(t *testing.T, fields url.Values, mutate ...func(*
 	req := httptest.NewRequest(http.MethodPost, "/settings/ai/correct", strings.NewReader(fields.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.AddCookie(f.cookie)
+	// The request log middleware gives every real request an id.
+	req = req.WithContext(context.WithValue(req.Context(), requestIDKey{}, "0a1b2c3d4e5f6071"))
 	for _, m := range mutate {
 		m(req)
 	}
@@ -291,6 +293,9 @@ func TestCorrectionLowersAHeldRowAndRedirects(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM audit_events WHERE action = 'settings.ai_usage.correct' AND detail = 'held=2500000 corrected=400000'`); n != 1 {
 		t.Errorf("audit rows = %d", n)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM audit_events WHERE action = 'settings.ai_usage.correct' AND actor_ref LIKE 'session:%' AND ingress <> '' AND request_id = '0a1b2c3d4e5f6071'`); n != 1 {
+		t.Errorf("audit row without the real actor, ingress and request id: %d", n)
 	}
 	if got, _ := f.ledger.Counted(context.Background()); got != 400_000 {
 		t.Errorf("counted = %d, want 400000", got)

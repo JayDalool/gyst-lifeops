@@ -285,7 +285,9 @@ func (h *Handler) aiSpendCorrectPost(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, spendMsgNotBilled)
 		return
 	}
-	if err := h.Ledger.Correct(r.Context(), rowID, micro, reason); err != nil {
+	if err := h.Ledger.Correct(r.Context(), rowID, micro, reason, spendmeter.Who{
+		ActorRef: services.SessionActorRef(sessionToken(r)), Ingress: ingress, RequestID: requestIDFrom(r.Context()),
+	}); err != nil {
 		if errors.Is(err, spendmeter.ErrCorrectionRefused) {
 			if done, cerr := h.Ledger.Corrected(r.Context(), rowID); cerr == nil && done {
 				fail(http.StatusConflict, spendMsgAlready)
