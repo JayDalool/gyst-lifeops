@@ -140,6 +140,27 @@ func violations(rel string, src []byte) []string {
 			}
 		}
 	}
+	// In services and handlers (not the link providers) no plain request may
+	// be built and no client may Do one; a request goes through the meter.
+	if strings.HasPrefix(rel, "internal/handlers/") || (strings.HasPrefix(rel, "internal/services/") && !strings.HasPrefix(rel, "internal/services/providers/")) {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CompositeLit:
+				if sel, ok := x.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Request" {
+					if id, ok := sel.X.(*ast.Ident); ok && byName[id.Name] == "net/http" {
+						out = append(out, rel+": builds a plain http.Request")
+					}
+				}
+			case *ast.CallExpr:
+				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" && len(x.Args) == 1 {
+					if _, isFn := x.Args[0].(*ast.FuncLit); !isFn {
+						out = append(out, rel+": calls .Do on a client outside the meter")
+					}
+				}
+			}
+			return true
+		})
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
@@ -355,6 +376,18 @@ func main() { exec.Command("curl").Run() }`},
 		{"cmd main dials", "cmd/tool/main.go", `package main
 import "net"
 func main() { net.Dial("tcp", "x:1") }`},
+		{"plain http.Request built and sent with a provider client", "internal/services/x.go", `package services
+import (
+	"net/http"
+	"net/url"
+	"lifeops-tracker/internal/services/providers"
+)
+func f() {
+	req := &http.Request{Method: "POST", URL: &url.URL{Scheme: "https", Host: "api.anthropic.com"}}
+	providers.Client().Do(req)
+}`},
+		{"Do alone in a handler", "internal/handlers/x.go", `package handlers
+func f(c interface{ Do(any) }, req any) { c.Do(req) }`},
 		{"web push outside push.go", "internal/services/other.go", `package services
 import _ "github.com/SherClockHolmes/webpush-go"`},
 	}
