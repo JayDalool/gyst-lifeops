@@ -219,6 +219,36 @@ token is encrypted in the main database, never kept in an environment
 variable. Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
 design: [ADR 0002](adr/0002-secretary-reads-synced-store.md).
 
+## Personal agents
+
+Planned, not built: two personal agents, the Secretary and the Coach. They **reuse
+GYST's existing services, SQLite, AI provider interface and tool layer; there is no
+new agent framework**, service or database server. The pieces they reuse are
+`internal/services/`, SQLite, the `Provider` interface in
+`internal/healthcoach/provider.go` and the tool catalogue, freshness checks and
+untrusted-text envelope in `internal/secretary/`. Decisions (GYST agents A1 to A13;
+the plan is not in this repository):
+
+| Plan ID | ADR |
+|---|---|
+| A1 | [0004 One agent engine, two identities](adr/0004-agents-one-engine-two-identities.md) |
+| A2 | [0005 Durable jobs and safe side effects in SQLite](adr/0005-agents-durable-jobs-outbox.md) |
+| A3 | [0006 Responsibilities, acknowledgement and resolution](adr/0006-agents-responsibilities.md) |
+| A4 | [0007 Explicit action authorization](adr/0007-agents-action-authorization.md) |
+| A5 | [0008 Credential isolation](adr/0008-agents-credential-isolation.md) |
+| A6 | [0009 Prompt-injection defence](adr/0009-agents-prompt-injection.md) |
+| A7 | [0010 Channels](adr/0010-agents-channels.md) |
+| A8 | [0011 Conversational voice](adr/0011-agents-conversational-voice.md) |
+| A9 | [0012 Model routing and budgets enforced before the call](adr/0012-agents-model-routing-budgets.md) |
+| A10 | [0013 Secretary to CTO messages](adr/0013-agents-secretary-cto-bridge.md) |
+| A11 | [0014 Quiet hours with exceptions](adr/0014-agents-quiet-hours.md) |
+| A12 | [0015 The Secretary acts on GYST through services](adr/0015-agents-secretary-acts-through-services.md) |
+| A13 | [0016 Integration health and Command Center events](adr/0016-agents-integration-health-cc-events.md) |
+
+Where an ADR differs from a row of [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md)
+or another decision record that is not marked superseded, the stricter rule holds, or
+neither is built, until the owner rules on it; the rows are listed in 19A section 2.
+
 ## Prayer calculation
 
 Prayer times are calculated locally in `internal/services/prayer.go` using solar
