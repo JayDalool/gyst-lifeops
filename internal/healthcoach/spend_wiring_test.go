@@ -196,3 +196,66 @@ func TestSpendRefusalsMapToUserSentences(t *testing.T) {
 		t.Fatal("a provider failure must not map to a spend sentence")
 	}
 }
+
+// statusProvider answers every send with one status and the retry-inviting
+// headers the SDK obeys, and counts what reached it.
+type statusProvider struct {
+	calls  atomic.Int64
+	status int
+	body   string
+}
+
+func (p *statusProvider) RoundTrip(req *http.Request) (*http.Response, error) {
+	p.calls.Add(1)
+	io.Copy(io.Discard, req.Body)
+	return &http.Response{
+		StatusCode: p.status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}, "X-Should-Retry": []string{"true"}, "Retry-After-Ms": []string{"1"}},
+		Body:       io.NopCloser(strings.NewReader(p.body)),
+		Request:    req,
+	}, nil
+}
+
+// One question is exactly one send and one ledger row, and a 429 the SDK would
+// have retried is not retried (GYST-199 c1: one send per reservation).
+func TestOneQuestionIsOneSendAndOneRowAndA429IsNotRetried(t *testing.T) {
+	fake := &recordingProvider{reply: message("end_turn", `[{"type":"text","text":"ok"}]`)}
+	m, database := wiredMeter(t, fake)
+	if _, err := NewAnthropic("test-only-key", "", m).Respond(context.Background(), coachRequest()); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		var n int
+		if err := database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if fake.calls.Load() != 1 || count() != 1 {
+		t.Fatalf("sends %d, rows %d, want 1 and 1", fake.calls.Load(), count())
+	}
+
+	busy := &statusProvider{status: 429, body: `{"type":"error","error":{"type":"rate_limit_error","message":"slow"}}`}
+	m2, db2 := wiredMeter(t, nil)
+	m2.Next = busy
+	_, err := NewAnthropic("test-only-key", "", m2).Respond(context.Background(), coachRequest())
+	if !errors.Is(err, ErrBusy) {
+		t.Fatalf("429: want ErrBusy, got %v", err)
+	}
+	var rows int
+	if err := db2.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if busy.calls.Load() != 1 || rows != 1 {
+		t.Fatalf("429: sends %d, rows %d, want 1 and 1", busy.calls.Load(), rows)
+	}
+
+	// OpenAI has no retry loop either: one question, one send.
+	o := &statusProvider{status: 429, body: `{}`}
+	m3, _ := wiredMeter(t, nil)
+	m3.Next = o
+	NewOpenAI("test-only-key", "", m3).Respond(context.Background(), coachRequest())
+	if o.calls.Load() > 1 {
+		t.Fatalf("openai sent %d times for one question", o.calls.Load())
+	}
+}

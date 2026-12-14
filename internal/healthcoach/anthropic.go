@@ -93,7 +93,9 @@ func newAnthropic(apiKey, model string, extra ...option.RequestOption) *Anthropi
 		option.WithBaseURL(anthropicBaseURL),
 		option.WithAPIKey(apiKey),
 		option.WithRequestTimeout(60 * time.Second),
-		option.WithMaxRetries(1),
+		// One send per ledger reservation (GYST-199): the SDK never retries, so a
+		// busy answer is shown to Jay, who asks again himself.
+		option.WithMaxRetries(0),
 		option.WithMiddleware(noRetryOnCredit),
 	}, extra...)
 	return &Anthropic{model: model, client: anthropic.NewClient(opts...)}

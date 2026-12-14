@@ -138,7 +138,13 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	clone.Body = io.NopCloser(bytes.NewReader(body))
 	clone.ContentLength = int64(len(body))
-	clone.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+	// One send per reservation: with no GetBody the transport can never replay
+	// the POST (a reused connection that drops, an HTTP/2 GOAWAY), and the
+	// idempotency headers are removed so no layer below treats a resend as safe.
+	clone.GetBody = nil
+	clone.Header = clone.Header.Clone()
+	clone.Header.Del("Idempotency-Key")
+	clone.Header.Del("X-Idempotency-Key")
 
 	resp, sendErr := next.RoundTrip(clone)
 	if sendErr != nil {

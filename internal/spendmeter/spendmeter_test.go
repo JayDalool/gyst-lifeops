@@ -527,3 +527,28 @@ func TestOpenAIPhotoDataURLLeavesTheInputCap(t *testing.T) {
 		t.Fatalf("Bound: %v", err)
 	}
 }
+
+// One send per reservation: the clone handed to the next transport cannot be
+// replayed (no GetBody) and carries no idempotency header.
+func TestSendCloneCannotBeReplayedAndHasNoIdempotencyKey(t *testing.T) {
+	_, l, _ := newFixture(t)
+	var seen *http.Request
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		seen = r
+		io.Copy(io.Discard, r.Body)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1,"output_tokens":1}}`)), Header: http.Header{}}, nil
+	})}
+	req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
+	req.Header.Set("Idempotency-Key", "k1")
+	req.Header.Set("X-Idempotency-Key", "k2")
+	if _, err := m.RoundTrip(req); err != nil {
+		t.Fatal(err)
+	}
+	if seen == nil || seen.GetBody != nil {
+		t.Fatalf("clone must have GetBody nil, got %v", seen)
+	}
+	if seen.Header.Get("Idempotency-Key") != "" || seen.Header.Get("X-Idempotency-Key") != "" {
+		t.Fatalf("idempotency headers were forwarded: %v", seen.Header)
+	}
+}

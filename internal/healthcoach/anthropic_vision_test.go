@@ -25,9 +25,10 @@ func textMessage(stop, text string) func(http.ResponseWriter) {
 	return jsonReply(200, message(stop, `[{"type":"text","text":`+string(b)+`}]`))
 }
 
-// newRetryingFake keeps the production retry count (one retry), so a test that
-// must prove "no retry" can see a retry happen. Responses that are meant to be
-// retried carry retry-after-ms (withRetryAfter) to keep the back-off short.
+// newRetryingFake keeps the production retry count (none since GYST-199: one
+// send per ledger reservation), so a test that must prove "no retry" runs the
+// real client settings. withRetryAfter marks a reply the SDK would once have
+// retried.
 func newRetryingFake(t *testing.T, replies ...func(http.ResponseWriter)) (*Anthropic, *fakeAPI) {
 	t.Helper()
 	f := &fakeAPI{replies: replies}
@@ -182,7 +183,7 @@ const (
 )
 
 // Each money response is one request, never retried, with the production
-// retry count; ordinary 429, 529 and 500 still retry.
+// retry count. Since GYST-199 ordinary 429, 529 and 500 are not retried either.
 func TestAnthropicCreditNoRetry(t *testing.T) {
 	retryHeader := func(status int, body string) func(http.ResponseWriter) {
 		return func(w http.ResponseWriter) {
@@ -243,7 +244,7 @@ func TestAnthropicCreditNoRetry(t *testing.T) {
 			t.Errorf("%s: %d requests, want 1", tc.name, len(f.requests))
 		}
 	}
-	// Controls: these are still retried (2 requests with one retry).
+	// Controls: these used to be retried; with MaxRetries 0 they are one request.
 	for _, tc := range []struct {
 		name  string
 		reply func(http.ResponseWriter)
@@ -257,8 +258,8 @@ func TestAnthropicCreditNoRetry(t *testing.T) {
 		if _, err := a.AnalyzeFoodPhoto(context.Background(), fakeJPEG); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
-		if len(f.requests) != 2 {
-			t.Errorf("%s control: %d requests, want 2", tc.name, len(f.requests))
+		if len(f.requests) != 1 {
+			t.Errorf("%s control: %d requests, want 1", tc.name, len(f.requests))
 		}
 	}
 }
