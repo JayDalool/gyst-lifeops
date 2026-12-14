@@ -129,6 +129,9 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkHeaders(req.Header, provider, route.Query, shape); err != nil {
+		return nil, err
+	}
 	// OpenAI publishes no image rule for the photo model, so an OpenAI request
 	// carrying an image has no verified price and is refused (plan Q5).
 	if provider == "openai" && shape.images > 0 {
@@ -216,6 +219,38 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	m.settle(id, "unclear", nil, 0, 0)
 	return resp, nil
+}
+
+const (
+	// anthropicVersion is the one API version GYST sends.
+	anthropicVersion = "2023-06-01"
+	// fallbackBeta is the one beta header allowed: the named fallback for
+	// claude-sonnet-5-5 chat on the beta route (the SDK's server-side-fallback
+	// 2026-07-01 value). Fast mode, fallback credit and every other beta change
+	// what is billed and are refused.
+	fallbackBeta = "server-side-fallback-2026-07-01"
+)
+
+// checkHeaders refuses any anthropic-* header but anthropic-version (the one
+// pinned value) and a single anthropic-beta naming the fallback, which is only
+// for a claude-sonnet-5-5 request on the beta route that carries the fallback.
+// Header names are compared without case. Nothing is sent on a refusal.
+func checkHeaders(h http.Header, provider, query string, shape requestShape) error {
+	for name, vals := range h {
+		lower := strings.ToLower(name)
+		if !strings.HasPrefix(lower, "anthropic-") {
+			continue
+		}
+		switch {
+		case provider == "anthropic" && lower == "anthropic-version" && len(vals) == 1 && vals[0] == anthropicVersion:
+		case provider == "anthropic" && lower == "anthropic-beta" && len(vals) == 1 && vals[0] == fallbackBeta &&
+			query == "beta=true" && shape.model == sonnet55 && shape.fallback:
+		default:
+			// The header name is fixed text only; its value is never echoed.
+			return fmt.Errorf("%w: header %s is not allowed", ErrNotRecognised, lower)
+		}
+	}
+	return nil
 }
 
 // settle writes the outcome with its own context; a failure leaves the row

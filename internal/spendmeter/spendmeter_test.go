@@ -1303,3 +1303,88 @@ func TestFailedAuditInsertWritesNeitherRow(t *testing.T) {
 		t.Fatalf("correct after a failed attempt: %v", err)
 	}
 }
+
+// Only anthropic-version (pinned) and the one fallback beta may be sent; every
+// other anthropic-* header is refused with nothing sent and no row written.
+func TestHeaderAllowlist(t *testing.T) {
+	fb := map[string]any{"model": "claude-sonnet-5-5", "max_tokens": 100,
+		"messages":  []any{map[string]any{"role": "user", "content": "hi"}},
+		"fallbacks": []any{map[string]any{"model": "claude-sonnet-5"}}}
+	plain := map[string]any{"model": "claude-sonnet-5-5", "max_tokens": 100,
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}}}
+	cases := []struct {
+		name   string
+		url    string
+		body   map[string]any
+		header map[string][]string
+		ok     bool
+	}{
+		{"no anthropic headers", "https://api.anthropic.com/v1/messages", plain, nil, true},
+		{"pinned version", "https://api.anthropic.com/v1/messages", plain, map[string][]string{"Anthropic-Version": {"2023-06-01"}}, true},
+		{"fallback beta on the fallback request", "https://api.anthropic.com/v1/messages?beta=true", fb,
+			map[string][]string{"Anthropic-Version": {"2023-06-01"}, "Anthropic-Beta": {"server-side-fallback-2026-07-01"}}, true},
+		{"changed version", "https://api.anthropic.com/v1/messages", plain, map[string][]string{"Anthropic-Version": {"2024-01-01"}}, false},
+		{"two version values", "https://api.anthropic.com/v1/messages", plain, map[string][]string{"Anthropic-Version": {"2023-06-01", "2023-06-01"}}, false},
+		{"extra anthropic header", "https://api.anthropic.com/v1/messages", plain, map[string][]string{"Anthropic-Dangerous": {"1"}}, false},
+		{"lowercase map key", "https://api.anthropic.com/v1/messages", plain, map[string][]string{"anthropic-extra": {"1"}}, false},
+		{"beta without a fallback", "https://api.anthropic.com/v1/messages?beta=true", plain,
+			map[string][]string{"Anthropic-Beta": {"server-side-fallback-2026-07-01"}}, false},
+		{"beta on the plain route", "https://api.anthropic.com/v1/messages", fb,
+			map[string][]string{"Anthropic-Beta": {"server-side-fallback-2026-07-01"}}, false},
+		{"other beta value", "https://api.anthropic.com/v1/messages?beta=true", fb,
+			map[string][]string{"Anthropic-Beta": {"server-side-fallback-2026-06-01"}}, false},
+		{"fast mode beta", "https://api.anthropic.com/v1/messages?beta=true", fb,
+			map[string][]string{"Anthropic-Beta": {"fast-mode-2026-02-01"}}, false},
+		{"fallback credit beta", "https://api.anthropic.com/v1/messages?beta=true", fb,
+			map[string][]string{"Anthropic-Beta": {"fallback-credit-2026-07-01"}}, false},
+		{"two beta values", "https://api.anthropic.com/v1/messages?beta=true", fb,
+			map[string][]string{"Anthropic-Beta": {"server-side-fallback-2026-07-01", "fast-mode-2026-02-01"}}, false},
+		{"comma list in one beta value", "https://api.anthropic.com/v1/messages?beta=true", fb,
+			map[string][]string{"Anthropic-Beta": {"server-side-fallback-2026-07-01,fast-mode-2026-02-01"}}, false},
+		{"beta on another model", "https://api.anthropic.com/v1/messages?beta=true",
+			map[string]any{"model": "claude-opus-5-5", "max_tokens": 100, "messages": []any{map[string]any{"role": "user", "content": "hi"}},
+				"fallbacks": []any{map[string]any{"model": "claude-sonnet-5"}}},
+			map[string][]string{"Anthropic-Beta": {"server-side-fallback-2026-07-01"}}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			database, l, _ := newFixture(t)
+			sent := 0
+			m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				sent++
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2}}`))}, nil
+			})}
+			raw, _ := json.Marshal(c.body)
+			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+				http.MethodPost, c.url, bytes.NewReader(raw))
+			req.Header = http.Header(c.header)
+			if req.Header == nil {
+				req.Header = http.Header{}
+			}
+			_, err := m.RoundTrip(req)
+			if c.ok {
+				if err != nil || sent != 1 {
+					t.Fatalf("err = %v sent = %d, want one send", err, sent)
+				}
+				return
+			}
+			if !errors.Is(err, ErrNotRecognised) || sent != 0 || countRows(t, database, "ai_spend_ledger") != 0 {
+				t.Fatalf("err = %v sent = %d rows = %d, want a refusal with nothing sent", err, sent, countRows(t, database, "ai_spend_ledger"))
+			}
+		})
+	}
+	t.Run("openai route refuses any anthropic header", func(t *testing.T) {
+		_, l, _ := newFixture(t)
+		m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Fatal("must not be sent")
+			return nil, nil
+		})}
+		raw := []byte(`{"model":"gpt-6.1-sol","max_output_tokens":100,"store":false,"input":[{"role":"user","content":"hi"}]}`)
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(raw))
+		req.Header = http.Header{"Anthropic-Version": {"2023-06-01"}}
+		if _, err := m.RoundTrip(req); !errors.Is(err, ErrNotRecognised) {
+			t.Fatalf("err = %v, want ErrNotRecognised", err)
+		}
+	})
+}
