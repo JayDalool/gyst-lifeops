@@ -259,8 +259,15 @@ func validateBody(provider, query string, body []byte) error {
 		if _, has := root["fallbacks"]; has && (root["model"] != sonnet55 || query != "beta=true") {
 			return fmt.Errorf("%w: a fallback is not allowed here", ErrNotRecognised)
 		}
-	} else if mt, _ := root["max_output_tokens"].(float64); mt < 1 || mt > maxAllowedTokens {
-		return fmt.Errorf("%w: max_output_tokens is out of range", ErrNotRecognised)
+	} else {
+		if mt, _ := root["max_output_tokens"].(float64); mt < 1 || mt > maxAllowedTokens {
+			return fmt.Errorf("%w: max_output_tokens is out of range", ErrNotRecognised)
+		}
+		// pinned(false) only rejects store:true; the key must also be present,
+		// or OpenAI would keep the default and store the response.
+		if v, has := root["store"]; !has || v != false {
+			return fmt.Errorf("%w: store must be false", ErrNotRecognised)
+		}
 	}
 	return nil
 }

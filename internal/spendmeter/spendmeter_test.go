@@ -716,7 +716,7 @@ func TestPriceRowsAreTheVerifiedOnes(t *testing.T) {
 // not refused as too large.
 func TestOpenAIPhotoDataURLLeavesTheInputCap(t *testing.T) {
 	data := strings.Repeat("A", 300_000)
-	body := []byte(fmt.Sprintf(`{"model":"gpt-6.1-sol","max_output_tokens":4000,"input":[{"role":"user","content":[{"type":"input_text","text":"hi"},{"type":"input_image","image_url":"data:image/jpeg;base64,%s","detail":"high"}]}]}`, data))
+	body := []byte(fmt.Sprintf(`{"model":"gpt-6.1-sol","max_output_tokens":4000,"store":false,"input":[{"role":"user","content":[{"type":"input_text","text":"hi"},{"type":"input_image","image_url":"data:image/jpeg;base64,%s","detail":"high"}]}]}`, data))
 	s, err := shapeOf(body)
 	if err != nil {
 		t.Fatalf("shapeOf: %v", err)
@@ -937,7 +937,7 @@ func TestExpiredOrMissingPriceIsRefused(t *testing.T) {
 		return nil, nil
 	})}
 	for _, model := range []string{"gpt-5.6-sol", "claude-unknown-9"} {
-		body := []byte(fmt.Sprintf(`{"model":%q,"max_output_tokens":10,"input":[]}`, model))
+		body := []byte(fmt.Sprintf(`{"model":%q,"max_output_tokens":10,"store":false,"input":[]}`, model))
 		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
 			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
 		if _, err := m.RoundTrip(req); !errors.Is(err, ErrNoPrice) {
@@ -1123,7 +1123,7 @@ func TestDatedSnapshotIsHeldAndOutsideThePauseUntilVerified(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(reply))}, nil
 	})}
 	send := func() error {
-		body := []byte(`{"model":"gpt-6.1-sol","max_output_tokens":10,"input":[]}`)
+		body := []byte(`{"model":"gpt-6.1-sol","max_output_tokens":10,"store":false,"input":[]}`)
 		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
 			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
 		resp, err := m.RoundTrip(req)
@@ -1580,3 +1580,18 @@ func TestCancelledRequestNeverReserves(t *testing.T) {
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// An OpenAI body must carry "store": false; leaving it out is refused.
+func TestOpenAIBodyMustCarryStoreFalse(t *testing.T) {
+	body := func(extra string) []byte {
+		return []byte(`{"model":"m","max_output_tokens":100,"input":[{"role":"user","content":"hi"}]` + extra + `}`)
+	}
+	if err := validateBody("openai", "", body(`,"store":false`)); err != nil {
+		t.Fatalf("store false refused: %v", err)
+	}
+	for name, b := range map[string][]byte{"missing": body(""), "true": body(`,"store":true`), "null": body(`,"store":null`)} {
+		if err := validateBody("openai", "", b); !errors.Is(err, ErrNotRecognised) {
+			t.Errorf("%s: err %v, want ErrNotRecognised", name, err)
+		}
+	}
+}
