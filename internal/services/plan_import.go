@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
 )
 
@@ -138,6 +139,11 @@ func (s *Service) ImportAIPlan(plan models.AIPlan, destination string, targetID 
 }
 
 func (s *Service) ImportAIPlanContext(ctx context.Context, plan models.AIPlan, destination string, targetID int64) (string, error) {
+	// Check every date before the first write, so a bad one in a later project
+	// or task cannot leave an earlier one half imported (GYST-213).
+	if err := checkAIPlanDates(plan); err != nil {
+		return "", err
+	}
 	switch destination {
 	case "project":
 		if _, err := s.Repo.ProjectByID(targetID); err != nil {
@@ -244,4 +250,28 @@ func planChecklistItems(plan models.AIPlan) []models.TaskChecklistItem {
 		items = append(items, task.Checklist...)
 	}
 	return items
+}
+
+// checkAIPlanDates refuses a plan holding a project target date or task due
+// date that is not empty or a real YYYY-MM-DD day. The message never echoes the
+// value.
+func checkAIPlanDates(plan models.AIPlan) error {
+	ok := func(v string) bool {
+		if v == "" {
+			return true
+		}
+		_, err := clock.ParseLocalDate(v)
+		return err == nil
+	}
+	for _, p := range plan.Projects {
+		if !ok(p.TargetDate) {
+			return userError("a project target date in the plan is not a real date")
+		}
+	}
+	for _, t := range allAIPlanTasks(plan) {
+		if !ok(t.DueDate) {
+			return userError("a task due date in the plan is not a real date")
+		}
+	}
+	return nil
 }
