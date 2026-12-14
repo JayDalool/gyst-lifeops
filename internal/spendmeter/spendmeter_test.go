@@ -878,3 +878,22 @@ func TestCancelledReservationNeverHoldsTheWriteLock(t *testing.T) {
 		}
 	}
 }
+
+// Expired rows count in the run; released rows neither add nor end it; only a
+// settled row ends it.
+func TestBreakerRunCountsExpiredAndSkipsReleased(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	seedUnclear(t, database, fixedNow)
+	seedUnclear(t, database, fixedNow)
+	seed(t, database, fixedNow, "released", 0)
+	if _, err := l.reserve(ctx, probeReservation()); err != nil {
+		t.Fatalf("two unclear and a released row: err = %v, want nil", err)
+	}
+	// That reservation goes stale and expires: it is the third run row.
+	fcNow := fixedNow.Add(11 * time.Minute)
+	l2 := NewLedger(database, clock.Clock{Now: func() time.Time { return fcNow }})
+	if _, err := l2.reserve(ctx, probeReservation()); !errors.Is(err, ErrPaused) {
+		t.Fatalf("two unclear and one expired row: err = %v, want ErrPaused", err)
+	}
+}

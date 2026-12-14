@@ -135,15 +135,15 @@ func breakerPause(n int) time.Duration {
 }
 
 // breakerRows is how many of the newest rows the breaker reads; the ladder
-// stops growing at 6, so a few more are enough to find the end of a run.
-const breakerRows = 40
+// stops growing at 6, so a bounded read is enough to find the run.
+const breakerRows = 200
 
-// breaker reads the trailing run of unclear rows from the ledger, so the state
-// survives a restart and no memory is involved. A run is the newest rows that
-// are 'unclear' and not corrected; a settled row, a released row or a corrected
-// row ends it. Expired rows (a settle that never arrived) neither extend nor
-// end it but do restart the pause, and a fresh 'reserved' row newer than the
-// run is the one probe in flight. After each pause exactly one probe may go.
+// breaker reads the run of unclear rows from the ledger, so the state survives
+// a restart and no memory is involved. The run is every uncorrected row in state
+// 'unclear' or 'expired' since the last settled row, newest first; released rows
+// neither add to it nor end it, and a corrected row no longer counts. While the
+// run is 3 or more only one reserved row may exist (the probe), and a new
+// probe goes only once the pause since the newest run row has passed.
 func breaker(ctx context.Context, conn *sql.Conn, now time.Time) error {
 	rows, err := conn.QueryContext(ctx, `SELECT state, corrected_micro IS NOT NULL, created_at, COALESCE(settled_at, created_at)
 		FROM ai_spend_ledger ORDER BY id DESC LIMIT ?`, breakerRows)
@@ -152,33 +152,33 @@ func breaker(ctx context.Context, conn *sql.Conn, now time.Time) error {
 	}
 	defer rows.Close()
 	run := 0
-	probeInFlight := false
+	reserved := false
 	var anchor time.Time
+scan:
 	for rows.Next() {
 		var state, created, settled string
 		var corrected bool
 		if err := rows.Scan(&state, &corrected, &created, &settled); err != nil {
 			return err
 		}
-		switch {
-		case state == "reserved":
-			if run == 0 {
-				probeInFlight = true
+		switch state {
+		case "settled":
+			break scan
+		case "reserved":
+			reserved = true
+		case "unclear", "expired":
+			if corrected {
+				continue
 			}
-			continue
-		case state == "expired":
-			if t, err := clock.ParseInstant(created); err == nil && t.After(anchor) {
-				anchor = t
-			}
-			continue
-		case state == "unclear" && !corrected:
 			run++
-			if t, err := clock.ParseInstant(settled); err == nil && t.After(anchor) {
+			stamp := settled
+			if state == "expired" {
+				stamp = created
+			}
+			if t, err := clock.ParseInstant(stamp); err == nil && t.After(anchor) {
 				anchor = t
 			}
-			continue
 		}
-		break
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -187,7 +187,7 @@ func breaker(ctx context.Context, conn *sql.Conn, now time.Time) error {
 	if pause == 0 {
 		return nil
 	}
-	if probeInFlight || now.Before(anchor.Add(pause)) {
+	if reserved || now.Before(anchor.Add(pause)) {
 		return ErrPaused
 	}
 	return nil
