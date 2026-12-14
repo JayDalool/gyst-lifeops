@@ -14,6 +14,8 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/anthropics/anthropic-sdk-go/shared"
 	"github.com/anthropics/anthropic-sdk-go/shared/constant"
+
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // anthropicBaseURL is unexported and constant in a normal build so an
@@ -55,9 +57,17 @@ func (a *Anthropic) photoModelName() string {
 }
 
 // NewAnthropic builds the adapter. The key is passed explicitly and kept
-// only inside the SDK client.
-func NewAnthropic(apiKey, model string) *Anthropic {
-	return newAnthropic(apiKey, model)
+// only inside the SDK client. Every send goes through meter (GYST-199): a nil
+// meter fails closed through spendmeter.Unwired.
+func NewAnthropic(apiKey, model string, meter http.RoundTripper) *Anthropic {
+	if meter == nil {
+		meter = spendmeter.Unwired
+	}
+	return newAnthropic(apiKey, model, option.WithHTTPClient(&http.Client{
+		Transport: meter,
+		// Same redirect rule as the default client: a 3xx is an ordinary error.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}))
 }
 
 // newAnthropic lets tests point the client at a local server.

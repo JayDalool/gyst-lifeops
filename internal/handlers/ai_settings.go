@@ -7,6 +7,7 @@ import (
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // Settings → AI provider (GYST-169, Issue #218). The API key is write-only:
@@ -67,9 +68,9 @@ func (h *Handler) coach() healthcoach.Provider {
 	var built healthcoach.Provider
 	switch cfg.Provider {
 	case services.AIProviderAnthropic:
-		built = healthcoach.NewAnthropic(cfg.Key, cfg.ChatModel).WithPhotoModel(cfg.PhotoModel)
+		built = healthcoach.NewAnthropic(cfg.Key, cfg.ChatModel, spendmeter.Unwired).WithPhotoModel(cfg.PhotoModel)
 	case services.AIProviderOpenAI:
-		built = healthcoach.NewOpenAI(cfg.Key, cfg.ChatModel).WithVisionModel(cfg.PhotoModel)
+		built = healthcoach.NewOpenAI(cfg.Key, cfg.ChatModel, spendmeter.Unwired).WithVisionModel(cfg.PhotoModel)
 	default:
 		return nil
 	}

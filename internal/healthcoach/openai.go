@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // DefaultOpenAIModel is used when HEALTH_AI_MODEL is unset: OpenAI's flagship
@@ -34,10 +36,15 @@ type OpenAI struct {
 	client      *http.Client
 }
 
-// NewOpenAI builds the adapter against the pinned OpenAI base URL.
-func NewOpenAI(apiKey, model string) *OpenAI {
+// NewOpenAI builds the adapter against the pinned OpenAI base URL. Every send
+// goes through meter (GYST-199); a nil meter fails closed through spendmeter.Unwired.
+func NewOpenAI(apiKey, model string, meter http.RoundTripper) *OpenAI {
+	if meter == nil {
+		meter = spendmeter.Unwired
+	}
 	return newOpenAI(apiKey, model, openAIBaseURL, &http.Client{
-		Timeout: 60 * time.Second,
+		Timeout:   60 * time.Second,
+		Transport: meter,
 		// A redirect would re-send the key and health data elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	})

@@ -1,0 +1,492 @@
+package spendmeter
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"lifeops-tracker/internal/clock"
+	"lifeops-tracker/internal/db"
+)
+
+// fixedNow is a fake-clock instant in the middle of a month, so the month
+// boundary is never the thing under test unless a test moves the clock.
+var fixedNow = time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
+
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (f *fakeClock) Now() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now
+}
+
+func (f *fakeClock) set(t time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.now = t
+}
+
+func newFixture(t *testing.T) (*sql.DB, *Ledger, *fakeClock) {
+	t.Helper()
+	database, err := db.Open(filepath.Join(t.TempDir(), "gyst.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
+		t.Fatal(err)
+	}
+	fc := &fakeClock{now: fixedNow}
+	c := clock.Clock{Now: fc.Now}
+	return database, NewLedger(database, c), fc
+}
+
+// seed inserts one already-settled row worth usd dollars this month.
+func seed(t *testing.T, database *sql.DB, at time.Time, state string, micro int64) {
+	t.Helper()
+	settled := any(nil)
+	if state == "settled" {
+		settled = micro
+	}
+	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
+		(agent, task, provider, model, class, state, reserved_micro, settled_micro, created_at)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', ?, ?, ?, ?)`,
+		state, micro, settled, clock.FormatInstant(at)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func usd(d float64) int64 { return int64(d*1_000_000 + 0.5) }
+
+// smallBody is a valid Anthropic-shaped request with a fixed size.
+func smallBody(model string, maxTokens int) []byte {
+	return []byte(fmt.Sprintf(`{"model":%q,"max_tokens":%d,"messages":[{"role":"user","content":"hi"}]}`, model, maxTokens))
+}
+
+func TestBoundMatchesFormula(t *testing.T) {
+	body := smallBody("claude-sonnet-5", 100)
+	got, err := Bound(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// inTokens = body bytes + 2048 margin; input priced at 2x; output at max_tokens; +10% geo.
+	in := int64(len(body)) + fixedMarginTokens
+	cost := ceilDiv(in*2*3_000_000, 1_000_000) + ceilDiv(100*15_000_000, 1_000_000)
+	want := ceilDiv(cost*11, 10)
+	if got != want {
+		t.Fatalf("Bound = %d, want %d", got, want)
+	}
+}
+
+func TestBoundRemovesImageBase64AndCountsPerImage(t *testing.T) {
+	plain := smallBody("claude-sonnet-5", 100)
+	data := strings.Repeat("A", 40_000)
+	withImage := []byte(fmt.Sprintf(`{"model":"claude-sonnet-5","max_tokens":100,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":%q}}]}]}`, data))
+	bImage, err := Bound(withImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The 40,000 base64 bytes are not counted as text; each image adds 4,784 tokens.
+	s, err := shapeOf(withImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.images != 1 || s.inBytes >= int64(len(withImage)) {
+		t.Fatalf("image not removed: images=%d inBytes=%d len=%d", s.images, s.inBytes, len(withImage))
+	}
+	bPlain, _ := Bound(plain)
+	if bImage <= bPlain {
+		t.Fatalf("image bound %d should exceed a plain text bound %d by its token count", bImage, bPlain)
+	}
+}
+
+func TestBoundRefusesBadShapes(t *testing.T) {
+	cases := map[string][]byte{
+		"not json":      []byte("{"),
+		"no max_tokens": []byte(`{"model":"claude-sonnet-5","messages":[]}`),
+		"no model":      []byte(`{"max_tokens":10,"messages":[]}`),
+		"unknown model": smallBody("claude-unknown-9", 10),
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Bound(body); err == nil {
+				t.Fatal("expected refusal")
+			}
+		})
+	}
+	big := []byte(`{"model":"claude-sonnet-5","max_tokens":10,"messages":[{"role":"user","content":"` + strings.Repeat("x", 200_001) + `"}]}`)
+	if _, err := Bound(big); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("over 200,000 bytes: err = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestFallbackAddsSecondPrice(t *testing.T) {
+	plain := smallBody("claude-opus-5-5", 50)
+	withFallback := []byte(fmt.Sprintf(`{"model":"claude-opus-5-5","max_tokens":50,"fallbacks":{"default":{}},"messages":[{"role":"user","content":"hi"}]}`))
+	a, err := Bound(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Bound(withFallback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b <= a {
+		t.Fatalf("fallback bound %d should exceed plain %d", b, a)
+	}
+}
+
+// c1 (ledger level): concurrent reservations never admit more than the line.
+func TestConcurrentReservationsNeverCrossTheLine(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seed(t, database, fixedNow.Add(-time.Hour), "settled", usd(19.90))
+
+	amount, err := Bound(smallBody("claude-sonnet-5", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	accepted := 0
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := l.reserve(context.Background(), reservation{
+				agent: "coach", task: "chat", provider: "anthropic",
+				model: "claude-sonnet-5", class: ClassNormal, amount: amount,
+			})
+			if err == nil {
+				mu.Lock()
+				accepted++
+				mu.Unlock()
+			} else if !errors.Is(err, ErrOperatingLimit) && !errors.Is(err, ErrPaused) {
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	counted, err := l.Counted(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counted > OperatingMicro {
+		t.Fatalf("counted %d µUSD crosses the 20 USD line", counted)
+	}
+	if accepted == 0 {
+		t.Fatal("expected at least one reservation to fit under the line")
+	}
+	if accepted == 10 {
+		t.Fatal("expected some reservations to be refused")
+	}
+}
+
+// c1 (transport level): 10 concurrent requests at 19.90 USD never cross 20 USD.
+// Replies carry no usage, so each reserved row is held as unclear at worst case.
+func TestTenConcurrentRequestsAtNineteenNinetyStayUnderTwenty(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seed(t, database, fixedNow.Add(-time.Hour), "settled", usd(19.90))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Write([]byte(`{"id":"x"}`))
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	m := &Meter{Ledger: l, Routes: []Route{{Provider: "anthropic", Host: host, Path: "/v1/messages"}}}
+	client := &http.Client{Transport: m}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+				http.MethodPost, srv.URL+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 1)))
+			resp, err := client.Do(req)
+			if err == nil {
+				resp.Body.Close()
+				mu.Lock()
+				ok++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	counted, err := l.Counted(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counted > OperatingMicro {
+		t.Fatalf("counted %d µUSD crosses the 20 USD line", counted)
+	}
+	if ok == 0 || ok == 10 {
+		t.Fatalf("accepted %d of 10; expected some but not all", ok)
+	}
+}
+
+// c2: each call settles to exactly one row carrying agent, task, model, tokens and cost.
+func TestEachCallSettlesToOneRow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	reply := `{"stop_reason":"end_turn","usage":{"input_tokens":12,"output_tokens":3}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Write([]byte(reply))
+	}))
+	defer srv.Close()
+	m := &Meter{Ledger: l, Routes: []Route{{Provider: "anthropic", Host: strings.TrimPrefix(srv.URL, "http://"), Path: "/v1/messages"}}}
+	client := &http.Client{Transport: m}
+
+	for i := 0; i < 3; i++ {
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			http.MethodPost, srv.URL+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+
+	var rows, settled int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 3 {
+		t.Fatalf("rows = %d, want 3 (one per call)", rows)
+	}
+	if err := database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger WHERE state='settled' AND agent='coach' AND task='chat' AND model='claude-sonnet-5' AND provider='anthropic' AND input_tokens=12 AND output_tokens=3 AND settled_micro > 0`).Scan(&settled); err != nil {
+		t.Fatal(err)
+	}
+	if settled != 3 {
+		t.Fatalf("settled rows with the expected fields = %d, want 3", settled)
+	}
+}
+
+// c3: warning at 15 USD, operating refusal at 20 for normal calls, hard cap at 30.
+func TestWarningAndLimitsWithFakeClock(t *testing.T) {
+	if LevelFor(usd(14.99)) != LevelNormal || LevelFor(usd(15)) != LevelWarning {
+		t.Fatal("warning must start at 15 USD")
+	}
+	if LevelFor(usd(20)) != LevelOperating || LevelFor(usd(30)) != LevelHardCap {
+		t.Fatal("operating and hard-cap levels are wrong")
+	}
+
+	amount, _ := Bound(smallBody("claude-sonnet-5", 1))
+
+	database, l, _ := newFixture(t)
+	seed(t, database, fixedNow.Add(-time.Hour), "settled", usd(20)-amount+1)
+	if _, err := l.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassNormal, amount: amount}); !errors.Is(err, ErrOperatingLimit) {
+		t.Fatalf("normal call over 20 USD: err = %v, want ErrOperatingLimit", err)
+	}
+	if _, err := l.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassUrgent, amount: amount}); err != nil {
+		t.Fatalf("urgent call under 30 USD: err = %v, want nil", err)
+	}
+
+	database2, l2, _ := newFixture(t)
+	seed(t, database2, fixedNow.Add(-time.Hour), "settled", usd(30)-amount+1)
+	if _, err := l2.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassUrgent, amount: amount}); !errors.Is(err, ErrHardCap) {
+		t.Fatalf("any call over 30 USD: err = %v, want ErrHardCap", err)
+	}
+}
+
+// Spend from an earlier month does not count; the next month starts at zero.
+func TestCountedSpendIsThisMonthOnly(t *testing.T) {
+	database, l, fc := newFixture(t)
+	seed(t, database, time.Date(2026, 11, 30, 23, 0, 0, 0, time.UTC), "settled", usd(29))
+	counted, _ := l.Counted(context.Background())
+	if counted != 0 {
+		t.Fatalf("last month counted = %d, want 0", counted)
+	}
+	// 12:00 UTC on 1 December is still 1 December in the Winnipeg timezone.
+	fc.set(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	seed(t, database, time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC), "settled", usd(1))
+	counted, _ = l.Counted(context.Background())
+	if counted != usd(1) {
+		t.Fatalf("this month counted = %d, want %d", counted, usd(1))
+	}
+}
+
+func TestSettleOutcomes(t *testing.T) {
+	type tc struct {
+		name      string
+		resp      func(w http.ResponseWriter)
+		transport error
+		state     string
+		counted   int64 // expected counted after the call, in µUSD (0 means "worst case" check)
+	}
+	noUsage := func(w http.ResponseWriter) { w.Write([]byte(`{"id":"x"}`)) }
+	cases := []tc{
+		{name: "2xx with usage settles", state: "settled", resp: func(w http.ResponseWriter) {
+			w.Write([]byte(`{"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`))
+		}},
+		{name: "refusal with usage settles", state: "settled", resp: func(w http.ResponseWriter) {
+			w.Write([]byte(`{"stop_reason":"refusal","usage":{"input_tokens":5,"output_tokens":0}}`))
+		}},
+		{name: "per-iteration usage priced per model", state: "settled", resp: func(w http.ResponseWriter) {
+			w.Write([]byte(`{"usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"claude-opus-5-5","input_tokens":5,"output_tokens":1},{"model":"claude-sonnet-5","input_tokens":5,"output_tokens":1}]}}`))
+		}},
+		{name: "2xx without usage is unclear", state: "unclear", resp: noUsage},
+		{name: "server error is unclear", state: "unclear", resp: func(w http.ResponseWriter) {
+			w.WriteHeader(500)
+			w.Write([]byte(`{"error":"x"}`))
+		}},
+		{name: "dial failure releases at zero", state: "released", transport: &net.OpError{Op: "dial", Err: errors.New("refused")}},
+		{name: "other transport failure is unclear", state: "unclear", transport: errors.New("reset by peer")},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			database, l, _ := newFixture(t)
+			m := &Meter{Ledger: l, Next: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if c.transport != nil {
+					return nil, c.transport
+				}
+				rec := httptest.NewRecorder()
+				c.resp(rec)
+				if rec.Code == 0 {
+					rec.Code = 200
+				}
+				return rec.Result(), nil
+			}), Routes: []Route{{Provider: "anthropic", Host: "api.anthropic.com", Path: "/v1/messages"}}}
+			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+				http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
+			resp, err := m.RoundTrip(req)
+			if c.transport != nil {
+				if err == nil {
+					t.Fatal("transport error must surface")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			} else {
+				resp.Body.Close()
+			}
+			var state string
+			if err := database.QueryRow(`SELECT state FROM ai_spend_ledger`).Scan(&state); err != nil {
+				t.Fatal(err)
+			}
+			if state != c.state {
+				t.Fatalf("state = %q, want %q", state, c.state)
+			}
+		})
+	}
+}
+
+func TestRefusalsWriteNoRow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("a refused request must never be sent")
+		return nil, nil
+	})}
+	body := smallBody("claude-sonnet-5", 10)
+	labelled := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal})
+
+	req, _ := http.NewRequestWithContext(labelled, http.MethodPost, "https://api.anthropic.com/v1/complete", bytes.NewReader(body))
+	if _, err := m.RoundTrip(req); !errors.Is(err, ErrNotRecognised) {
+		t.Fatalf("unknown route: err = %v, want ErrNotRecognised", err)
+	}
+	req, _ = http.NewRequestWithContext(context.Background(), http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+	if _, err := m.RoundTrip(req); !errors.Is(err, ErrNoLabel) {
+		t.Fatalf("no label: err = %v, want ErrNoLabel", err)
+	}
+	var rows int
+	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows)
+	if rows != 0 {
+		t.Fatalf("refused calls wrote %d rows", rows)
+	}
+}
+
+func TestUnclearRowPausesUntilCorrected(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seed(t, database, fixedNow.Add(-time.Hour), "unclear", usd(0.01))
+	if _, err := l.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassNormal, amount: 1}); !errors.Is(err, ErrPaused) {
+		t.Fatalf("with an uncorrected unclear row: err = %v, want ErrPaused", err)
+	}
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE state = 'unclear'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassNormal, amount: 1}); err != nil {
+		t.Fatalf("after correction: err = %v, want nil", err)
+	}
+}
+
+func TestStaleReservationExpiresButStillCounts(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seed(t, database, fixedNow.Add(-11*time.Minute), "reserved", usd(2))
+	if _, err := l.reserve(context.Background(), reservation{agent: "a", task: "t", provider: "anthropic", model: "claude-sonnet-5", class: ClassNormal, amount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE reserved_micro = ?`, usd(2)).Scan(&state)
+	if state != "expired" {
+		t.Fatalf("stale reservation state = %q, want expired", state)
+	}
+	counted, _ := l.Counted(context.Background())
+	if counted != usd(2)+1 {
+		t.Fatalf("counted = %d, want the expired worst case plus the new reservation", counted)
+	}
+}
+
+// c4: the push sender and the attention producers never import the meter or the coach.
+func TestPushAndAttentionDoNotImportMeter(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "services", "attention*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, filepath.Join("..", "services", "push.go"))
+	banned := []string{"lifeops-tracker/internal/spendmeter", "lifeops-tracker/internal/healthcoach"}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, f, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range parsed.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			for _, b := range banned {
+				if path == b {
+					t.Errorf("%s imports %s", filepath.Base(f), b)
+				}
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join("..", "services", "push.go")); err != nil {
+		t.Fatalf("push.go not found: %v", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestUnwiredRefusesEverySend(t *testing.T) {
+	req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "a", Task: "t", Class: ClassNormal}),
+		http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
+	if _, err := Unwired.RoundTrip(req); !errors.Is(err, ErrNotWired) {
+		t.Fatalf("err = %v, want ErrNotWired", err)
+	}
+}

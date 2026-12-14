@@ -1,0 +1,277 @@
+package spendmeter
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"time"
+)
+
+// Route is one request shape the meter recognises. Anything else is refused.
+type Route struct {
+	Provider string
+	Host     string
+	Path     string
+}
+
+// DefaultRoutes are the only AI endpoints GYST may call.
+func DefaultRoutes() []Route {
+	return []Route{
+		{Provider: "anthropic", Host: "api.anthropic.com", Path: "/v1/messages"},
+		{Provider: "openai", Host: "api.openai.com", Path: "/v1/responses"},
+	}
+}
+
+const (
+	// maxResponseBytes caps how much of a reply is read before settling.
+	maxResponseBytes = 2 << 20
+	// maxRequestBytes caps the body read before bounding; the input cap is
+	// applied after image data is removed, so this is only a memory guard.
+	maxRequestBytes = 8 << 20
+	// settleTimeout bounds the reserve and settle writes, which run detached
+	// from the request so a cancelled question still settles its row.
+	settleTimeout = 5 * time.Second
+)
+
+// Meter is the one fail-closed transport for AI sends. It reserves the worst
+// case before a request leaves, sends it once, and settles the row from the
+// reply before the caller sees the body.
+type Meter struct {
+	Ledger *Ledger
+	// Next performs the real send. Nil means http.DefaultTransport.
+	Next   http.RoundTripper
+	Routes []Route // nil means DefaultRoutes
+}
+
+// Label names the agent, task and class of one AI call. The adapter sets it on
+// the request context; a request without one is refused.
+type Label struct {
+	Agent string
+	Task  string
+	Class Class
+}
+
+type labelKey struct{}
+
+// WithLabel returns ctx carrying the label for the next AI call.
+func WithLabel(ctx context.Context, l Label) context.Context {
+	return context.WithValue(ctx, labelKey{}, l)
+}
+
+func labelFrom(ctx context.Context) (Label, bool) {
+	l, ok := ctx.Value(labelKey{}).(Label)
+	if !ok || l.Agent == "" || l.Task == "" || (l.Class != ClassNormal && l.Class != ClassUrgent) {
+		return Label{}, false
+	}
+	return l, true
+}
+
+// match returns the provider of the route the request is for.
+func (m *Meter) match(req *http.Request) (string, bool) {
+	routes := m.Routes
+	if routes == nil {
+		routes = DefaultRoutes()
+	}
+	if req.Method != http.MethodPost || req.URL == nil {
+		return "", false
+	}
+	for _, r := range routes {
+		if req.URL.Host == r.Host && req.URL.Path == r.Path {
+			return r.Provider, true
+		}
+	}
+	return "", false
+}
+
+// RoundTrip implements http.RoundTripper.
+func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
+	provider, ok := m.match(req)
+	if !ok {
+		closeBody(req)
+		return nil, ErrNotRecognised
+	}
+	label, ok := labelFrom(req.Context())
+	if !ok {
+		closeBody(req)
+		return nil, ErrNoLabel
+	}
+	if err := req.Context().Err(); err != nil {
+		closeBody(req)
+		return nil, err
+	}
+
+	body, err := readBody(req)
+	if err != nil {
+		return nil, err
+	}
+	shape, err := shapeOf(body)
+	if err != nil {
+		return nil, err
+	}
+	amount, err := Bound(body)
+	if err != nil {
+		return nil, err
+	}
+
+	settleCtx := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(req.Context()), settleTimeout)
+	}
+
+	rctx, cancel := settleCtx()
+	id, err := m.Ledger.reserve(rctx, reservation{
+		agent: label.Agent, task: label.Task, provider: provider,
+		model: shape.model, class: label.Class, amount: amount,
+	})
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+
+	next := m.Next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	clone := req.Clone(req.Context())
+	clone.Body = io.NopCloser(bytes.NewReader(body))
+	clone.ContentLength = int64(len(body))
+	clone.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+
+	resp, sendErr := next.RoundTrip(clone)
+	if sendErr != nil {
+		state, settled := "unclear", (*int64)(nil)
+		if isDialError(sendErr) {
+			zero := int64(0)
+			state, settled = "released", &zero
+		}
+		m.settle(id, state, settled, 0, 0)
+		return nil, sendErr
+	}
+
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	resp.Body.Close()
+	if readErr != nil || len(raw) > maxResponseBytes {
+		m.settle(id, "unclear", nil, 0, 0)
+		return nil, ErrResponseRead
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+	resp.ContentLength = int64(len(raw))
+
+	if resp.StatusCode/100 == 2 {
+		if u, ok := parseUsage(raw); ok {
+			cost, in, out, priced := usageCost(u, shape.model)
+			if priced {
+				m.settle(id, "settled", &cost, in, out)
+				return resp, nil
+			}
+		}
+	}
+	m.settle(id, "unclear", nil, 0, 0)
+	return resp, nil
+}
+
+// settle writes the outcome with its own context; a failure leaves the row
+// 'reserved', which expires after reservationTTL, still counted.
+func (m *Meter) settle(id int64, state string, settled *int64, in, out int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+	defer cancel()
+	_ = m.Ledger.settle(ctx, id, state, settled, in, out)
+}
+
+// readBody reads the request body and restores it on the request.
+func readBody(req *http.Request) ([]byte, error) {
+	if req.Body == nil || req.Body == http.NoBody {
+		return nil, ErrNotRecognised
+	}
+	body, err := io.ReadAll(io.LimitReader(req.Body, maxRequestBytes+1))
+	req.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxRequestBytes {
+		return nil, ErrTooLarge
+	}
+	return body, nil
+}
+
+func closeBody(req *http.Request) {
+	if req.Body != nil {
+		req.Body.Close()
+	}
+}
+
+// isDialError reports a send that never reached the provider: nothing was
+// charged, so the reservation is released at zero.
+func isDialError(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// usage is the token counts of one usage block.
+type usage struct {
+	Model         string `json:"model"`
+	InputTokens   int64  `json:"input_tokens"`
+	OutputTokens  int64  `json:"output_tokens"`
+	CacheCreation int64  `json:"cache_creation_input_tokens"`
+	CacheRead     int64  `json:"cache_read_input_tokens"`
+}
+
+type replyUsage struct {
+	usage
+	Iterations []usage `json:"iterations"`
+}
+
+// parseUsage reads the usage block of a 2xx reply. A reply without usage is
+// not settled (the caller records 'unclear').
+func parseUsage(raw []byte) (replyUsage, bool) {
+	var reply struct {
+		Usage *replyUsage `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil || reply.Usage == nil {
+		return replyUsage{}, false
+	}
+	return *reply.Usage, true
+}
+
+// usageCost prices a reply. Each iteration is priced at its own model when it
+// names one, else at the request model; with no iterations the top-level usage
+// is priced at the request model. A model without a price is not priced.
+// Cache writes are priced at the highest input rate, which errs high.
+func usageCost(u replyUsage, requestModel string) (cost, in, out int64, ok bool) {
+	entries := u.Iterations
+	if len(entries) == 0 {
+		entries = []usage{u.usage}
+	}
+	for _, e := range entries {
+		model := e.Model
+		if model == "" {
+			model = requestModel
+		}
+		p, known := prices[model]
+		if !known {
+			return 0, 0, 0, false
+		}
+		// Tenths of a micro-USD, so the 0.1 cache-read rate stays integral.
+		tenths := (e.InputTokens*10+e.CacheCreation*cacheWriteMult*10)*p.InPerMTok +
+			e.CacheRead*p.InPerMTok + e.OutputTokens*10*p.OutPerMTok
+		cost += ceilDiv(tenths, 10*1_000_000)
+		in += e.InputTokens + e.CacheCreation + e.CacheRead
+		out += e.OutputTokens
+	}
+	return cost, in, out, true
+}
+
+// unwired refuses every send. Callers that have no meter yet use it so that
+// an AI call fails closed instead of going out unmetered.
+type unwired struct{}
+
+func (unwired) RoundTrip(req *http.Request) (*http.Response, error) {
+	closeBody(req)
+	return nil, ErrNotWired
+}
+
+// Unwired is the fail-closed transport used until a Meter is wired.
+var Unwired http.RoundTripper = unwired{}

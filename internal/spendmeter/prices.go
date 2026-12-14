@@ -1,0 +1,194 @@
+// Package spendmeter caps what GYST spends on AI (GYST-199, Issue #348).
+//
+// Every AI send leaves through Meter, an http.RoundTripper that refuses any
+// request it does not recognise, reserves the worst case in the ledger before
+// the request goes out, and settles the row once the reply is read. The ledger
+// is one SQLite table (ai_spend_ledger); counted spend is computed from it.
+package spendmeter
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// Money is held in micro-USD (1 USD = 1,000,000) as int64 so sums never drift.
+const (
+	WarningMicro   int64 = 15_000_000
+	OperatingMicro int64 = 20_000_000
+	HardCapMicro   int64 = 30_000_000
+
+	maxInputBytes      = 200_000
+	imageTokens        = 4784
+	replayedTurnTokens = 4000
+	fixedMarginTokens  = 2048
+	cacheWriteMult     = 2 // highest input-side multiplier (1-hour cache write)
+	geoNum, geoDen     = 11, 10
+)
+
+// Price is micro-USD per million tokens: $15 per MTok is 15_000_000.
+// One token then costs Price/1e6 micro-USD.
+//
+// UNVERIFIED: these two rows are placeholders that keep the bound testable.
+// They must be checked against Anthropic's pricing page before the ledger
+// goes live (A2). Unknown models are refused (ErrNoPrice), so a missing row
+// fails closed.
+type Price struct {
+	InPerMTok  int64
+	OutPerMTok int64
+}
+
+var prices = map[string]Price{
+	"claude-opus-5-5": {InPerMTok: 15_000_000, OutPerMTok: 75_000_000},
+	"claude-sonnet-5": {InPerMTok: 3_000_000, OutPerMTok: 15_000_000},
+}
+
+// fallbackModel is the named fallback priced in when a request carries a
+// fallbacks block, since the API may re-serve a refusal on it.
+const fallbackModel = "claude-sonnet-5"
+
+// ceilDiv returns ceil(a/b) for non-negative a and b > 0.
+func ceilDiv(a, b int64) int64 { return (a + b - 1) / b }
+
+// tokenCost is the micro-USD cost of tokens at a per-MTok price, rounded up.
+func tokenCost(tokens, perMTok int64) int64 { return ceilDiv(tokens*perMTok, 1_000_000) }
+
+// requestShape is what the bound needs from one request body.
+type requestShape struct {
+	model     string
+	maxTokens int64
+	inBytes   int64 // body bytes without image base64, plus schema bytes again
+	images    int64
+	turns     int64 // replayed assistant turns
+	fallback  bool
+}
+
+// shapeOf reads the request body. It refuses bodies it cannot parse, a missing
+// model or max_tokens, and bodies over the input cap once image data is removed.
+func shapeOf(body []byte) (requestShape, error) {
+	var doc any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return requestShape{}, fmt.Errorf("%w: body is not JSON", ErrNotRecognised)
+	}
+	root, ok := doc.(map[string]any)
+	if !ok {
+		return requestShape{}, fmt.Errorf("%w: body is not an object", ErrNotRecognised)
+	}
+	var s requestShape
+	s.model, _ = root["model"].(string)
+	if mt, ok := numberField(root, "max_tokens"); ok {
+		s.maxTokens = mt
+	} else if mt, ok := numberField(root, "max_output_tokens"); ok {
+		s.maxTokens = mt
+	}
+	if s.maxTokens <= 0 {
+		return requestShape{}, fmt.Errorf("%w: max_tokens is missing", ErrNotRecognised)
+	}
+	if s.model == "" {
+		return requestShape{}, fmt.Errorf("%w: model is missing", ErrNotRecognised)
+	}
+	s.fallback = root["fallbacks"] != nil
+
+	var imageB64 int64
+	s.images, imageB64 = countImages(doc)
+	if msgs, ok := root["messages"].([]any); ok {
+		for _, m := range msgs {
+			if obj, ok := m.(map[string]any); ok && obj["role"] == "assistant" {
+				s.turns++
+			}
+		}
+	}
+	var schema int64
+	if tools, ok := root["tools"]; ok {
+		raw, err := json.Marshal(tools)
+		if err != nil {
+			return requestShape{}, fmt.Errorf("%w: tools", ErrNotRecognised)
+		}
+		schema = int64(len(raw))
+	}
+	afterImages := int64(len(body)) - imageB64
+	if afterImages > maxInputBytes {
+		return requestShape{}, ErrTooLarge
+	}
+	s.inBytes = afterImages + schema
+	return s, nil
+}
+
+func numberField(m map[string]any, key string) (int64, bool) {
+	f, ok := m[key].(float64)
+	if !ok {
+		return 0, false
+	}
+	return int64(f), true
+}
+
+// countImages counts base64 image blocks and the bytes of their data strings.
+func countImages(v any) (count, b64 int64) {
+	switch t := v.(type) {
+	case map[string]any:
+		if t["type"] == "image" {
+			if src, ok := t["source"].(map[string]any); ok {
+				if data, ok := src["data"].(string); ok {
+					count++
+					b64 += int64(len(data))
+				}
+			}
+		}
+		for _, child := range t {
+			c, b := countImages(child)
+			count += c
+			b64 += b
+		}
+	case []any:
+		for _, child := range t {
+			c, b := countImages(child)
+			count += c
+			b64 += b
+		}
+	}
+	return count, b64
+}
+
+// boundFor is the worst-case cost of one request at one model's prices: input
+// tokens at the highest input-side price, max_tokens at the output price, plus
+// 10% for geo routing.
+func boundFor(s requestShape, p Price) int64 {
+	inTokens := s.inBytes + s.images*imageTokens + s.turns*replayedTurnTokens + fixedMarginTokens
+	cost := tokenCost(inTokens*cacheWriteMult, p.InPerMTok) + tokenCost(s.maxTokens, p.OutPerMTok)
+	return ceilDiv(cost*geoNum, geoDen)
+}
+
+// Bound returns the reserved amount, in micro-USD, for one request body.
+func Bound(body []byte) (int64, error) {
+	s, err := shapeOf(body)
+	if err != nil {
+		return 0, err
+	}
+	p, ok := prices[s.model]
+	if !ok {
+		return 0, fmt.Errorf("%w: %s", ErrNoPrice, s.model)
+	}
+	total := boundFor(s, p)
+	if s.fallback {
+		fp, ok := prices[fallbackModel]
+		if !ok {
+			return 0, fmt.Errorf("%w: %s", ErrNoPrice, fallbackModel)
+		}
+		total += boundFor(s, fp)
+	}
+	return total, nil
+}
+
+// Typed refusals. The transport returns these before any bytes leave, so a
+// caller can tell a spend refusal from a provider failure with errors.Is.
+var (
+	ErrNotRecognised  = errors.New("spendmeter: request is not a recognised AI call")
+	ErrNoLabel        = errors.New("spendmeter: request has no agent, task and class label")
+	ErrNoPrice        = errors.New("spendmeter: no price for this model")
+	ErrTooLarge       = errors.New("spendmeter: request body is over the input cap")
+	ErrPaused         = errors.New("spendmeter: AI is paused until an unclear charge is corrected")
+	ErrOperatingLimit = errors.New("spendmeter: the AI operating limit for this month is reached")
+	ErrHardCap        = errors.New("spendmeter: the AI hard cap for this month is reached")
+	ErrNotWired       = errors.New("spendmeter: no meter is wired; AI calls are refused")
+	ErrResponseRead   = errors.New("spendmeter: the provider reply could not be read")
+)

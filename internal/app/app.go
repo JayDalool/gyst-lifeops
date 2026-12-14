@@ -19,6 +19,7 @@ import (
 	"lifeops-tracker/internal/providers/hevy"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
+	"lifeops-tracker/internal/spendmeter"
 	"lifeops-tracker/internal/tzdb"
 )
 
@@ -193,13 +194,13 @@ func healthCoachProvider(c HealthAIConfig) healthcoach.Provider {
 	case "anthropic":
 		if c.AnthropicKey != "" {
 			log.Printf("Health Coach: provider anthropic enabled")
-			return healthcoach.NewAnthropic(c.AnthropicKey, c.Model).WithPhotoModel(c.VisionModel)
+			return healthcoach.NewAnthropic(c.AnthropicKey, c.Model, spendmeter.Unwired).WithPhotoModel(c.VisionModel)
 		}
 		log.Printf("Health Coach: disabled (ANTHROPIC_API_KEY not set)")
 	case "openai":
 		if c.OpenAIKey != "" {
 			log.Printf("Health Coach: provider openai enabled")
-			return healthcoach.NewOpenAI(c.OpenAIKey, c.Model).WithVisionModel(c.VisionModel)
+			return healthcoach.NewOpenAI(c.OpenAIKey, c.Model, spendmeter.Unwired).WithVisionModel(c.VisionModel)
 		}
 		log.Printf("Health Coach: disabled (OPENAI_API_KEY not set)")
 	case "":

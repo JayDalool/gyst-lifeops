@@ -211,7 +211,7 @@ func (c *oaiCapture) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestOpenAIBaseURLIsPinned(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "http://attacker.invalid")
 	ct := &oaiCapture{}
-	o := NewOpenAI("test-only-key", "")
+	o := NewOpenAI("test-only-key", "", nil)
 	o.client.Transport = ct
 	if _, err := o.Respond(context.Background(), oaiReq()); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestOpenAIDoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 	}))
 	defer first.Close()
-	o := NewOpenAI("test-only-key", "")
+	o := NewOpenAI("test-only-key", "", nil)
 	o.baseURL = first.URL + "/v1"
 	if _, err := o.Respond(context.Background(), oaiReq()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err %v", err)
@@ -244,7 +244,7 @@ func TestOpenAIRedirect301Refused(t *testing.T) {
 		http.Redirect(w, r, "http://attacker.invalid/", http.StatusMovedPermanently)
 	}))
 	defer first.Close()
-	o := NewOpenAI("test-only-key", "")
+	o := NewOpenAI("test-only-key", "", nil)
 	o.baseURL = first.URL + "/v1"
 	if _, err := o.Respond(context.Background(), oaiReq()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err %v", err)
