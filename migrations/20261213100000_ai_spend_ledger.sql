@@ -30,9 +30,7 @@ CREATE TABLE ai_spend_ledger (
 CREATE INDEX ai_spend_ledger_created ON ai_spend_ledger (created_at);
 CREATE INDEX ai_spend_ledger_state ON ai_spend_ledger (state);
 
--- Append-only (plan P3). Corrections live in ai_spend_corrections, added after
--- the ledger table above.
--- A row starts as a reservation and INSERT OR REPLACE
+-- Append-only (plan P3). A row starts as a reservation, and INSERT OR REPLACE
 -- cannot replace one (a REPLACE fires the insert trigger, not the delete one).
 CREATE TRIGGER ai_spend_ledger_insert BEFORE INSERT ON ai_spend_ledger
 WHEN NEW.state <> 'reserved' OR NEW.settled_micro IS NOT NULL

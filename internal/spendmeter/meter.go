@@ -372,7 +372,7 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (cost, in, out 
 		p := prices[base]
 		// Tenths of a micro-USD, so the 0.1 cache-read rate stays integral.
 		tenths := (e.InputTokens*10+e.CacheCreation*cacheWriteMult*10)*p.InPerMTok +
-			e.CacheRead*p.InPerMTok + e.OutputTokens*10*p.OutPerMTok
+			e.CacheRead*10*p.CacheReadPerMTok + e.OutputTokens*10*p.OutPerMTok
 		c := ceilDiv(tenths, 10*1_000_000)
 		if e.InferenceGeo != "" && e.InferenceGeo != "global" {
 			c = ceilDiv(c*geoNum, geoDen)

@@ -668,10 +668,10 @@ func TestUnwiredRefusesEverySend(t *testing.T) {
 // a change here must come with a new check of those pages.
 func TestPriceRowsAreTheVerifiedOnes(t *testing.T) {
 	want := map[string]Price{
-		"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
-		"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
-		"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
-		"gpt-6.1-sol":       {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+		"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000, CacheReadPerMTok: 200_000},
+		"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000},
+		"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
+		"gpt-6.1-sol":       {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
 	}
 	if len(prices) != len(want) {
 		t.Fatalf("%d price rows, want %d", len(prices), len(want))
@@ -1125,5 +1125,146 @@ func TestDatedSnapshotIsHeldAndOutsideThePauseUntilVerified(t *testing.T) {
 	}
 	if err := send(); !errors.Is(err, ErrPaused) {
 		t.Fatalf("after three unclear rows: err = %v, want ErrPaused", err)
+	}
+}
+
+// Cache-read tokens settle at the model's own cache-read price: 0.10 USD per
+// MTok on Sonnet 5.5 and 0.20 on Opus 5.5 (Anthropic models page, 2026-12-13).
+func TestCacheReadSettlesAtTheModelsCacheReadPrice(t *testing.T) {
+	u := replyUsage{usage: usage{CacheRead: 1_000_000}}
+	for model, want := range map[string]int64{"claude-sonnet-5-5": 100_000, "claude-opus-5-5": 200_000} {
+		got, _, _, st := usageCost(u, model, false)
+		if st != priceOK || got != want {
+			t.Errorf("%s: cache read cost %d (status %d), want %d", model, got, st, want)
+		}
+	}
+}
+
+// A caller's cancel cannot end a correction's BEGIN or COMMIT: with a context
+// that is already cancelled the correction still completes (plan P4).
+func TestCorrectionIgnoresTheCallersCancel(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seedUnclear(t, database, fixedNow)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// db.Conn on a cancelled context fails before BEGIN: nothing is written.
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err == nil {
+		if countRows(t, database, "ai_spend_corrections") != 1 || countRows(t, database, "audit_events") != 1 {
+			t.Fatal("a completed correction must write both rows")
+		}
+		return
+	}
+	if countRows(t, database, "ai_spend_corrections") != 0 || countRows(t, database, "audit_events") != 0 {
+		t.Fatal("a refused correction wrote a row")
+	}
+}
+
+func dumpLedger(t *testing.T, database *sql.DB) string {
+	t.Helper()
+	rows, err := database.Query(`SELECT id, agent, task, provider, model, class, state, reserved_micro, settled_micro, price_date, price_rev, input_tokens, output_tokens, created_at, settled_at FROM ai_spend_ledger ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out strings.Builder
+	for rows.Next() {
+		var id, res, rev, in, outT int64
+		var agent, task, prov, model, class, state, pd, created string
+		var settled sql.NullInt64
+		var settledAt sql.NullString
+		if err := rows.Scan(&id, &agent, &task, &prov, &model, &class, &state, &res, &settled, &pd, &rev, &in, &outT, &created, &settledAt); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(&out, id, agent, task, prov, model, class, state, res, settled, pd, rev, in, outT, created, settledAt)
+	}
+	return out.String()
+}
+
+func countRows(t *testing.T, database *sql.DB, table string) int {
+	t.Helper()
+	var n int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// (a) A correction appends its own row and an audit record; no ledger row is
+// updated or deleted. Counted spend drops to the corrected figure.
+func TestCorrectionNeverUpdatesOrDeletesALedgerRow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		seedUnclear(t, database, fixedNow)
+	}
+	seed(t, database, fixedNow, "settled", usd(1))
+	before := dumpLedger(t, database)
+	countedBefore, _ := l.Counted(ctx)
+
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
+		t.Fatalf("correct: %v", err)
+	}
+	if after := dumpLedger(t, database); after != before {
+		t.Fatalf("a ledger row changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if n := countRows(t, database, "ai_spend_corrections"); n != 1 {
+		t.Fatalf("corrections = %d, want 1", n)
+	}
+	var detail, action string
+	if err := database.QueryRow(`SELECT action, detail FROM audit_events`).Scan(&action, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if action != "settings.ai_usage.correct" || detail != "held=1 corrected=0" {
+		t.Fatalf("audit row %q %q", action, detail)
+	}
+	countedAfter, _ := l.Counted(ctx)
+	if countedAfter != countedBefore-1 {
+		t.Fatalf("counted %d -> %d, want one micro-USD less", countedBefore, countedAfter)
+	}
+	// Only a held row: the settled row cannot be corrected.
+	if err := l.Correct(ctx, 4, 0, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+		t.Fatalf("correct a settled row: %v, want ErrCorrectionRefused", err)
+	}
+	if err := l.Correct(ctx, 2, 5, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+		t.Fatalf("correct above the held amount: %v, want ErrCorrectionRefused", err)
+	}
+}
+
+// (b) A second correction on the same row is refused and writes nothing.
+func TestSecondCorrectionOnTheSameRowIsRefused(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	seedUnclear(t, database, fixedNow)
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Correct(ctx, 1, 0, ReasonBilledLess); !errors.Is(err, ErrCorrectionRefused) {
+		t.Fatalf("second correction: %v, want ErrCorrectionRefused", err)
+	}
+	if countRows(t, database, "ai_spend_corrections") != 1 || countRows(t, database, "audit_events") != 1 {
+		t.Fatalf("a refused second correction wrote a row")
+	}
+}
+
+// (c) If the audit insert fails, neither the correction nor the audit row is written.
+func TestFailedAuditInsertWritesNeitherRow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seedUnclear(t, database, fixedNow)
+	before := dumpLedger(t, database)
+	err := l.correct(context.Background(), 1, 0, ReasonNotBilled, func(context.Context, *sql.Conn, int64, int64, int64) error {
+		return errors.New("audit insert failed")
+	})
+	if err == nil {
+		t.Fatal("expected the audit failure to surface")
+	}
+	if countRows(t, database, "ai_spend_corrections") != 0 || countRows(t, database, "audit_events") != 0 {
+		t.Fatal("a correction or audit row was written although the audit insert failed")
+	}
+	if dumpLedger(t, database) != before {
+		t.Fatal("the ledger changed")
+	}
+	// The row can still be corrected afterwards.
+	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled); err != nil {
+		t.Fatalf("correct after a failed attempt: %v", err)
 	}
 }

@@ -33,28 +33,31 @@ const (
 // comment. A model with no row is refused (ErrNoPrice), so a model that is not
 // priced here fails closed rather than going out unmetered.
 type Price struct {
-	InPerMTok  int64
-	OutPerMTok int64
+	InPerMTok        int64
+	OutPerMTok       int64
+	CacheReadPerMTok int64 // settlement only; the reservation takes no cache discount
 }
 
 var prices = map[string]Price{
 	// Anthropic, base input and output, https://platform.claude.com/docs/en/about-claude/pricing
 	// checked 2026-12-13. Cache writes are bounded at the 1h rate (2x input).
-	// Opus 5.5 cache reads: the Anthropic models page (checked 2026-12-13) lists
-	// them at 5% of input, 0.20 USD per MTok; the plan's figure is 0.20. The code
-	// prices them at 0.40 (0.1x input, see usageCost) and keeps the higher figure
-	// to over-record cost.
-	"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
-	// Sonnet 5.5 cache reads: the Anthropic models page (checked 2026-12-13) lists
-	// them at 5% of input, 0.10 USD per MTok; the plan's figure is 0.10. The code
-	// prices them at 0.20 (0.1x input, see usageCost) and keeps the higher figure
-	// to over-record cost.
-	"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
-	"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+	// Cache reads: the Anthropic models page, https://platform.claude.com/docs/en/models/overview
+	// (checked 2026-12-13), lists them at 5% of input for Opus 5.5 and Sonnet 5.5
+	// (0.20 and 0.10 USD per MTok) and 10% for Sonnet 5 (0.20). The reservation
+	// before each call never takes a cache discount (see boundFor).
+	// Opus 5.5 source: the Anthropic models page, https://platform.claude.com/docs/en/models/overview,
+	// checked 2026-12-13: input 4, output 20, cache reads 5% of input = 0.20 USD
+	// per MTok. The plan lists cache reads at 0.20 (read 2026-11-30).
+	"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000, CacheReadPerMTok: 200_000},
+	// Sonnet 5.5 source: the same page, checked 2026-12-13: input 2, output 10,
+	// cache reads 5% of input = 0.10. The plan lists 0.10 (read 2026-11-30).
+	"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000},
+	"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
 	// OpenAI, standard text tier, short context (<=272K input),
 	// https://developers.openai.com/api/docs/pricing checked 2026-12-13.
-	// Cached input is priced at the full input rate here, which errs high.
-	"gpt-6.1-sol": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+	// Cached input is priced at 0.20 USD per MTok here (0.1x input); the plan
+	// lists 0.10, so this errs high.
+	"gpt-6.1-sol": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
 	// gpt-5.6-sol has no row: its published price ended 2026-11-30 and no dated
 	// price replaced it, so it is refused with the "no verified price" sentence
 	// until a dated row is added here (plan Q5).

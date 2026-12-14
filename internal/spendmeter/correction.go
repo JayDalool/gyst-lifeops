@@ -56,8 +56,13 @@ func (l *Ledger) correct(ctx context.Context, rowID, corrected int64, reason str
 		return err
 	}
 	defer conn.Close()
+	// BEGIN, COMMIT and ROLLBACK run on their own timeout, which the caller's
+	// cancel cannot end (plan P4): a cancel must not leave the write lock held
+	// or a half-written correction.
+	txCtx, cancelTx := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancelTx()
 	rollback := rollbackFunc(ctx, conn)
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if _, err := conn.ExecContext(txCtx, "BEGIN IMMEDIATE"); err != nil {
 		rollback()
 		return err
 	}
@@ -88,7 +93,7 @@ func (l *Ledger) correct(ctx context.Context, rowID, corrected int64, reason str
 	if err := audit(ctx, conn, rowID, held, corrected); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+	if _, err := conn.ExecContext(txCtx, "COMMIT"); err != nil {
 		return err
 	}
 	committed = true
