@@ -71,6 +71,33 @@ func isAlertFile(rel string) bool {
 
 var alertBanned = []string{mod + "spendmeter", mod + "healthcoach"}
 
+// Imports no production file may use: they open raw connections or processes,
+// which would reach a provider without the meter. Any alias is resolved by path.
+var bannedImports = map[string]string{
+	"os/exec":           "starts a process",
+	"net/http/httputil": "builds a reverse proxy or raw dump client",
+}
+
+// rawDial names the calls that open a socket directly, by import path.
+var rawDial = map[string]map[string]bool{
+	"net":        {"Dial": true, "DialTimeout": true, "Dialer": true, "DialTCP": true, "DialUDP": true},
+	"crypto/tls": {"Dial": true, "DialWithDialer": true, "Dialer": true},
+}
+
+// localName is the name a file uses for an import: the alias when there is one,
+// else the last path element (a trailing /vN is skipped).
+func localName(path, alias string) string {
+	if alias != "" {
+		return alias
+	}
+	parts := strings.Split(path, "/")
+	last := parts[len(parts)-1]
+	if len(parts) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {
+		last = parts[len(parts)-2]
+	}
+	return last
+}
+
 // violations lists what is wrong with one file. rel is slash-separated and
 // relative to the repository root.
 func violations(rel string, src []byte) []string {
@@ -80,21 +107,24 @@ func violations(rel string, src []byte) []string {
 		return []string{rel + ": does not parse: " + err.Error()}
 	}
 	var out []string
-	httpName := ""
+	// byName maps a local package name to its import path, aliases resolved.
+	byName := map[string]string{}
 	for _, imp := range f.Imports {
 		path, _ := strconv.Unquote(imp.Path.Value)
 		name := ""
 		if imp.Name != nil {
 			name = imp.Name.Name
 		}
+		if name == "." {
+			out = append(out, rel+": dot-imports "+path)
+		}
+		byName[localName(path, name)] = path
 		switch {
-		case path == "net/http":
-			httpName = "http"
-			if name != "" {
-				httpName = name
-			}
 		case path == webpushImport && !webpushAllowed[rel]:
 			out = append(out, rel+": imports web push outside services/push.go")
+		}
+		if why, bad := bannedImports[path]; bad {
+			out = append(out, rel+": imports "+path+" ("+why+")")
 		}
 		for _, p := range sdkPrefixes {
 			if strings.HasPrefix(path, p) && !sdkAllowed[rel] {
@@ -118,10 +148,14 @@ func violations(rel string, src []byte) []string {
 		if !ok {
 			return true
 		}
-		if httpName != "" && id.Name == httpName && httpUse[sel.Sel.Name] && !httpAllowed[rel] {
+		path := byName[id.Name]
+		if path == "net/http" && httpUse[sel.Sel.Name] && !httpAllowed[rel] {
 			out = append(out, rel+": uses http."+sel.Sel.Name+" outside the allowed files")
 		}
-		if sites, ok := constructorSites[sel.Sel.Name]; ok && (id.Name == "healthcoach" || id.Name == "spendmeter") && !sites[rel] {
+		if names, ok := rawDial[path]; ok && names[sel.Sel.Name] {
+			out = append(out, rel+": opens a socket with "+path+"."+sel.Sel.Name)
+		}
+		if sites, ok := constructorSites[sel.Sel.Name]; ok && (path == mod+"healthcoach" || path == mod+"spendmeter") && !sites[rel] {
 			out = append(out, rel+": builds "+id.Name+"."+sel.Sel.Name+" outside its call sites")
 		}
 		return true
@@ -224,6 +258,45 @@ var _ = healthcoach.ErrBusy`},
 		{"attention producer imports healthcoach", "internal/services/attention_sources.go", `package services
 import "lifeops-tracker/internal/healthcoach"
 var _ = healthcoach.ErrBusy`},
+		{"aliased healthcoach constructor", "internal/services/x.go", `package services
+import hc "lifeops-tracker/internal/healthcoach"
+func f() { hc.NewAnthropic("k", "", nil) }`},
+		{"aliased spendmeter Meter", "internal/handlers/x.go", `package handlers
+import sm "lifeops-tracker/internal/spendmeter"
+var m = &sm.Meter{}`},
+		{"net.Dial", "internal/services/x.go", `package services
+import "net"
+func f() { net.Dial("tcp", "api.anthropic.com:443") }`},
+		{"aliased net.DialTimeout", "internal/services/x.go", `package services
+import n "net"
+func f() { n.DialTimeout("tcp", "x:1", 0) }`},
+		{"tls.Dial", "internal/services/x.go", `package services
+import "crypto/tls"
+func f() { tls.Dial("tcp", "api.anthropic.com:443", nil) }`},
+		{"aliased tls.Dial", "internal/services/x.go", `package services
+import t "crypto/tls"
+func f() { t.Dial("tcp", "x:1", nil) }`},
+		{"os/exec curl", "internal/services/x.go", `package services
+import "os/exec"
+func f() { exec.Command("curl", "https://api.anthropic.com").Run() }`},
+		{"aliased os/exec", "internal/services/x.go", `package services
+import sh "os/exec"
+func f() { sh.Command("curl").Run() }`},
+		{"httputil", "internal/services/x.go", `package services
+import "net/http/httputil"
+var _ = httputil.NewSingleHostReverseProxy`},
+		{"aliased httputil", "internal/services/x.go", `package services
+import hu "net/http/httputil"
+var _ = hu.DumpRequest`},
+		{"main.go opens a client", "main.go", `package main
+import "net/http"
+func main() { http.Get("https://api.anthropic.com") }`},
+		{"scripts main uses os/exec", "scripts/tool/main.go", `package main
+import "os/exec"
+func main() { exec.Command("curl").Run() }`},
+		{"cmd main dials", "cmd/tool/main.go", `package main
+import "net"
+func main() { net.Dial("tcp", "x:1") }`},
 		{"web push outside push.go", "internal/services/other.go", `package services
 import _ "github.com/SherClockHolmes/webpush-go"`},
 	}
