@@ -38,8 +38,9 @@ WHEN NEW.state <> 'reserved' OR NEW.settled_micro IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger rows start reserved and are never replaced'); END;
 
 -- A settled, released, unclear or held row is final ('held' is a dated served
--- model name whose billing is not verified: worst case, outside the breaker); so is any row that has a
--- correction. A correction never changes a ledger row: it is its own row below.
+-- model name whose billing is not verified: worst case, outside the breaker);
+-- so is any row that has a correction. A correction never changes a ledger row:
+-- it is its own row below.
 CREATE TRIGGER ai_spend_ledger_final BEFORE UPDATE ON ai_spend_ledger
 WHEN OLD.state IN ('settled', 'released', 'unclear', 'held')
   OR EXISTS (SELECT 1 FROM ai_spend_corrections WHERE ledger_id = OLD.id)
@@ -70,7 +71,7 @@ CREATE TABLE ai_spend_corrections (
     corrected_at TEXT NOT NULL CHECK (length(corrected_at) = 30)
 );
 
--- Only a held row (unclear or expired), only downwards (never above what was
+-- Only a held row (unclear, expired or held), only downwards (never above what was
 -- held), once. A settled, released or reserved row cannot be corrected.
 CREATE TRIGGER ai_spend_corrections_insert BEFORE INSERT ON ai_spend_corrections
 WHEN EXISTS (SELECT 1 FROM ai_spend_corrections WHERE id = NEW.id OR ledger_id = NEW.ledger_id)

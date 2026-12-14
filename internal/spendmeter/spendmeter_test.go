@@ -1140,22 +1140,31 @@ func TestCacheReadSettlesAtTheModelsCacheReadPrice(t *testing.T) {
 	}
 }
 
-// A caller's cancel cannot end a correction's BEGIN or COMMIT: with a context
-// that is already cancelled the correction still completes (plan P4).
+// A caller's cancel cannot end a correction's COMMIT (plan P4): the audit hook
+// cancels the caller's context after the correction row is inserted, so the
+// cancel lands between the INSERT and COMMIT. The correction must still commit,
+// with exactly one correction row and one audit row.
 func TestCorrectionIgnoresTheCallersCancel(t *testing.T) {
 	database, l, _ := newFixture(t)
 	seedUnclear(t, database, fixedNow)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	// db.Conn on a cancelled context fails before BEGIN: nothing is written.
-	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err == nil {
-		if countRows(t, database, "ai_spend_corrections") != 1 || countRows(t, database, "audit_events") != 1 {
-			t.Fatal("a completed correction must write both rows")
+	defer cancel()
+	audit := defaultAudit(l)
+	err := l.correct(ctx, 1, 0, ReasonNotBilled, func(c context.Context, conn *sql.Conn, id, held, corrected int64) error {
+		if err := audit(c, conn, id, held, corrected); err != nil {
+			return err
 		}
-		return
+		cancel()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("correct after the caller cancelled: %v", err)
 	}
-	if countRows(t, database, "ai_spend_corrections") != 0 || countRows(t, database, "audit_events") != 0 {
-		t.Fatal("a refused correction wrote a row")
+	if n := countRows(t, database, "ai_spend_corrections"); n != 1 {
+		t.Fatalf("correction rows = %d, want 1", n)
+	}
+	if n := countRows(t, database, "audit_events"); n != 1 {
+		t.Fatalf("audit rows = %d, want 1", n)
 	}
 }
 

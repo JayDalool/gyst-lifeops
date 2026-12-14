@@ -48,7 +48,7 @@ figure in the Anthropic Console. Until then only the Console limit protects.
   each. It is read from the ledger, so a restart does not clear it. A good answer
   clears it; so will the correction form when it ships.
 - "The AI budget for this month is used up": over US$20 counted. It opens again on
-  the 1st (app timezone). A held (unclear) row counts at its worst case until it
+  the 1st (app timezone). An unclear or held row counts at its worst case until it
   is corrected.
 - "has no verified price": the model is not in the price table (for example
   `gpt-5.6-sol`, whose published price ended 2026-11-30). Choose a priced model in

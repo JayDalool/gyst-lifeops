@@ -17,7 +17,7 @@ const (
 )
 
 // ErrCorrectionRefused is returned when a correction is not allowed: the row is
-// not a held (unclear or expired) row, the amount is above what was held or
+// not a held (unclear, expired or held) row, the amount is above what was held or
 // negative, the reason is unknown, or the row already has a correction.
 var ErrCorrectionRefused = errors.New("spendmeter: the correction was refused")
 
