@@ -147,10 +147,10 @@ func (h *Handler) spendCard(ctx context.Context, ai aiSettingsData, notice, errT
 // spendModelNotes says which saved or environment models have no price row
 // (AI is refused for them) and when Opus was asked for, by name and source.
 func (h *Handler) spendModelNotes(ai aiSettingsData) (noPrice, opus []string) {
-	provider, chat, photo, source := ai.Provider, ai.ChatModel, ai.PhotoModel, "saved in Settings"
+	provider, chat, photo, source := ai.Provider, ai.ChatModel, ai.PhotoModel, "set in Settings"
 	on := ai.KeySaved
 	if ai.EnvManaged {
-		on, source = h.Coach != nil, "the server environment"
+		on, source = h.Coach != nil, "set by the server environment"
 		provider, chat, photo = "", h.AIEnvChatModel, h.AIEnvPhotoModel
 		if h.Coach != nil {
 			provider = h.Coach.Name()
@@ -186,7 +186,7 @@ func (h *Handler) spendModelNotes(ai aiSettingsData) (noPrice, opus []string) {
 			noPrice = append(noPrice, fmt.Sprintf("No verified price for %s, so AI %s is refused until one is added.", m, use.label))
 		}
 		if provider == services.AIProviderAnthropic && spendmeter.IsOpus(m) {
-			opus = append(opus, fmt.Sprintf("Opus is on for %s (%s), from %s. It costs about twice as much as Sonnet.", use.label, m, source))
+			opus = append(opus, fmt.Sprintf("Opus is on for %s (%s), %s. It costs about twice as much as Sonnet.", use.label, m, source))
 		}
 	}
 	return noPrice, opus

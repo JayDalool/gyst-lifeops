@@ -200,7 +200,7 @@ func TestSettingsSpendNoPriceAndOpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := f.settings(t)
-	wantAll(t, page, "Opus is on for chat (claude-opus-5-5), from saved in Settings.")
+	wantAll(t, page, "Opus is on for chat (claude-opus-5-5), set in Settings.")
 	wantNone(t, page, "Opus is on for photos", "No verified price")
 
 	if err := f.h.Service.SaveAISettings(services.AISettingsInput{Provider: "anthropic", PhotoModel: "claude-opus-5-5", APIKey: fakeAIKey}); err != nil {
@@ -218,7 +218,7 @@ func TestSettingsSpendEnvironmentManaged(t *testing.T) {
 	f.h.AIEnvChatModel = "claude-opus-5-5"
 	page := f.settings(t)
 	wantAll(t, page, "The server environment configures the provider. You can still correct held amounts here.",
-		"Opus is on for chat (claude-opus-5-5), from the server environment.")
+		"Opus is on for chat (claude-opus-5-5), set by the server environment.")
 }
 
 func TestSettingsSpendReadErrorShowsNoAmount(t *testing.T) {
