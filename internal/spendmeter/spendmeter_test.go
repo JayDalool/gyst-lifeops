@@ -570,10 +570,11 @@ func TestUnwiredRefusesEverySend(t *testing.T) {
 // a change here must come with a new check of those pages.
 func TestPriceRowsAreTheVerifiedOnes(t *testing.T) {
 	want := map[string]Price{
-		"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
-		"claude-sonnet-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
-		"gpt-5.6-sol":     {InPerMTok: 5_000_000, OutPerMTok: 30_000_000},
-		"gpt-6.1-sol":     {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+		"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
+		"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+		"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+		"gpt-5.6-sol":       {InPerMTok: 5_000_000, OutPerMTok: 30_000_000},
+		"gpt-6.1-sol":       {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
 	}
 	if len(prices) != len(want) {
 		t.Fatalf("%d price rows, want %d", len(prices), len(want))

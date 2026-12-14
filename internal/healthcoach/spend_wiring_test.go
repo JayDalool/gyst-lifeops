@@ -26,16 +26,20 @@ type recordingProvider struct {
 	calls  atomic.Int64
 	reply  string
 	models []string
+	// fallbacks is the raw fallbacks value of each request ("" when absent).
+	fallbacks []string
 }
 
 func (p *recordingProvider) RoundTrip(req *http.Request) (*http.Response, error) {
 	p.calls.Add(1)
 	raw, _ := io.ReadAll(req.Body)
 	var m struct {
-		Model string `json:"model"`
+		Model     string          `json:"model"`
+		Fallbacks json.RawMessage `json:"fallbacks"`
 	}
 	_ = json.Unmarshal(raw, &m)
 	p.models = append(p.models, m.Model)
+	p.fallbacks = append(p.fallbacks, string(m.Fallbacks))
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -105,18 +109,28 @@ func TestCoachAndPhotoSendThroughMeterAndSettle(t *testing.T) {
 	}
 }
 
-// Sonnet is the default for Coach chat and meal photos (c6).
-func TestDefaultModelIsSonnetForChatAndPhotos(t *testing.T) {
-	if DefaultAnthropicModel != "claude-sonnet-5" {
-		t.Fatalf("default model %q, want claude-sonnet-5", DefaultAnthropicModel)
+// A blank chat or photo model means claude-sonnet-5-5 (c6). Chat names the
+// claude-sonnet-5 fallback; the photo carries none.
+func TestDefaultModelIsSonnet55ForChatAndPhotos(t *testing.T) {
+	if DefaultAnthropicModel != "claude-sonnet-5-5" {
+		t.Fatalf("default model %q, want claude-sonnet-5-5", DefaultAnthropicModel)
 	}
+	photoJSON, _ := json.Marshal(goodVision)
 	fake := &recordingProvider{reply: message("end_turn", `[{"type":"text","text":"ok"}]`)}
 	m, _ := wiredMeter(t, fake)
-	if _, err := NewAnthropic("test-only-key", "", m).Respond(context.Background(), coachRequest()); err != nil {
+	a := NewAnthropic("test-only-key", "", m)
+	if _, err := a.Respond(context.Background(), coachRequest()); err != nil {
 		t.Fatal(err)
 	}
-	if len(fake.models) != 1 || fake.models[0] != "claude-sonnet-5" {
-		t.Fatalf("models sent %v, want claude-sonnet-5", fake.models)
+	fake.reply = message("end_turn", `[{"type":"text","text":`+string(photoJSON)+`}]`)
+	if _, err := a.AnalyzeFoodPhoto(context.Background(), fakeJPEG); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(fake.models) != "[claude-sonnet-5-5 claude-sonnet-5-5]" {
+		t.Fatalf("models sent %v, want claude-sonnet-5-5 for chat and photo", fake.models)
+	}
+	if fake.fallbacks[0] != `[{"model":"claude-sonnet-5"}]` || fake.fallbacks[1] != "" {
+		t.Fatalf("fallbacks sent %q, want only the named chat fallback", fake.fallbacks)
 	}
 }
 
@@ -129,6 +143,9 @@ func TestSavedOpusModelIsNotOverwritten(t *testing.T) {
 	}
 	if len(fake.models) != 1 || fake.models[0] != "claude-opus-5-5" {
 		t.Fatalf("models sent %v, want the saved claude-opus-5-5", fake.models)
+	}
+	if fake.fallbacks[0] != "" {
+		t.Fatalf("Opus must carry no fallback, got %s", fake.fallbacks[0])
 	}
 }
 

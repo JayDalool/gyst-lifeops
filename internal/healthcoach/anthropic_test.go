@@ -78,7 +78,9 @@ func TestAnthropicToolLoop(t *testing.T) {
 		t.Fatalf("requests %d", len(f.requests))
 	}
 	first, second := f.requests[0], f.requests[1]
-	if first["model"] != DefaultAnthropicModel || first["fallbacks"] != "default" {
+	// The named fallback replaces the old "default" route (GYST-199 P6).
+	fb, _ := first["fallbacks"].([]any)
+	if first["model"] != DefaultAnthropicModel || len(fb) != 1 || fb[0].(map[string]any)["model"] != namedFallbackModel {
 		t.Fatalf("model/fallbacks: %v %v", first["model"], first["fallbacks"])
 	}
 	if oc, _ := first["output_config"].(map[string]any); oc["effort"] != "low" {

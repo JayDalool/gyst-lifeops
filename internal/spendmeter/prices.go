@@ -40,8 +40,9 @@ type Price struct {
 var prices = map[string]Price{
 	// Anthropic, base input and output, https://platform.claude.com/docs/en/about-claude/pricing
 	// checked 2026-12-13. Cache writes are bounded at the 1h rate (2x input).
-	"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
-	"claude-sonnet-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+	"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
+	"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+	"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
 	// OpenAI, standard text tier, short context (<=272K input),
 	// https://developers.openai.com/api/docs/pricing checked 2026-12-13.
 	// Cached input is priced at the full input rate here, which errs high.

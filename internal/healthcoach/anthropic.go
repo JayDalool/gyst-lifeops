@@ -13,7 +13,6 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/anthropics/anthropic-sdk-go/shared"
-	"github.com/anthropics/anthropic-sdk-go/shared/constant"
 
 	"lifeops-tracker/internal/spendmeter"
 )
@@ -24,9 +23,14 @@ import (
 // can change it, and only to a loopback address.
 var anthropicBaseURL = "https://api.anthropic.com/"
 
-// DefaultAnthropicModel is used when HEALTH_AI_MODEL is unset. Sonnet is the
-// everyday model (GYST-199 c6); Opus runs only when Jay names it in Settings.
-const DefaultAnthropicModel = "claude-sonnet-5"
+// DefaultAnthropicModel is what a blank chat or photo model means. Sonnet 5.5
+// is the everyday model (GYST-199 c6); Opus runs only when Jay names it in
+// Settings or the environment, and never carries a fallback.
+const DefaultAnthropicModel = "claude-sonnet-5-5"
+
+// namedFallbackModel is the only fallback the meter allows, and only for chat on
+// DefaultAnthropicModel. Photos and every other model carry none.
+const namedFallbackModel = "claude-sonnet-5"
 
 // maxSteps bounds the tool loop: a handful of reads, then an answer.
 const maxSteps = 6
@@ -130,17 +134,21 @@ func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) 
 		}
 	}
 	for step := 0; step < maxSteps; step++ {
-		resp, err := a.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
+		params := anthropic.BetaMessageNewParams{
 			Model:        a.model,
 			MaxTokens:    4000,
 			System:       []anthropic.BetaTextBlockParam{{Text: req.System}},
 			Messages:     messages,
 			Tools:        tools,
 			OutputConfig: anthropic.BetaOutputConfigParam{Effort: anthropic.BetaOutputConfigEffortLow},
-			// Refusals are re-served by the API's default fallback route.
-			Fallbacks: anthropic.BetaFallbacksParamUnion{OfDefault: constant.ValueOf[constant.Default]()},
-			Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
-		})
+		}
+		// Refusals on the default model are re-served by one named fallback, priced
+		// by the meter. No other model, and no photo, carries a fallback.
+		if a.model == DefaultAnthropicModel {
+			params.Fallbacks = anthropic.BetaFallbacksParamUnion{OfBetaFallbackArray: []anthropic.BetaFallbackParam{{Model: namedFallbackModel}}}
+			params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
+		}
+		resp, err := a.client.Beta.Messages.New(ctx, params)
 		if err != nil {
 			return Response{}, mapAnthropicError(err)
 		}
