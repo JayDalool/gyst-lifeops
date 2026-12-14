@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"net"
 	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 )
 
@@ -149,7 +149,11 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	if next == nil {
 		next = http.DefaultTransport
 	}
-	clone := req.Clone(req.Context())
+	// "No connection" means the transport never obtained one: GotConn did not
+	// fire. Only then can nothing have been sent, so only then is a row released.
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	clone := req.Clone(httptrace.WithClientTrace(req.Context(), trace))
 	clone.Body = io.NopCloser(bytes.NewReader(body))
 	clone.ContentLength = int64(len(body))
 	// One send per reservation: with no GetBody the transport can never replay
@@ -163,7 +167,7 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, sendErr := next.RoundTrip(clone)
 	if sendErr != nil {
 		state, settled := "unclear", (*int64)(nil)
-		if isDialError(sendErr) {
+		if !connected.Load() {
 			zero := int64(0)
 			state, settled = "released", &zero
 		}
@@ -223,13 +227,6 @@ func closeBody(req *http.Request) {
 	}
 }
 
-// isDialError reports a send that never reached the provider: nothing was
-// charged, so the reservation is released at zero.
-func isDialError(err error) bool {
-	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial"
-}
-
 // usage is the token counts of one usage block.
 type usage struct {
 	Model         string `json:"model"`
@@ -237,30 +234,42 @@ type usage struct {
 	OutputTokens  int64  `json:"output_tokens"`
 	CacheCreation int64  `json:"cache_creation_input_tokens"`
 	CacheRead     int64  `json:"cache_read_input_tokens"`
+	// InferenceGeo is the geo the call ran in. Anything but "global" bills 1.1x.
+	InferenceGeo string `json:"inference_geo"`
 }
 
 type replyUsage struct {
 	usage
 	Iterations []usage `json:"iterations"`
+	// served is the top-level model field of the reply: the model that answered.
+	served string
 }
 
 // parseUsage reads the usage block of a 2xx reply. A reply without usage is
 // not settled (the caller records 'unclear').
 func parseUsage(raw []byte) (replyUsage, bool) {
 	var reply struct {
+		Model string      `json:"model"`
 		Usage *replyUsage `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &reply); err != nil || reply.Usage == nil {
 		return replyUsage{}, false
 	}
-	return *reply.Usage, true
+	u := *reply.Usage
+	u.served = reply.Model
+	return u, true
 }
 
 // usageCost prices a reply. Each iteration is priced at its own model when it
-// names one, else at the request model; with no iterations the top-level usage
-// is priced at the request model. A model without a price is not priced.
+// names one, else at the served model (the reply's top-level model field, or
+// the request model when the reply names none); with no iterations the
+// top-level usage is priced at the served model. A served model without a
+// price is not priced, and the row goes to unclear at its worst case.
 // Cache writes are priced at the highest input rate, which errs high.
 func usageCost(u replyUsage, requestModel string) (cost, in, out int64, ok bool) {
+	if u.served != "" {
+		requestModel = u.served
+	}
 	entries := u.Iterations
 	if len(entries) == 0 {
 		entries = []usage{u.usage}
@@ -277,7 +286,11 @@ func usageCost(u replyUsage, requestModel string) (cost, in, out int64, ok bool)
 		// Tenths of a micro-USD, so the 0.1 cache-read rate stays integral.
 		tenths := (e.InputTokens*10+e.CacheCreation*cacheWriteMult*10)*p.InPerMTok +
 			e.CacheRead*p.InPerMTok + e.OutputTokens*10*p.OutPerMTok
-		cost += ceilDiv(tenths, 10*1_000_000)
+		c := ceilDiv(tenths, 10*1_000_000)
+		if e.InferenceGeo != "" && e.InferenceGeo != "global" {
+			c = ceilDiv(c*geoNum, geoDen)
+		}
+		cost += c
 		in += e.InputTokens + e.CacheCreation + e.CacheRead
 		out += e.OutputTokens
 	}

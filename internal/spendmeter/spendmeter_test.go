@@ -330,68 +330,162 @@ func TestCountedSpendIsThisMonthOnly(t *testing.T) {
 	}
 }
 
-func TestSettleOutcomes(t *testing.T) {
-	type tc struct {
-		name      string
-		resp      func(w http.ResponseWriter)
-		transport error
-		state     string
-		counted   int64 // expected counted after the call, in µUSD (0 means "worst case" check)
+// settleRow runs one send through a real Meter and a real loopback transport
+// and returns the single ledger row's state and settled amount. The provider
+// behind the loopback is a fake that answers with handler.
+func settleRow(t *testing.T, scheme string, handler http.HandlerFunc, model string, ctxFn func() (context.Context, context.CancelFunc), closedPort bool) (state string, settled sql.NullInt64, err error) {
+	t.Helper()
+	database, l, _ := newFixture(t)
+	var host string
+	var next http.RoundTripper = http.DefaultTransport
+	switch {
+	case closedPort:
+		ln, lerr := net.Listen("tcp", "127.0.0.1:0")
+		if lerr != nil {
+			t.Fatal(lerr)
+		}
+		host = ln.Addr().String()
+		ln.Close()
+	case scheme == "https":
+		srv := httptest.NewTLSServer(handler)
+		t.Cleanup(srv.Close)
+		host = strings.TrimPrefix(srv.URL, "https://")
+		// The client does not trust the test certificate: the handshake fails.
+	default:
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		host = strings.TrimPrefix(srv.URL, "http://")
 	}
-	noUsage := func(w http.ResponseWriter) { w.Write([]byte(`{"id":"x"}`)) }
+	m := &Meter{Ledger: l, Next: next, Routes: []Route{{Provider: "anthropic", Scheme: scheme, Host: host, Path: "/v1/messages"}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	if ctxFn != nil {
+		ctx, cancel = ctxFn()
+	}
+	defer cancel()
+	req, _ := http.NewRequestWithContext(WithLabel(ctx, Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		http.MethodPost, scheme+"://"+host+"/v1/messages", bytes.NewReader(smallBody(model, 10)))
+	resp, err := (&http.Client{Transport: m}).Do(req)
+	if err == nil {
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+	if qerr := database.QueryRow(`SELECT state, settled_micro FROM ai_spend_ledger`).Scan(&state, &settled); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+		t.Fatal(qerr)
+	}
+	return state, settled, err
+}
+
+func statusReply(status int, body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}
+}
+
+// Every named outcome, through the real transport: only a send that never got
+// a connection is released; every other non-settled outcome is held as unclear.
+func TestSettleOutcomes(t *testing.T) {
+	const sonnet = "claude-sonnet-5-5"
+	usageOK := `{"model":"claude-sonnet-5-5","stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`
+	type tc struct {
+		name    string
+		handler http.HandlerFunc
+		model   string
+		state   string
+		cost    int64 // expected settled micro-USD when state is settled
+	}
+	// 5 in + 2 out at 2 and 10 USD per MTok: 10 + 20 = 30 micro-USD.
 	cases := []tc{
-		{name: "2xx with usage settles", state: "settled", resp: func(w http.ResponseWriter) {
-			w.Write([]byte(`{"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`))
-		}},
-		{name: "refusal with usage settles", state: "settled", resp: func(w http.ResponseWriter) {
-			w.Write([]byte(`{"stop_reason":"refusal","usage":{"input_tokens":5,"output_tokens":0}}`))
-		}},
-		{name: "per-iteration usage priced per model", state: "settled", resp: func(w http.ResponseWriter) {
-			w.Write([]byte(`{"usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"claude-opus-5-5","input_tokens":5,"output_tokens":1},{"model":"claude-sonnet-5","input_tokens":5,"output_tokens":1}]}}`))
-		}},
-		{name: "2xx without usage is unclear", state: "unclear", resp: noUsage},
-		{name: "server error is unclear", state: "unclear", resp: func(w http.ResponseWriter) {
-			w.WriteHeader(500)
-			w.Write([]byte(`{"error":"x"}`))
-		}},
-		{name: "dial failure releases at zero", state: "released", transport: &net.OpError{Op: "dial", Err: errors.New("refused")}},
-		{name: "other transport failure is unclear", state: "unclear", transport: errors.New("reset by peer")},
+		{name: "200 with usage", handler: statusReply(200, usageOK), state: "settled", cost: 30},
+		{name: "refusal with usage", handler: statusReply(200, `{"model":"claude-sonnet-5-5","stop_reason":"refusal","usage":{"input_tokens":5,"output_tokens":0}}`), state: "settled", cost: 10},
+		{name: "two iterations on two models", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"claude-opus-5-5","input_tokens":5,"output_tokens":1},{"model":"claude-sonnet-5","input_tokens":5,"output_tokens":1}]}}`), state: "settled", cost: 40 + 20},
+		{name: "geo us", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"us"}}`), state: "settled", cost: 33},
+		{name: "geo global", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"global"}}`), state: "settled", cost: 30},
+		{name: "geo unknown", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"mars"}}`), state: "settled", cost: 33},
+		{name: "served model is read from the top-level field", handler: statusReply(200, `{"model":"claude-opus-5-5","usage":{"input_tokens":5,"output_tokens":2}}`), state: "settled", cost: 60},
+		{name: "unpriced served model", handler: statusReply(200, `{"model":"claude-unknown-9","usage":{"input_tokens":5,"output_tokens":2}}`), state: "unclear"},
+		{name: "200 without usage", handler: statusReply(200, `{"id":"x"}`), state: "unclear"},
+		{name: "200 truncated", handler: func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Length", "500")
+			w.WriteHeader(200)
+			w.Write([]byte(usageOK[:20]))
+		}, state: "unclear"},
+		{name: "reply over 2 MB", handler: statusReply(200, `{"pad":"`+strings.Repeat("x", maxResponseBytes+10)+`"}`), state: "unclear"},
+	}
+	for _, status := range []int{400, 401, 408, 409, 413, 429, 500, 503, 529} {
+		cases = append(cases, tc{name: fmt.Sprintf("status %d", status), handler: statusReply(status, `{"error":"x"}`), state: "unclear"})
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			database, l, _ := newFixture(t)
-			m := &Meter{Ledger: l, Next: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if c.transport != nil {
-					return nil, c.transport
-				}
-				rec := httptest.NewRecorder()
-				c.resp(rec)
-				if rec.Code == 0 {
-					rec.Code = 200
-				}
-				return rec.Result(), nil
-			}), Routes: []Route{{Provider: "anthropic", Scheme: "https", Host: "api.anthropic.com", Path: "/v1/messages"}}}
-			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
-				http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
-			resp, err := m.RoundTrip(req)
-			if c.transport != nil {
-				if err == nil {
-					t.Fatal("transport error must surface")
-				}
-			} else if err != nil {
-				t.Fatal(err)
-			} else {
-				resp.Body.Close()
+			model := c.model
+			if model == "" {
+				model = sonnet
 			}
-			var state string
-			if err := database.QueryRow(`SELECT state FROM ai_spend_ledger`).Scan(&state); err != nil {
-				t.Fatal(err)
-			}
+			state, settled, err := settleRow(t, "http", c.handler, model, nil, false)
+			_ = err
 			if state != c.state {
 				t.Fatalf("state = %q, want %q", state, c.state)
 			}
+			if c.state == "settled" && settled.Int64 != c.cost {
+				t.Fatalf("settled = %d, want %d", settled.Int64, c.cost)
+			}
 		})
 	}
+
+	t.Run("timeout after the connection is unclear", func(t *testing.T) {
+		state, _, err := settleRow(t, "http", func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(3 * time.Second):
+			}
+		}, sonnet, func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 200*time.Millisecond)
+		}, false)
+		if err == nil || state != "unclear" {
+			t.Fatalf("state = %q err = %v, want unclear with an error", state, err)
+		}
+	})
+	t.Run("cancel after the headers went out is unclear", func(t *testing.T) {
+		state, _, err := settleRow(t, "http", func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(3 * time.Second):
+			}
+		}, sonnet, func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(200*time.Millisecond, cancel)
+			return ctx, cancel
+		}, false)
+		if err == nil || state != "unclear" {
+			t.Fatalf("state = %q err = %v, want unclear with an error", state, err)
+		}
+	})
+	t.Run("cancel before the send writes no row", func(t *testing.T) {
+		state, _, err := settleRow(t, "http", statusReply(200, usageOK), sonnet, func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}, false)
+		if err == nil || state != "" {
+			t.Fatalf("state = %q err = %v, want no row and an error", state, err)
+		}
+	})
+	t.Run("dial failure releases", func(t *testing.T) {
+		state, settled, err := settleRow(t, "http", nil, sonnet, nil, true)
+		if err == nil || state != "released" || !settled.Valid || settled.Int64 != 0 {
+			t.Fatalf("state = %q settled = %v err = %v, want released at 0", state, settled, err)
+		}
+	})
+	t.Run("TLS failure releases", func(t *testing.T) {
+		state, settled, err := settleRow(t, "https", statusReply(200, usageOK), sonnet, nil, false)
+		if err == nil || state != "released" || !settled.Valid || settled.Int64 != 0 {
+			t.Fatalf("state = %q settled = %v err = %v, want released at 0", state, settled, err)
+		}
+	})
 }
 
 func TestRefusalsWriteNoRow(t *testing.T) {
