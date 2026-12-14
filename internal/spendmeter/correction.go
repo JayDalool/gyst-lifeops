@@ -77,7 +77,7 @@ func (l *Ledger) correct(ctx context.Context, rowID, corrected int64, reason str
 	if err != nil {
 		return err
 	}
-	if (state != "unclear" && state != "expired") || corrected > held {
+	if (state != "unclear" && state != "expired" && state != "held") || corrected > held {
 		return ErrCorrectionRefused
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO ai_spend_corrections (ledger_id, corrected_micro, reason, corrected_at)

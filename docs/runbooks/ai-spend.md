@@ -60,3 +60,28 @@ figure in the Anthropic Console. Until then only the Console limit protects.
 - Ledger is append-only (triggers refuse DELETE and rewrites). Do not edit rows.
 - Sums: `SELECT state, COUNT(*), SUM(reserved_micro), SUM(settled_micro) FROM ai_spend_ledger GROUP BY state;`
   (micro-USD: 1,000,000 = US$1).
+
+## Clarification of plan P3 and P4 (for the PR B reviewer)
+
+- Held rows. A row is held at its worst case until Jay corrects it. Two states
+  hold: `unclear` (billing could not be confirmed) and `held` (the provider named a
+  dated version of the requested model, for example `gpt-6.1-sol-2026-11-01` or
+  `claude-sonnet-5-5-20261101`). Only `unclear` and `expired` rows count toward the
+  three-in-a-row pause (P3). `held` rows do not, because the answer was readable
+  and the model was the one asked for; they still count at their worst case in
+  spend and can be corrected like an unclear row.
+- Dated names (P4). A served model counts as the requested id only if it is exactly
+  that id plus a date suffix in the provider's own form (OpenAI `-YYYY-MM-DD`,
+  Anthropic `-YYYYMMDD`), the requested id has a verified price, and the date is
+  real. The named fallback `claude-sonnet-5` follows the same rule at its own
+  price. Another family, `-mini`, `-latest` or a bad date stays `unclear`.
+- Source. No provider page read on 2026-12-13 says a dated snapshot and its alias
+  are billed the same (Anthropic's model-ids page says current IDs are dateless
+  pinned snapshots; OpenAI's pricing and model pages say nothing on snapshots). So
+  `datedSnapshotsBilledAsBase` in `internal/spendmeter/meter.go` is false: a dated
+  name is held, not settled. Set it true only on a page that says so; the settle
+  tests for both providers already cover that case.
+- Corrections (P3). A correction is its own append-only row in
+  `ai_spend_corrections`, written with its audit record in one transaction. It
+  never changes or deletes a ledger row, only lowers a held amount, and cannot
+  touch a settled row.

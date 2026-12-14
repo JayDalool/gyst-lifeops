@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -198,9 +199,13 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	if resp.StatusCode/100 == 2 {
 		if u, ok := parseUsage(raw); ok {
-			cost, in, out, priced := usageCost(u, shape.model)
-			if priced {
+			cost, in, out, st := usageCost(u, shape.model, shape.fallback)
+			switch st {
+			case priceOK:
 				m.settle(id, "settled", &cost, in, out)
+				return resp, nil
+			case priceHeld:
+				m.settle(id, "held", nil, in, out)
 				return resp, nil
 			}
 		}
@@ -272,29 +277,99 @@ func parseUsage(raw []byte) (replyUsage, bool) {
 	return u, true
 }
 
+// priceStatus is how a reply's served model priced.
+type priceStatus int
+
+const (
+	priceUnpriced priceStatus = iota // not a model GYST may price: unclear, counts toward the pause
+	priceOK                          // priced
+	priceHeld                        // a dated name of a priced model, billing not verified: held, no pause
+)
+
+// datedSnapshotsBilledAsBase says a dated snapshot of a priced model (OpenAI
+// "-YYYY-MM-DD", Anthropic "-YYYYMMDD") is billed at the base model's price.
+// It is false because no provider page read on 2026-12-13 says so: Anthropic's
+// model-ids page says current (4.6 and later) IDs are dateless pinned snapshots
+// and states nothing about billing a dated name; OpenAI's pricing and
+// gpt-6.1-sol pages mention no snapshot pricing. While false, a dated served
+// name holds the worst case (state 'held') and does not count toward the
+// three-in-a-row pause. Set it true only on a page that says so.
+var datedSnapshotsBilledAsBase = false
+
+// datedBase returns the base id when served is exactly base plus a valid date
+// suffix in the provider's own form, else "". Claude ids use -YYYYMMDD, all
+// others -YYYY-MM-DD. A wrong family, "-mini", "-latest" or a bad date has no base.
+func datedBase(served string) string {
+	layout, n := "2006-01-02", 11
+	if strings.HasPrefix(served, "claude-") {
+		layout, n = "20060102", 9
+	}
+	if len(served) <= n || served[len(served)-n] != '-' {
+		return ""
+	}
+	if _, err := time.Parse(layout, served[len(served)-n+1:]); err != nil {
+		return ""
+	}
+	return served[:len(served)-n]
+}
+
+// resolveModel maps a served model name to the id it is priced at. A name counts
+// only if it is exactly an allowed id (the requested model, or the named
+// fallback when the request carried one), or exactly such an id plus a date
+// suffix. allowed ids must have a verified price.
+func resolveModel(served string, allowed []string) (string, priceStatus) {
+	for _, a := range allowed {
+		if _, ok := prices[a]; ok && served == a {
+			return a, priceOK
+		}
+	}
+	if base := datedBase(served); base != "" {
+		for _, a := range allowed {
+			if _, ok := prices[a]; ok && base == a {
+				if datedSnapshotsBilledAsBase {
+					return a, priceOK
+				}
+				return a, priceHeld
+			}
+		}
+	}
+	return "", priceUnpriced
+}
+
 // usageCost prices a reply. Each iteration is priced at its own model when it
 // names one, else at the served model (the reply's top-level model field, or
 // the request model when the reply names none); with no iterations the
-// top-level usage is priced at the served model. A served model without a
-// price is not priced, and the row goes to unclear at its worst case.
-// Cache writes are priced at the highest input rate, which errs high.
-func usageCost(u replyUsage, requestModel string) (cost, in, out int64, ok bool) {
+// top-level usage is priced at the served model. Names resolve through
+// resolveModel: a served model that is not the requested id (or the named
+// fallback), or a dated name while datedSnapshotsBilledAsBase is false, is not
+// priced and the row stays at its worst case.
+func usageCost(u replyUsage, requestModel string, fallback bool) (cost, in, out int64, st priceStatus) {
+	allowed := []string{requestModel}
+	if fallback {
+		allowed = append(allowed, fallbackModel)
+	}
+	served := requestModel
 	if u.served != "" {
-		requestModel = u.served
+		served = u.served
 	}
 	entries := u.Iterations
 	if len(entries) == 0 {
 		entries = []usage{u.usage}
 	}
+	st = priceOK
 	for _, e := range entries {
-		model := e.Model
-		if model == "" {
-			model = requestModel
+		name := e.Model
+		if name == "" {
+			name = served
 		}
-		p, known := prices[model]
-		if !known {
-			return 0, 0, 0, false
+		base, es := resolveModel(name, allowed)
+		if es == priceUnpriced {
+			return 0, 0, 0, priceUnpriced
 		}
+		if es == priceHeld {
+			st = priceHeld
+		}
+		p := prices[base]
 		// Tenths of a micro-USD, so the 0.1 cache-read rate stays integral.
 		tenths := (e.InputTokens*10+e.CacheCreation*cacheWriteMult*10)*p.InPerMTok +
 			e.CacheRead*p.InPerMTok + e.OutputTokens*10*p.OutPerMTok
@@ -306,7 +381,7 @@ func usageCost(u replyUsage, requestModel string) (cost, in, out int64, ok bool)
 		in += e.InputTokens + e.CacheCreation + e.CacheRead
 		out += e.OutputTokens
 	}
-	return cost, in, out, true
+	return cost, in, out, st
 }
 
 // unwired refuses every send. Callers that have no meter yet use it so that

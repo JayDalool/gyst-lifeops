@@ -46,7 +46,7 @@ func jsonReply(status int, body string) func(http.ResponseWriter) {
 }
 
 func message(stop string, content string) string {
-	return `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"` + stop + `","content":` + content + `,"usage":{"input_tokens":1,"output_tokens":1}}`
+	return `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-5","stop_reason":"` + stop + `","content":` + content + `,"usage":{"input_tokens":1,"output_tokens":1}}`
 }
 
 func newFake(t *testing.T, replies ...func(http.ResponseWriter)) (*Anthropic, *fakeAPI) {

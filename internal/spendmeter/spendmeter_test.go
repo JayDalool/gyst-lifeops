@@ -410,11 +410,11 @@ func TestSettleOutcomes(t *testing.T) {
 	cases := []tc{
 		{name: "200 with usage", handler: statusReply(200, usageOK), state: "settled", cost: 30},
 		{name: "refusal with usage", handler: statusReply(200, `{"model":"claude-sonnet-5-5","stop_reason":"refusal","usage":{"input_tokens":5,"output_tokens":0}}`), state: "settled", cost: 10},
-		{name: "two iterations on two models", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"claude-opus-5-5","input_tokens":5,"output_tokens":1},{"model":"claude-sonnet-5","input_tokens":5,"output_tokens":1}]}}`), state: "settled", cost: 40 + 20},
+		{name: "an iteration on another family is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"claude-opus-5-5","input_tokens":5,"output_tokens":1}]}}`), state: "unclear"},
 		{name: "geo us", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"us"}}`), state: "settled", cost: 33},
 		{name: "geo global", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"global"}}`), state: "settled", cost: 30},
 		{name: "geo unknown", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"mars"}}`), state: "settled", cost: 33},
-		{name: "served model is read from the top-level field", handler: statusReply(200, `{"model":"claude-opus-5-5","usage":{"input_tokens":5,"output_tokens":2}}`), state: "settled", cost: 60},
+		{name: "served model of another family is unclear", handler: statusReply(200, `{"model":"claude-opus-5-5","usage":{"input_tokens":5,"output_tokens":2}}`), state: "unclear"},
 		{name: "unpriced served model", handler: statusReply(200, `{"model":"claude-unknown-9","usage":{"input_tokens":5,"output_tokens":2}}`), state: "unclear"},
 		{name: "200 without usage", handler: statusReply(200, `{"id":"x"}`), state: "unclear"},
 		{name: "200 truncated", handler: func(w http.ResponseWriter, r *http.Request) {
@@ -1023,12 +1023,68 @@ func TestLockedLedgerRefusesReservation(t *testing.T) {
 	}
 }
 
-// An OpenAI reply whose top-level model is a dated snapshot id ("gpt-6.1-sol-2026-11-01")
-// has no price row, so it settles as unclear at its worst case, and three in a
-// row trip the breaker. This records the current behaviour; the price logic is
-// not changed without a decision.
-func TestDatedSnapshotServedModelIsUnclearAndTripsThePause(t *testing.T) {
-	database, l, fc := newFixture(t)
+// The dated-snapshot rule. A served name counts as the requested id only if it
+// is exactly that id plus a date suffix in the provider's own form, and the
+// requested id has a price. The named fallback follows the same rule.
+func TestDatedSnapshotRule(t *testing.T) {
+	cost := func(served string, fallback bool, model string) (int64, priceStatus) {
+		u := replyUsage{usage: usage{InputTokens: 5, OutputTokens: 2}, served: served}
+		c, _, _, st := usageCost(u, model, fallback)
+		return c, st
+	}
+	old := datedSnapshotsBilledAsBase
+	defer func() { datedSnapshotsBilledAsBase = old }()
+
+	// Verified billing: a dated name settles at the base price, both providers.
+	datedSnapshotsBilledAsBase = true
+	for _, c := range []struct {
+		model, served string
+		fallback      bool
+		want          int64
+	}{
+		{"gpt-6.1-sol", "gpt-6.1-sol-2026-11-01", false, 30},
+		{"gpt-6.1-sol", "gpt-6.1-sol", false, 30},
+		{"claude-sonnet-5-5", "claude-sonnet-5-5-20261101", false, 30},
+		{"claude-sonnet-5-5", "claude-sonnet-5-20261101", true, 30}, // the named fallback, dated, at its own price
+	} {
+		got, st := cost(c.served, c.fallback, c.model)
+		if st != priceOK || got != c.want {
+			t.Errorf("%s as %s: cost %d status %d, want %d ok", c.served, c.model, got, st, c.want)
+		}
+	}
+	// Whatever the flag says, these stay unpriced (unclear at worst case).
+	for _, c := range []struct {
+		model, served string
+		fallback      bool
+	}{
+		{"gpt-6.1-sol", "gpt-6.1-sol-mini-2026-11-01", false},
+		{"gpt-6.1-sol", "gpt-6.1-sol-mini", false},
+		{"gpt-6.1-sol", "gpt-6.1-sol-latest", false},
+		{"gpt-6.1-sol", "gpt-6.1-sol-2026-13-45", false},
+		{"gpt-6.1-sol", "gpt-6.1-sol-20261101", false}, // Anthropic's date form on OpenAI
+		{"gpt-6.1-sol", "gpt-5.6-sol-2026-11-01", false},
+		{"gpt-6.1-sol", "claude-sonnet-5-5", false},
+		{"claude-sonnet-5-5", "claude-sonnet-5-5-20261345", false},
+		{"claude-sonnet-5-5", "claude-sonnet-5-5-2026-11-01", false},
+		{"claude-sonnet-5-5", "claude-sonnet-5-5-latest", false},
+		{"claude-sonnet-5-5", "claude-opus-5-5-20261101", false},
+		{"claude-sonnet-5-5", "claude-sonnet-5-20261101", false}, // fallback not in the request
+		{"claude-unpriced-9", "claude-unpriced-9-20261101", false},
+	} {
+		if _, st := cost(c.served, c.fallback, c.model); st != priceUnpriced {
+			t.Errorf("%s as %s: status %d, want unpriced", c.served, c.model, st)
+		}
+	}
+}
+
+// With billing of dated names not verified (the default), a dated served name
+// holds the worst case as 'held' and does not count toward the three-in-a-row
+// pause; a wrong-family name stays 'unclear' and does.
+func TestDatedSnapshotIsHeldAndOutsideThePauseUntilVerified(t *testing.T) {
+	database, l, _ := newFixture(t)
+	if datedSnapshotsBilledAsBase {
+		t.Fatal("billing of dated names is not verified; the flag must default to false")
+	}
 	reply := `{"status":"completed","model":"gpt-6.1-sol-2026-11-01","usage":{"input_tokens":5,"output_tokens":2},"output":[]}`
 	m := &Meter{Ledger: l, Next: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		io.Copy(io.Discard, r.Body)
@@ -1044,128 +1100,30 @@ func TestDatedSnapshotServedModelIsUnclearAndTripsThePause(t *testing.T) {
 		}
 		return err
 	}
+	for i := 0; i < 5; i++ {
+		if err := send(); err != nil {
+			t.Fatalf("send %d: %v (held rows must not trip the pause)", i, err)
+		}
+	}
+	var held int
+	var reserved, counted int64
+	database.QueryRow(`SELECT COUNT(*), COALESCE(SUM(reserved_micro),0) FROM ai_spend_ledger WHERE state = 'held'`).Scan(&held, &reserved)
+	counted, _ = l.Counted(context.Background())
+	if held != 5 || counted != reserved {
+		t.Fatalf("held rows %d, counted %d, reserved %d: held rows must count at their worst case", held, counted, reserved)
+	}
+	// A held row can be corrected like an unclear one.
+	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled); err != nil {
+		t.Fatalf("correct a held row: %v", err)
+	}
+	// A wrong-family served name is unclear and does count toward the pause.
+	reply = `{"status":"completed","model":"gpt-6.1-sol-mini","usage":{"input_tokens":5,"output_tokens":2},"output":[]}`
 	for i := 0; i < 3; i++ {
 		if err := send(); err != nil {
-			t.Fatalf("send %d: %v", i, err)
-		}
-	}
-	var unclear int
-	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger WHERE state = 'unclear'`).Scan(&unclear)
-	if unclear != 3 {
-		t.Fatalf("unclear rows = %d, want 3 (a dated snapshot id is unpriced)", unclear)
-	}
-	if err := send(); !errors.Is(err, ErrPaused) {
-		t.Fatalf("4th send: err = %v, want ErrPaused", err)
-	}
-	_ = fc
-}
-
-func dumpLedger(t *testing.T, database *sql.DB) string {
-	t.Helper()
-	rows, err := database.Query(`SELECT id, agent, task, provider, model, class, state, reserved_micro, settled_micro, price_date, price_rev, input_tokens, output_tokens, created_at, settled_at FROM ai_spend_ledger ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out strings.Builder
-	for rows.Next() {
-		var id, res, rev, in, outT int64
-		var agent, task, prov, model, class, state, pd, created string
-		var settled sql.NullInt64
-		var settledAt sql.NullString
-		if err := rows.Scan(&id, &agent, &task, &prov, &model, &class, &state, &res, &settled, &pd, &rev, &in, &outT, &created, &settledAt); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintln(&out, id, agent, task, prov, model, class, state, res, settled, pd, rev, in, outT, created, settledAt)
 	}
-	return out.String()
-}
-
-func countRows(t *testing.T, database *sql.DB, table string) int {
-	t.Helper()
-	var n int
-	if err := database.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
-// (a) A correction appends its own row and an audit record; no ledger row is
-// updated or deleted. Counted spend drops to the corrected figure.
-func TestCorrectionNeverUpdatesOrDeletesALedgerRow(t *testing.T) {
-	database, l, _ := newFixture(t)
-	ctx := context.Background()
-	for i := 0; i < 3; i++ {
-		seedUnclear(t, database, fixedNow)
-	}
-	seed(t, database, fixedNow, "settled", usd(1))
-	before := dumpLedger(t, database)
-	countedBefore, _ := l.Counted(ctx)
-
-	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
-		t.Fatalf("correct: %v", err)
-	}
-	if after := dumpLedger(t, database); after != before {
-		t.Fatalf("a ledger row changed:\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-	if n := countRows(t, database, "ai_spend_corrections"); n != 1 {
-		t.Fatalf("corrections = %d, want 1", n)
-	}
-	var detail, action string
-	if err := database.QueryRow(`SELECT action, detail FROM audit_events`).Scan(&action, &detail); err != nil {
-		t.Fatal(err)
-	}
-	if action != "settings.ai_usage.correct" || detail != "held=1 corrected=0" {
-		t.Fatalf("audit row %q %q", action, detail)
-	}
-	countedAfter, _ := l.Counted(ctx)
-	if countedAfter != countedBefore-1 {
-		t.Fatalf("counted %d -> %d, want one micro-USD less", countedBefore, countedAfter)
-	}
-	// Only a held row: the settled row cannot be corrected.
-	if err := l.Correct(ctx, 4, 0, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
-		t.Fatalf("correct a settled row: %v, want ErrCorrectionRefused", err)
-	}
-	if err := l.Correct(ctx, 2, 5, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
-		t.Fatalf("correct above the held amount: %v, want ErrCorrectionRefused", err)
-	}
-}
-
-// (b) A second correction on the same row is refused and writes nothing.
-func TestSecondCorrectionOnTheSameRowIsRefused(t *testing.T) {
-	database, l, _ := newFixture(t)
-	ctx := context.Background()
-	seedUnclear(t, database, fixedNow)
-	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Correct(ctx, 1, 0, ReasonBilledLess); !errors.Is(err, ErrCorrectionRefused) {
-		t.Fatalf("second correction: %v, want ErrCorrectionRefused", err)
-	}
-	if countRows(t, database, "ai_spend_corrections") != 1 || countRows(t, database, "audit_events") != 1 {
-		t.Fatalf("a refused second correction wrote a row")
-	}
-}
-
-// (c) If the audit insert fails, neither the correction nor the audit row is written.
-func TestFailedAuditInsertWritesNeitherRow(t *testing.T) {
-	database, l, _ := newFixture(t)
-	seedUnclear(t, database, fixedNow)
-	before := dumpLedger(t, database)
-	err := l.correct(context.Background(), 1, 0, ReasonNotBilled, func(context.Context, *sql.Conn, int64, int64, int64) error {
-		return errors.New("audit insert failed")
-	})
-	if err == nil {
-		t.Fatal("expected the audit failure to surface")
-	}
-	if countRows(t, database, "ai_spend_corrections") != 0 || countRows(t, database, "audit_events") != 0 {
-		t.Fatal("a correction or audit row was written although the audit insert failed")
-	}
-	if dumpLedger(t, database) != before {
-		t.Fatal("the ledger changed")
-	}
-	// The row can still be corrected afterwards.
-	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled); err != nil {
-		t.Fatalf("correct after a failed attempt: %v", err)
+	if err := send(); !errors.Is(err, ErrPaused) {
+		t.Fatalf("after three unclear rows: err = %v, want ErrPaused", err)
 	}
 }

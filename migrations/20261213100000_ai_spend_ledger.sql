@@ -14,7 +14,7 @@ CREATE TABLE ai_spend_ledger (
     provider TEXT NOT NULL CHECK (provider IN ('anthropic', 'openai')),
     model TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 64),
     class TEXT NOT NULL CHECK (class IN ('normal', 'urgent')),
-    state TEXT NOT NULL CHECK (state IN ('reserved', 'settled', 'released', 'unclear', 'expired')),
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'settled', 'released', 'unclear', 'expired', 'held')),
     reserved_micro INTEGER NOT NULL CHECK (reserved_micro >= 0),
     -- The day the prices were read and the table's revision, so a figure can be
     -- traced to the prices it used. Written at reservation, never changed.
@@ -39,10 +39,11 @@ WHEN NEW.state <> 'reserved' OR NEW.settled_micro IS NOT NULL
   OR EXISTS (SELECT 1 FROM ai_spend_ledger WHERE id = NEW.id)
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger rows start reserved and are never replaced'); END;
 
--- A settled, released or unclear row is final; so is any row that has a
+-- A settled, released, unclear or held row is final ('held' is a dated served
+-- model name whose billing is not verified: worst case, outside the breaker); so is any row that has a
 -- correction. A correction never changes a ledger row: it is its own row below.
 CREATE TRIGGER ai_spend_ledger_final BEFORE UPDATE ON ai_spend_ledger
-WHEN OLD.state IN ('settled', 'released', 'unclear')
+WHEN OLD.state IN ('settled', 'released', 'unclear', 'held')
   OR EXISTS (SELECT 1 FROM ai_spend_corrections WHERE ledger_id = OLD.id)
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger row is final'); END;
 
@@ -76,7 +77,7 @@ CREATE TABLE ai_spend_corrections (
 CREATE TRIGGER ai_spend_corrections_insert BEFORE INSERT ON ai_spend_corrections
 WHEN EXISTS (SELECT 1 FROM ai_spend_corrections WHERE id = NEW.id OR ledger_id = NEW.ledger_id)
   OR NOT EXISTS (SELECT 1 FROM ai_spend_ledger WHERE id = NEW.ledger_id
-                 AND state IN ('unclear', 'expired') AND NEW.corrected_micro <= reserved_micro)
+                 AND state IN ('unclear', 'expired', 'held') AND NEW.corrected_micro <= reserved_micro)
 BEGIN SELECT RAISE(ABORT, 'correction refused'); END;
 CREATE TRIGGER ai_spend_corrections_no_update BEFORE UPDATE ON ai_spend_corrections
 BEGIN SELECT RAISE(ABORT, 'ai_spend_corrections is append-only'); END;
