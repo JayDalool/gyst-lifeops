@@ -46,9 +46,20 @@ var prices = map[string]Price{
 	// OpenAI, standard text tier, short context (<=272K input),
 	// https://developers.openai.com/api/docs/pricing checked 2026-12-13.
 	// Cached input is priced at the full input rate here, which errs high.
-	"gpt-5.6-sol": {InPerMTok: 5_000_000, OutPerMTok: 30_000_000},
 	"gpt-6.1-sol": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
+	// gpt-5.6-sol has no row: its published price ended 2026-11-30 and no dated
+	// price replaced it, so it is refused with the "no verified price" sentence
+	// until a dated row is added here (plan Q5).
 }
+
+// PriceDate is the day every row above was read from the published pages, and
+// PriceRev counts changes to the table. Both are written on each ledger row so
+// a figure can be traced to the prices it used. Change PriceRev (and the date)
+// with any change to a row.
+const (
+	PriceDate = "2026-12-13"
+	PriceRev  = 1
+)
 
 // fallbackModel is the named fallback priced in when a request carries a
 // fallbacks block, since the API may re-serve a refusal on it.

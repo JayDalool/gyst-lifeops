@@ -33,7 +33,7 @@ For OpenAI instead:
 ```
 HEALTH_AI_PROVIDER=openai
 OPENAI_API_KEY=<your key>
-# optional; default gpt-5.6-sol (GPT-5.6 flagship; gpt-6-astra is the newer, pricier option)
+# optional; default gpt-5.6-sol (GPT-5.6 flagship; gpt-6-astra is the newer, pricier option) (no verified price since 2026-11-30: refused until a dated price is added)
 HEALTH_AI_MODEL=
 ```
 

@@ -154,8 +154,8 @@ func TestHardCapRefusesBeforeAnySendWithSentence(t *testing.T) {
 	fake := &recordingProvider{reply: message("end_turn", `[{"type":"text","text":"ok"}]`)}
 	m, database := wiredMeter(t, fake)
 	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, settled_micro, created_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'settled', ?, ?, ?)`,
+		(agent, task, provider, model, class, state, reserved_micro, settled_micro, price_date, price_rev, created_at)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'settled', ?, ?, '2026-12-13', 1, ?)`,
 		spendmeter.HardCapMicro, spendmeter.HardCapMicro,
 		clock.FormatInstant(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC))); err != nil {
 		t.Fatal(err)

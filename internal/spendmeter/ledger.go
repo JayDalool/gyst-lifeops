@@ -105,9 +105,9 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 	}
 
 	res, err := conn.ExecContext(ctx, `INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, created_at)
-		VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?)`,
-		r.agent, r.task, r.provider, r.model, string(r.class), r.amount, clock.FormatInstant(now))
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
+		VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?)`,
+		r.agent, r.task, r.provider, r.model, string(r.class), r.amount, PriceDate, PriceRev, clock.FormatInstant(now))
 	if err != nil {
 		return 0, err
 	}

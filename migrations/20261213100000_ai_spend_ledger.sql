@@ -16,6 +16,10 @@ CREATE TABLE ai_spend_ledger (
     class TEXT NOT NULL CHECK (class IN ('normal', 'urgent')),
     state TEXT NOT NULL CHECK (state IN ('reserved', 'settled', 'released', 'unclear', 'expired')),
     reserved_micro INTEGER NOT NULL CHECK (reserved_micro >= 0),
+    -- The day the prices were read and the table's revision, so a figure can be
+    -- traced to the prices it used. Written at reservation, never changed.
+    price_date TEXT NOT NULL CHECK (length(price_date) = 10 AND price_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+    price_rev INTEGER NOT NULL CHECK (price_rev >= 1),
     settled_micro INTEGER CHECK (settled_micro IS NULL OR settled_micro >= 0),
     corrected_micro INTEGER CHECK (corrected_micro IS NULL OR corrected_micro >= 0),
     input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),

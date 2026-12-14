@@ -69,8 +69,8 @@ func seed(t *testing.T, database *sql.DB, at time.Time, state string, micro int6
 		settled = micro
 	}
 	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, settled_micro, created_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', ?, ?, ?, ?)`,
+		(agent, task, provider, model, class, state, reserved_micro, settled_micro, price_date, price_rev, created_at)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', ?, ?, ?, '2026-12-13', 1, ?)`,
 		state, micro, settled, clock.FormatInstant(at)); err != nil {
 		t.Fatal(err)
 	}
@@ -520,8 +520,8 @@ func probeReservation() reservation {
 func seedUnclear(t *testing.T, database *sql.DB, at time.Time) {
 	t.Helper()
 	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, created_at, settled_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'unclear', 1, ?, ?)`,
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, settled_at)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'unclear', 1, '2026-12-13', 1, ?, ?)`,
 		clock.FormatInstant(at), clock.FormatInstant(at)); err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +668,6 @@ func TestPriceRowsAreTheVerifiedOnes(t *testing.T) {
 		"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000},
 		"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
 		"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
-		"gpt-5.6-sol":       {InPerMTok: 5_000_000, OutPerMTok: 30_000_000},
 		"gpt-6.1-sol":       {InPerMTok: 2_000_000, OutPerMTok: 10_000_000},
 	}
 	if len(prices) != len(want) {
@@ -895,5 +894,44 @@ func TestBreakerRunCountsExpiredAndSkipsReleased(t *testing.T) {
 	l2 := NewLedger(database, clock.Clock{Now: func() time.Time { return fcNow }})
 	if _, err := l2.reserve(ctx, probeReservation()); !errors.Is(err, ErrPaused) {
 		t.Fatalf("two unclear and one expired row: err = %v, want ErrPaused", err)
+	}
+}
+
+// A model without a verified price is refused, gpt-5.6-sol included (its
+// published price ended 2026-11-30); nothing is sent and no row is written.
+func TestExpiredOrMissingPriceIsRefused(t *testing.T) {
+	database, l, _ := newFixture(t)
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("must not be sent")
+		return nil, nil
+	})}
+	for _, model := range []string{"gpt-5.6-sol", "claude-unknown-9"} {
+		body := []byte(fmt.Sprintf(`{"model":%q,"max_output_tokens":10,"input":[]}`, model))
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
+		if _, err := m.RoundTrip(req); !errors.Is(err, ErrNoPrice) {
+			t.Fatalf("%s: err = %v, want ErrNoPrice", model, err)
+		}
+	}
+	var rows int
+	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows)
+	if rows != 0 {
+		t.Fatalf("%d rows for refused models", rows)
+	}
+}
+
+// Every reservation stores the date the prices were read and the table revision.
+func TestRowStoresPriceDateAndRev(t *testing.T) {
+	database, l, _ := newFixture(t)
+	if _, err := l.reserve(context.Background(), probeReservation()); err != nil {
+		t.Fatal(err)
+	}
+	var date string
+	var rev int
+	if err := database.QueryRow(`SELECT price_date, price_rev FROM ai_spend_ledger`).Scan(&date, &rev); err != nil {
+		t.Fatal(err)
+	}
+	if date != PriceDate || rev != PriceRev {
+		t.Fatalf("stored %s rev %d, want %s rev %d", date, rev, PriceDate, PriceRev)
 	}
 }
