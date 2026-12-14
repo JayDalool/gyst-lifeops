@@ -253,11 +253,21 @@ type usage struct {
 	CacheRead     int64  `json:"cache_read_input_tokens"`
 	// InferenceGeo is the geo the call ran in. Anything but "global" bills 1.1x.
 	InferenceGeo string `json:"inference_geo"`
+	// ServerToolUse is billed per use and has no price row: any use is unclear.
+	ServerToolUse json.RawMessage `json:"server_tool_use"`
+}
+
+// iteration is one entry of usage.iterations. Only a plain "message" entry (or
+// one with no type) is priced; any other type bills something GYST has no price
+// for, so the row stays at its worst case.
+type iteration struct {
+	usage
+	Type string `json:"type"`
 }
 
 type replyUsage struct {
 	usage
-	Iterations []usage `json:"iterations"`
+	Iterations []iteration `json:"iterations"`
 	// served is the top-level model field of the reply: the model that answered.
 	served string
 }
@@ -352,12 +362,21 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (cost, in, out 
 	if u.served != "" {
 		served = u.served
 	}
-	entries := u.Iterations
-	if len(entries) == 0 {
-		entries = []usage{u.usage}
+	entries := []usage{u.usage}
+	if len(u.Iterations) > 0 {
+		entries = entries[:0]
+		for _, it := range u.Iterations {
+			if it.Type != "" && it.Type != "message" {
+				return 0, 0, 0, priceUnpriced
+			}
+			entries = append(entries, it.usage)
+		}
 	}
 	st = priceOK
 	for _, e := range entries {
+		if usesServerTools(e.ServerToolUse) {
+			return 0, 0, 0, priceUnpriced
+		}
 		name := e.Model
 		if name == "" {
 			name = served
@@ -381,7 +400,30 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (cost, in, out 
 		in += e.InputTokens + e.CacheCreation + e.CacheRead
 		out += e.OutputTokens
 	}
+	// A reply that counts no input at all is not a real reading ({"usage":{}}):
+	// settling it would settle a call at 0.
+	if in == 0 {
+		return 0, 0, 0, priceUnpriced
+	}
 	return cost, in, out, st
+}
+
+// usesServerTools says whether a server_tool_use block records any use. A block
+// that cannot be read counts as a use.
+func usesServerTools(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var counts map[string]any
+	if err := json.Unmarshal(raw, &counts); err != nil {
+		return true
+	}
+	for _, v := range counts {
+		if n, ok := v.(float64); !ok || n != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // unwired refuses every send. Callers that have no meter yet use it so that

@@ -416,6 +416,13 @@ func TestSettleOutcomes(t *testing.T) {
 		{name: "geo unknown", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"mars"}}`), state: "settled", cost: 33},
 		{name: "served model of another family is unclear", handler: statusReply(200, `{"model":"claude-opus-5-5","usage":{"input_tokens":5,"output_tokens":2}}`), state: "unclear"},
 		{name: "unpriced served model", handler: statusReply(200, `{"model":"claude-unknown-9","usage":{"input_tokens":5,"output_tokens":2}}`), state: "unclear"},
+		{name: "empty usage object is unclear, never 0", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{}}`), state: "unclear"},
+		{name: "zero input tokens is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":0,"output_tokens":4}}`), state: "unclear"},
+		{name: "unknown iteration type is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"iterations":[{"type":"compaction","input_tokens":5,"output_tokens":2}]}}`), state: "unclear"},
+		{name: "message iteration settles", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"iterations":[{"type":"message","input_tokens":5,"output_tokens":2}]}}`), state: "settled", cost: 30},
+		{name: "server tool use is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"server_tool_use":{"web_search_requests":1}}}`), state: "unclear"},
+		{name: "unreadable server tool use is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"server_tool_use":"yes"}}`), state: "unclear"},
+		{name: "zero server tool use settles", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"server_tool_use":{"web_search_requests":0}}}`), state: "settled", cost: 30},
 		{name: "200 without usage", handler: statusReply(200, `{"id":"x"}`), state: "unclear"},
 		{name: "200 truncated", handler: func(w http.ResponseWriter, r *http.Request) {
 			io.Copy(io.Discard, r.Body)
