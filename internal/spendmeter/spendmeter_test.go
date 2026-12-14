@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/parser"
@@ -213,7 +214,7 @@ func TestTenConcurrentRequestsAtNineteenNinetyStayUnderTwenty(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(srv.URL, "http://")
-	m := &Meter{Ledger: l, Routes: []Route{{Provider: "anthropic", Host: host, Path: "/v1/messages"}}}
+	m := &Meter{Ledger: l, Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: host, Path: "/v1/messages"}}}
 	client := &http.Client{Transport: m}
 
 	var wg sync.WaitGroup
@@ -257,7 +258,7 @@ func TestEachCallSettlesToOneRow(t *testing.T) {
 		w.Write([]byte(reply))
 	}))
 	defer srv.Close()
-	m := &Meter{Ledger: l, Routes: []Route{{Provider: "anthropic", Host: strings.TrimPrefix(srv.URL, "http://"), Path: "/v1/messages"}}}
+	m := &Meter{Ledger: l, Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: strings.TrimPrefix(srv.URL, "http://"), Path: "/v1/messages"}}}
 	client := &http.Client{Transport: m}
 
 	for i := 0; i < 3; i++ {
@@ -369,7 +370,7 @@ func TestSettleOutcomes(t *testing.T) {
 					rec.Code = 200
 				}
 				return rec.Result(), nil
-			}), Routes: []Route{{Provider: "anthropic", Host: "api.anthropic.com", Path: "/v1/messages"}}}
+			}), Routes: []Route{{Provider: "anthropic", Scheme: "https", Host: "api.anthropic.com", Path: "/v1/messages"}}}
 			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
 				http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
 			resp, err := m.RoundTrip(req)
@@ -626,5 +627,125 @@ func TestSendCloneCannotBeReplayedAndHasNoIdempotencyKey(t *testing.T) {
 	}
 	if seen.Header.Get("Idempotency-Key") != "" || seen.Header.Get("X-Idempotency-Key") != "" {
 		t.Fatalf("idempotency headers were forwarded: %v", seen.Header)
+	}
+}
+
+// c1 refusals: each of these is refused before anything is sent and writes no row.
+func TestAllowlistRefusesWhatItDoesNotKnow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	sent := 0
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sent++
+		return nil, errors.New("must not be sent")
+	})}
+	ctx := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal})
+	base := func() map[string]any {
+		return map[string]any{
+			"model": "claude-sonnet-5-5", "max_tokens": 100,
+			"messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "hi"}}}},
+		}
+	}
+	with := func(k string, v any) func() map[string]any {
+		return func() map[string]any { b := base(); b[k] = v; return b }
+	}
+	text := func(extra map[string]any) func() map[string]any {
+		return func() map[string]any {
+			b := base()
+			blk := map[string]any{"type": "text", "text": "hi"}
+			for k, v := range extra {
+				blk[k] = v
+			}
+			b["messages"] = []any{map[string]any{"role": "user", "content": []any{blk}}}
+			return b
+		}
+	}
+	cases := []struct {
+		name   string
+		method string
+		url    string
+		body   func() map[string]any
+	}{
+		{"other host", "POST", "https://api.example.invalid/v1/messages", base},
+		{"http scheme", "POST", "http://api.anthropic.com/v1/messages", base},
+		{"other path", "POST", "https://api.anthropic.com/v1/complete", base},
+		{"unknown query", "POST", "https://api.anthropic.com/v1/messages?x=1", base},
+		{"GET", "GET", "https://api.anthropic.com/v1/messages", base},
+		{"user info in the URL", "POST", "https://u:p@api.anthropic.com/v1/messages", base},
+		{"unknown body key", "POST", "https://api.anthropic.com/v1/messages", with("metadata", map[string]any{})},
+		{"stream", "POST", "https://api.anthropic.com/v1/messages", with("stream", true)},
+		{"speed", "POST", "https://api.anthropic.com/v1/messages", with("speed", "fast")},
+		{"inference_geo", "POST", "https://api.anthropic.com/v1/messages", with("inference_geo", "us")},
+		{"service_tier", "POST", "https://api.anthropic.com/v1/messages", with("service_tier", "priority")},
+		{"cache_control", "POST", "https://api.anthropic.com/v1/messages", text(map[string]any{"cache_control": map[string]any{"type": "ephemeral"}})},
+		{"unknown key in a block", "POST", "https://api.anthropic.com/v1/messages", text(map[string]any{"extra": 1})},
+		{"unknown block type", "POST", "https://api.anthropic.com/v1/messages", with("messages", []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "document"}}}})},
+		{"server tool", "POST", "https://api.anthropic.com/v1/messages", with("tools", []any{map[string]any{"type": "web_search_20250305", "name": "web_search"}})},
+		{"fallbacks default", "POST", "https://api.anthropic.com/v1/messages?beta=true", with("fallbacks", "default")},
+		{"fallback to another model", "POST", "https://api.anthropic.com/v1/messages?beta=true", with("fallbacks", []any{map[string]any{"model": "claude-opus-5-5"}})},
+		{"fallback with an override", "POST", "https://api.anthropic.com/v1/messages?beta=true", with("fallbacks", []any{map[string]any{"model": "claude-sonnet-5", "speed": "fast"}})},
+		{"fallback on the wrong route", "POST", "https://api.anthropic.com/v1/messages", with("fallbacks", []any{map[string]any{"model": "claude-sonnet-5"}})},
+		{"fallback for another model", "POST", "https://api.anthropic.com/v1/messages?beta=true", func() map[string]any {
+			b := with("fallbacks", []any{map[string]any{"model": "claude-sonnet-5"}})()
+			b["model"] = "claude-opus-5-5"
+			return b
+		}},
+		{"max_tokens too high", "POST", "https://api.anthropic.com/v1/messages", with("max_tokens", 100000)},
+		{"unknown model", "POST", "https://api.anthropic.com/v1/messages", with("model", "claude-unknown-9")},
+		{"openai stream", "POST", "https://api.openai.com/v1/responses", func() map[string]any {
+			return map[string]any{"model": "gpt-6.1-sol", "max_output_tokens": 10, "input": []any{}, "stream": true}
+		}},
+		{"openai store true", "POST", "https://api.openai.com/v1/responses", func() map[string]any {
+			return map[string]any{"model": "gpt-6.1-sol", "max_output_tokens": 10, "input": []any{}, "store": true}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			raw, _ := json.Marshal(c.body())
+			req, _ := http.NewRequestWithContext(ctx, c.method, c.url, bytes.NewReader(raw))
+			if _, err := m.RoundTrip(req); err == nil {
+				t.Fatal("expected a refusal")
+			}
+		})
+	}
+	if sent != 0 {
+		t.Fatalf("%d refused requests were sent", sent)
+	}
+	var rows int
+	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows)
+	if rows != 0 {
+		t.Fatalf("refused requests wrote %d rows", rows)
+	}
+
+	// The named fallback on its own route is allowed.
+	b := with("fallbacks", []any{map[string]any{"model": "claude-sonnet-5"}})()
+	raw, _ := json.Marshal(b)
+	if err := validateBody("anthropic", "beta=true", raw); err != nil {
+		t.Fatalf("named fallback refused: %v", err)
+	}
+}
+
+// A closed or unmigrated ledger refuses; nothing is sent.
+func TestUnreadableLedgerRefusesAndSendsNothing(t *testing.T) {
+	database, l, _ := newFixture(t)
+	sent := 0
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) { sent++; return nil, errors.New("sent") })}
+	ctx := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal})
+	do := func() error {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5-5", 10)))
+		_, err := m.RoundTrip(req)
+		return err
+	}
+	if _, err := database.Exec(`ALTER TABLE ai_spend_ledger RENAME TO ai_spend_ledger_gone`); err != nil {
+		t.Fatal(err)
+	}
+	if err := do(); err == nil {
+		t.Fatal("missing table: expected a refusal")
+	}
+	database.Close()
+	if err := do(); err == nil {
+		t.Fatal("closed database: expected a refusal")
+	}
+	if sent != 0 {
+		t.Fatalf("%d sends with an unreadable ledger", sent)
 	}
 }

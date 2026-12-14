@@ -276,3 +276,54 @@ func TestOneQuestionIsOneSendAndOneRowAndA429IsNotRetried(t *testing.T) {
 		t.Fatalf("openai sent %d times for one question", o.calls.Load())
 	}
 }
+
+// seqProvider answers each send with the next reply, so a tool loop runs.
+type seqProvider struct {
+	replies []string
+	calls   atomic.Int64
+}
+
+func (p *seqProvider) RoundTrip(req *http.Request) (*http.Response, error) {
+	i := int(p.calls.Add(1)) - 1
+	io.Copy(io.Discard, req.Body)
+	return &http.Response{
+		StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}},
+		Body: io.NopCloser(strings.NewReader(p.replies[i])), Request: req,
+	}, nil
+}
+
+// The real request builders, replayed tool turns included, pass the meter's
+// exact allowlist on both providers (nothing the adapters send is refused).
+func TestRealBuildersPassTheAllowlistWithToolLoops(t *testing.T) {
+	tools := []Tool{{Name: "get_today", Description: "today", Run: func(context.Context, json.RawMessage) (string, error) { return `{"left":1}`, nil }}}
+	req := Request{System: "rules", History: []Message{{Role: "user", Text: "q"}, {Role: "assistant", Text: "a"}, {Role: "user", Text: "q2"}}, Tools: tools}
+
+	anth := &seqProvider{replies: []string{
+		message("tool_use", `[{"type":"text","text":"Checking."},{"type":"tool_use","id":"tu_1","name":"get_today","input":{"day":"today"}}]`),
+		message("end_turn", `[{"type":"text","text":"done"}]`),
+	}}
+	m, database := wiredMeter(t, nil)
+	m.Next = anth
+	if res, err := NewAnthropic("test-only-key", "", m).Respond(context.Background(), req); err != nil || res.Text != "done" {
+		t.Fatalf("anthropic tool loop: %q %v", res.Text, err)
+	}
+
+	oai := &seqProvider{replies: []string{
+		`{"status":"completed","usage":{"input_tokens":3,"output_tokens":2},"output":[{"type":"reasoning","id":"rs_1","encrypted_content":"x","summary":[]},{"type":"function_call","id":"fc_1","call_id":"c1","name":"get_today","arguments":"{}","status":"completed"}]}`,
+		`{"status":"completed","usage":{"input_tokens":3,"output_tokens":2},"output":[{"type":"message","id":"m1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done","annotations":[]}]}]}`,
+	}}
+	m.Next = oai
+	if res, err := NewOpenAI("test-only-key", "gpt-6.1-sol", m).Respond(context.Background(), req); err != nil || res.Text != "done" {
+		t.Fatalf("openai tool loop: %q %v", res.Text, err)
+	}
+	photo, _ := json.Marshal(goodVision)
+	m.Next = &seqProvider{replies: []string{`{"status":"completed","usage":{"input_tokens":3,"output_tokens":2},"output":[{"type":"message","content":[{"type":"output_text","text":` + string(photo) + `}]}]}`}}
+	if _, err := NewOpenAI("test-only-key", "", m).AnalyzeFoodPhoto(context.Background(), fakeJPEG); err != nil {
+		t.Fatalf("openai photo: %v", err)
+	}
+	var rows int
+	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger`).Scan(&rows)
+	if rows != 5 {
+		t.Fatalf("ledger rows %d, want 5 (two sends per loop, one photo)", rows)
+	}
+}

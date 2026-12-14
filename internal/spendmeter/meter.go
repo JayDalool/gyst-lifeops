@@ -12,17 +12,23 @@ import (
 )
 
 // Route is one request shape the meter recognises. Anything else is refused.
+// Scheme, host, path and query must all match exactly; an empty Scheme means
+// https. Only tests name another scheme, for a loopback fake.
 type Route struct {
 	Provider string
+	Scheme   string
 	Host     string
 	Path     string
+	Query    string // exact raw query, "" for none
 }
 
-// DefaultRoutes are the only AI endpoints GYST may call.
+// DefaultRoutes are the only AI endpoints GYST may call: Messages (and the
+// beta Messages route the Coach tool loop uses) and Responses.
 func DefaultRoutes() []Route {
 	return []Route{
-		{Provider: "anthropic", Host: "api.anthropic.com", Path: "/v1/messages"},
-		{Provider: "openai", Host: "api.openai.com", Path: "/v1/responses"},
+		{Provider: "anthropic", Scheme: "https", Host: "api.anthropic.com", Path: "/v1/messages"},
+		{Provider: "anthropic", Scheme: "https", Host: "api.anthropic.com", Path: "/v1/messages", Query: "beta=true"},
+		{Provider: "openai", Scheme: "https", Host: "api.openai.com", Path: "/v1/responses"},
 	}
 }
 
@@ -70,30 +76,35 @@ func labelFrom(ctx context.Context) (Label, bool) {
 	return l, true
 }
 
-// match returns the provider of the route the request is for.
-func (m *Meter) match(req *http.Request) (string, bool) {
+// match returns the route the request is for.
+func (m *Meter) match(req *http.Request) (Route, bool) {
 	routes := m.Routes
 	if routes == nil {
 		routes = DefaultRoutes()
 	}
-	if req.Method != http.MethodPost || req.URL == nil {
-		return "", false
+	if req.Method != http.MethodPost || req.URL == nil || req.URL.User != nil || req.URL.Fragment != "" {
+		return Route{}, false
 	}
 	for _, r := range routes {
-		if req.URL.Host == r.Host && req.URL.Path == r.Path {
-			return r.Provider, true
+		scheme := r.Scheme
+		if scheme == "" {
+			scheme = "https"
+		}
+		if req.URL.Scheme == scheme && req.URL.Host == r.Host && req.URL.Path == r.Path && req.URL.RawQuery == r.Query {
+			return r, true
 		}
 	}
-	return "", false
+	return Route{}, false
 }
 
 // RoundTrip implements http.RoundTripper.
 func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
-	provider, ok := m.match(req)
+	route, ok := m.match(req)
 	if !ok {
 		closeBody(req)
 		return nil, ErrNotRecognised
 	}
+	provider := route.Provider
 	label, ok := labelFrom(req.Context())
 	if !ok {
 		closeBody(req)
@@ -106,6 +117,9 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	body, err := readBody(req)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateBody(provider, route.Query, body); err != nil {
 		return nil, err
 	}
 	shape, err := shapeOf(body)
