@@ -1,8 +1,8 @@
 -- AI spending ledger (GYST-199, Issue #348, PR A1). Additive only.
 -- One row per AI call. A row is inserted as 'reserved' before the request is
 -- sent, with its worst-case cost in reserved_micro (micro-USD, 1 USD = 1000000),
--- then settled to one of the other states. Spend is counted from this table
--- only; nothing else holds money state.
+-- then settled to one of the other states. Spend is counted from this table and
+-- ai_spend_corrections only; nothing else holds money state.
 -- Rollback: deploy the older binary and leave the table and this file's
 -- schema_migrations row in place. An older binary ignores the table.
 --
@@ -21,7 +21,6 @@ CREATE TABLE ai_spend_ledger (
     price_date TEXT NOT NULL CHECK (length(price_date) = 10 AND price_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     price_rev INTEGER NOT NULL CHECK (price_rev >= 1),
     settled_micro INTEGER CHECK (settled_micro IS NULL OR settled_micro >= 0),
-    corrected_micro INTEGER CHECK (corrected_micro IS NULL OR corrected_micro >= 0),
     input_tokens INTEGER NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
     output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
     created_at TEXT NOT NULL CHECK (length(created_at) = 30),
@@ -31,24 +30,21 @@ CREATE TABLE ai_spend_ledger (
 CREATE INDEX ai_spend_ledger_created ON ai_spend_ledger (created_at);
 CREATE INDEX ai_spend_ledger_state ON ai_spend_ledger (state);
 
--- Append-only (plan P3). A row starts as a reservation and INSERT OR REPLACE
+-- Append-only (plan P3). Corrections live in ai_spend_corrections, added after
+-- the ledger table above.
+-- A row starts as a reservation and INSERT OR REPLACE
 -- cannot replace one (a REPLACE fires the insert trigger, not the delete one).
 CREATE TRIGGER ai_spend_ledger_insert BEFORE INSERT ON ai_spend_ledger
-WHEN NEW.state <> 'reserved' OR NEW.settled_micro IS NOT NULL OR NEW.corrected_micro IS NOT NULL
+WHEN NEW.state <> 'reserved' OR NEW.settled_micro IS NOT NULL
   OR EXISTS (SELECT 1 FROM ai_spend_ledger WHERE id = NEW.id)
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger rows start reserved and are never replaced'); END;
 
--- A settled or released row is final; so is any row that has a correction.
+-- A settled, released or unclear row is final; so is any row that has a
+-- correction. A correction never changes a ledger row: it is its own row below.
 CREATE TRIGGER ai_spend_ledger_final BEFORE UPDATE ON ai_spend_ledger
-WHEN OLD.state IN ('settled', 'released') OR OLD.corrected_micro IS NOT NULL
+WHEN OLD.state IN ('settled', 'released', 'unclear')
+  OR EXISTS (SELECT 1 FROM ai_spend_corrections WHERE ledger_id = OLD.id)
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger row is final'); END;
-
--- An unclear row keeps its figures; only a correction may be added to it.
-CREATE TRIGGER ai_spend_ledger_unclear_fixed BEFORE UPDATE ON ai_spend_ledger
-WHEN OLD.state = 'unclear' AND (NEW.state IS NOT 'unclear' OR NEW.settled_micro IS NOT OLD.settled_micro
-  OR NEW.input_tokens IS NOT OLD.input_tokens OR NEW.output_tokens IS NOT OLD.output_tokens
-  OR NEW.settled_at IS NOT OLD.settled_at)
-BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger unclear row only takes a correction'); END;
 
 CREATE TRIGGER ai_spend_ledger_no_reopen BEFORE UPDATE ON ai_spend_ledger
 WHEN OLD.state = 'expired' AND NEW.state = 'reserved'
@@ -61,14 +57,28 @@ WHEN NEW.id IS NOT OLD.id OR NEW.agent IS NOT OLD.agent OR NEW.task IS NOT OLD.t
   OR NEW.price_rev IS NOT OLD.price_rev OR NEW.created_at IS NOT OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger reservation is fixed'); END;
 
--- A correction only lowers a held amount: an unclear or expired row, to no more
--- than was held, with nothing else on the row changing.
-CREATE TRIGGER ai_spend_ledger_correction BEFORE UPDATE ON ai_spend_ledger
-WHEN NEW.corrected_micro IS NOT NULL AND (OLD.state NOT IN ('unclear', 'expired')
-  OR NEW.corrected_micro > OLD.reserved_micro OR NEW.state IS NOT OLD.state
-  OR NEW.settled_micro IS NOT OLD.settled_micro OR NEW.settled_at IS NOT OLD.settled_at
-  OR NEW.input_tokens IS NOT OLD.input_tokens OR NEW.output_tokens IS NOT OLD.output_tokens)
-BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger correction refused'); END;
-
 CREATE TRIGGER ai_spend_ledger_no_delete BEFORE DELETE ON ai_spend_ledger
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger is append-only'); END;
+
+-- Jay's correction of a held amount (GYST-199, plan P3): one append-only row per
+-- ledger row, written with its audit record in one transaction. It never changes
+-- or deletes a ledger row; counted spend reads the ledger and these rows.
+CREATE TABLE ai_spend_corrections (
+    id INTEGER PRIMARY KEY,
+    ledger_id INTEGER NOT NULL UNIQUE REFERENCES ai_spend_ledger(id),
+    corrected_micro INTEGER NOT NULL CHECK (typeof(corrected_micro) = 'integer' AND corrected_micro >= 0),
+    reason TEXT NOT NULL CHECK (reason IN ('console_not_billed', 'console_billed_less')),
+    corrected_at TEXT NOT NULL CHECK (length(corrected_at) = 30)
+);
+
+-- Only a held row (unclear or expired), only downwards (never above what was
+-- held), once. A settled, released or reserved row cannot be corrected.
+CREATE TRIGGER ai_spend_corrections_insert BEFORE INSERT ON ai_spend_corrections
+WHEN EXISTS (SELECT 1 FROM ai_spend_corrections WHERE id = NEW.id OR ledger_id = NEW.ledger_id)
+  OR NOT EXISTS (SELECT 1 FROM ai_spend_ledger WHERE id = NEW.ledger_id
+                 AND state IN ('unclear', 'expired') AND NEW.corrected_micro <= reserved_micro)
+BEGIN SELECT RAISE(ABORT, 'correction refused'); END;
+CREATE TRIGGER ai_spend_corrections_no_update BEFORE UPDATE ON ai_spend_corrections
+BEGIN SELECT RAISE(ABORT, 'ai_spend_corrections is append-only'); END;
+CREATE TRIGGER ai_spend_corrections_no_delete BEFORE DELETE ON ai_spend_corrections
+BEGIN SELECT RAISE(ABORT, 'ai_spend_corrections is append-only'); END;

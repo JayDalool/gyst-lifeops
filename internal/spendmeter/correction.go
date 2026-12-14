@@ -1,0 +1,96 @@
+package spendmeter
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"lifeops-tracker/internal/clock"
+)
+
+// Reasons Jay can give for a correction: what the Anthropic Console showed.
+const (
+	ReasonNotBilled    = "console_not_billed"
+	ReasonBilledLess   = "console_billed_less"
+	AuditActionCorrect = "settings.ai_usage.correct"
+)
+
+// ErrCorrectionRefused is returned when a correction is not allowed: the row is
+// not a held (unclear or expired) row, the amount is above what was held or
+// negative, the reason is unknown, or the row already has a correction.
+var ErrCorrectionRefused = errors.New("spendmeter: the correction was refused")
+
+// auditInsert writes the audit record of a correction inside its transaction.
+// It carries fixed words and numbers only: row id, held, corrected.
+type auditInsert func(ctx context.Context, conn *sql.Conn, rowID, held, corrected int64) error
+
+func defaultAudit(l *Ledger) auditInsert {
+	return func(ctx context.Context, conn *sql.Conn, rowID, held, corrected int64) error {
+		_, err := conn.ExecContext(ctx, `INSERT INTO audit_events
+			(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
+			VALUES (?, 'human', '', 'public', ?, ?, 'success', ?, '')`,
+			clock.FormatInstant(l.clock.Now().UTC()), AuditActionCorrect,
+			fmt.Sprintf("ai_spend_ledger:%d", rowID),
+			fmt.Sprintf("held=%d corrected=%d", held, corrected))
+		return err
+	}
+}
+
+// Correct lowers the held amount of one ledger row to corrected micro-USD, as
+// Jay read it in the Console. It appends one row to ai_spend_corrections and
+// one audit record in a single transaction: if either insert fails neither is
+// written. It never updates or deletes a ledger row, and the triggers refuse a
+// settled, released or reserved row, an amount above the held one, and a second
+// correction. The caller has already checked Jay's password.
+func (l *Ledger) Correct(ctx context.Context, rowID, corrected int64, reason string) error {
+	return l.correct(ctx, rowID, corrected, reason, defaultAudit(l))
+}
+
+func (l *Ledger) correct(ctx context.Context, rowID, corrected int64, reason string, audit auditInsert) error {
+	if corrected < 0 || (reason != ReasonNotBilled && reason != ReasonBilledLess) {
+		return ErrCorrectionRefused
+	}
+	conn, err := l.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	rollback := rollbackFunc(ctx, conn)
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		rollback()
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			rollback()
+		}
+	}()
+
+	var held int64
+	var state string
+	err = conn.QueryRowContext(ctx, `SELECT reserved_micro, state FROM ai_spend_ledger WHERE id = ?`, rowID).Scan(&held, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCorrectionRefused
+	}
+	if err != nil {
+		return err
+	}
+	if (state != "unclear" && state != "expired") || corrected > held {
+		return ErrCorrectionRefused
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO ai_spend_corrections (ledger_id, corrected_micro, reason, corrected_at)
+		VALUES (?, ?, ?, ?)`, rowID, corrected, reason, clock.FormatInstant(l.clock.Now().UTC())); err != nil {
+		// The triggers' "correction refused" (a second correction, a bad row).
+		return ErrCorrectionRefused
+	}
+	if err := audit(ctx, conn, rowID, held, corrected); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}

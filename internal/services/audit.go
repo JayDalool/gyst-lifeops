@@ -35,6 +35,7 @@ const (
 	AuditActionHealthSyncRefused = "health.sync_refused"
 	AuditActionAIKeySet          = "settings.ai_key.set"
 	AuditActionAIKeyRemove       = "settings.ai_key.remove"
+	AuditActionAIUsageCorrect    = "settings.ai_usage.correct"
 
 	// Food diary (Issue #207). Detail is a fixed word, never a food name,
 	// quantity or nutrient value.
@@ -77,7 +78,7 @@ var auditActions = map[string]bool{
 	AuditActionHealthSyncRefused:   true,
 	AuditActionNutritionMealCreate: true, AuditActionNutritionMealUpdate: true, AuditActionNutritionMealArchive: true,
 	AuditActionNutritionFoodUpdate: true, AuditActionNutritionFoodArchive: true,
-	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true,
+	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true, AuditActionAIUsageCorrect: true,
 }
 
 var (

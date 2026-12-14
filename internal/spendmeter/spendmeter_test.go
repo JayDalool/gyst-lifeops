@@ -591,7 +591,7 @@ func TestBreakerSurvivesRestartAndEndsOnGoodOrCorrectedRow(t *testing.T) {
 		t.Fatalf("after restart: err = %v, want ErrPaused", err)
 	}
 	// Correcting the newest unclear row ends the run.
-	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = (SELECT MAX(id) FROM ai_spend_ledger)`); err != nil {
+	if _, err := database.Exec(`INSERT INTO ai_spend_corrections (ledger_id, corrected_micro, reason, corrected_at) VALUES ((SELECT MAX(id) FROM ai_spend_ledger), 0, 'console_not_billed', '2026-12-13T15:00:00.000000000Z')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.reserve(ctx, probeReservation()); err != nil {
@@ -964,22 +964,26 @@ func TestLedgerTriggersRefuseRewrites(t *testing.T) {
 	refuse("identity change", `UPDATE ai_spend_ledger SET reserved_micro = 1 WHERE id = 5`)
 	refuse("price stamp change", `UPDATE ai_spend_ledger SET price_rev = 2 WHERE id = 5`)
 	refuse("change a settled row", `UPDATE ai_spend_ledger SET settled_micro = 1 WHERE id = 1`)
-	refuse("correct a settled row", `UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 1`)
-	refuse("change a released row", `UPDATE ai_spend_ledger SET state = 'settled' WHERE id = 3`)
+	corr := func(id int, micro int) string {
+		return fmt.Sprintf(`INSERT INTO ai_spend_corrections (ledger_id, corrected_micro, reason, corrected_at) VALUES (%d, %d, 'console_not_billed', '2026-12-13T15:00:00.000000000Z')`, id, micro)
+	}
+	refuse("correct a settled row", corr(1, 0))
+	refuse("correct a released row", corr(3, 0))
+	refuse("correct a reserved row", corr(5, 0))
+	refuse("correct upwards", corr(2, 101))
 	refuse("rewrite an unclear row", `UPDATE ai_spend_ledger SET settled_micro = 5 WHERE id = 2`)
 	refuse("unclear back to settled", `UPDATE ai_spend_ledger SET state = 'settled', settled_micro = 5 WHERE id = 2`)
-	refuse("correct a reserved row", `UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 5`)
-	refuse("correct upwards", `UPDATE ai_spend_ledger SET corrected_micro = 101 WHERE id = 2`)
 	refuse("expired back to reserved", `UPDATE ai_spend_ledger SET state = 'reserved' WHERE id = 4`)
-
-	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 40 WHERE id = 2`); err != nil {
+	if _, err := database.Exec(corr(2, 40)); err != nil {
 		t.Fatalf("correct an unclear row: %v", err)
 	}
-	refuse("second correction", `UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 2`)
-	refuse("settle a corrected row", `UPDATE ai_spend_ledger SET state = 'settled' WHERE id = 2`)
-	if _, err := database.Exec(`UPDATE ai_spend_ledger SET corrected_micro = 0 WHERE id = 4`); err != nil {
+	refuse("second correction", corr(2, 0))
+	refuse("update a correction", `UPDATE ai_spend_corrections SET corrected_micro = 1`)
+	refuse("delete a correction", `DELETE FROM ai_spend_corrections`)
+	if _, err := database.Exec(corr(4, 0)); err != nil {
 		t.Fatalf("correct an expired row: %v", err)
 	}
+	refuse("late settle of a corrected expired row", `UPDATE ai_spend_ledger SET state = 'settled', settled_micro = 1 WHERE id = 4`)
 	// A normal settle and a late settle (expired row, no correction) still work.
 	if err := l.settle(ctx, 5, "settled", func() *int64 { v := int64(7); return &v }(), 1, 1); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -1016,5 +1020,152 @@ func TestLockedLedgerRefusesReservation(t *testing.T) {
 	}
 	if _, err := l.reserve(context.Background(), probeReservation()); err != nil {
 		t.Fatalf("after the lock is released: %v", err)
+	}
+}
+
+// An OpenAI reply whose top-level model is a dated snapshot id ("gpt-6.1-sol-2026-11-01")
+// has no price row, so it settles as unclear at its worst case, and three in a
+// row trip the breaker. This records the current behaviour; the price logic is
+// not changed without a decision.
+func TestDatedSnapshotServedModelIsUnclearAndTripsThePause(t *testing.T) {
+	database, l, fc := newFixture(t)
+	reply := `{"status":"completed","model":"gpt-6.1-sol-2026-11-01","usage":{"input_tokens":5,"output_tokens":2},"output":[]}`
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		io.Copy(io.Discard, r.Body)
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(reply))}, nil
+	})}
+	send := func() error {
+		body := []byte(`{"model":"gpt-6.1-sol","max_output_tokens":10,"input":[]}`)
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
+		resp, err := m.RoundTrip(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		return err
+	}
+	for i := 0; i < 3; i++ {
+		if err := send(); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	var unclear int
+	database.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger WHERE state = 'unclear'`).Scan(&unclear)
+	if unclear != 3 {
+		t.Fatalf("unclear rows = %d, want 3 (a dated snapshot id is unpriced)", unclear)
+	}
+	if err := send(); !errors.Is(err, ErrPaused) {
+		t.Fatalf("4th send: err = %v, want ErrPaused", err)
+	}
+	_ = fc
+}
+
+func dumpLedger(t *testing.T, database *sql.DB) string {
+	t.Helper()
+	rows, err := database.Query(`SELECT id, agent, task, provider, model, class, state, reserved_micro, settled_micro, price_date, price_rev, input_tokens, output_tokens, created_at, settled_at FROM ai_spend_ledger ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out strings.Builder
+	for rows.Next() {
+		var id, res, rev, in, outT int64
+		var agent, task, prov, model, class, state, pd, created string
+		var settled sql.NullInt64
+		var settledAt sql.NullString
+		if err := rows.Scan(&id, &agent, &task, &prov, &model, &class, &state, &res, &settled, &pd, &rev, &in, &outT, &created, &settledAt); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintln(&out, id, agent, task, prov, model, class, state, res, settled, pd, rev, in, outT, created, settledAt)
+	}
+	return out.String()
+}
+
+func countRows(t *testing.T, database *sql.DB, table string) int {
+	t.Helper()
+	var n int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// (a) A correction appends its own row and an audit record; no ledger row is
+// updated or deleted. Counted spend drops to the corrected figure.
+func TestCorrectionNeverUpdatesOrDeletesALedgerRow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		seedUnclear(t, database, fixedNow)
+	}
+	seed(t, database, fixedNow, "settled", usd(1))
+	before := dumpLedger(t, database)
+	countedBefore, _ := l.Counted(ctx)
+
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
+		t.Fatalf("correct: %v", err)
+	}
+	if after := dumpLedger(t, database); after != before {
+		t.Fatalf("a ledger row changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if n := countRows(t, database, "ai_spend_corrections"); n != 1 {
+		t.Fatalf("corrections = %d, want 1", n)
+	}
+	var detail, action string
+	if err := database.QueryRow(`SELECT action, detail FROM audit_events`).Scan(&action, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if action != "settings.ai_usage.correct" || detail != "held=1 corrected=0" {
+		t.Fatalf("audit row %q %q", action, detail)
+	}
+	countedAfter, _ := l.Counted(ctx)
+	if countedAfter != countedBefore-1 {
+		t.Fatalf("counted %d -> %d, want one micro-USD less", countedBefore, countedAfter)
+	}
+	// Only a held row: the settled row cannot be corrected.
+	if err := l.Correct(ctx, 4, 0, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+		t.Fatalf("correct a settled row: %v, want ErrCorrectionRefused", err)
+	}
+	if err := l.Correct(ctx, 2, 5, ReasonNotBilled); !errors.Is(err, ErrCorrectionRefused) {
+		t.Fatalf("correct above the held amount: %v, want ErrCorrectionRefused", err)
+	}
+}
+
+// (b) A second correction on the same row is refused and writes nothing.
+func TestSecondCorrectionOnTheSameRowIsRefused(t *testing.T) {
+	database, l, _ := newFixture(t)
+	ctx := context.Background()
+	seedUnclear(t, database, fixedNow)
+	if err := l.Correct(ctx, 1, 0, ReasonNotBilled); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Correct(ctx, 1, 0, ReasonBilledLess); !errors.Is(err, ErrCorrectionRefused) {
+		t.Fatalf("second correction: %v, want ErrCorrectionRefused", err)
+	}
+	if countRows(t, database, "ai_spend_corrections") != 1 || countRows(t, database, "audit_events") != 1 {
+		t.Fatalf("a refused second correction wrote a row")
+	}
+}
+
+// (c) If the audit insert fails, neither the correction nor the audit row is written.
+func TestFailedAuditInsertWritesNeitherRow(t *testing.T) {
+	database, l, _ := newFixture(t)
+	seedUnclear(t, database, fixedNow)
+	before := dumpLedger(t, database)
+	err := l.correct(context.Background(), 1, 0, ReasonNotBilled, func(context.Context, *sql.Conn, int64, int64, int64) error {
+		return errors.New("audit insert failed")
+	})
+	if err == nil {
+		t.Fatal("expected the audit failure to surface")
+	}
+	if countRows(t, database, "ai_spend_corrections") != 0 || countRows(t, database, "audit_events") != 0 {
+		t.Fatal("a correction or audit row was written although the audit insert failed")
+	}
+	if dumpLedger(t, database) != before {
+		t.Fatal("the ledger changed")
+	}
+	// The row can still be corrected afterwards.
+	if err := l.Correct(context.Background(), 1, 0, ReasonNotBilled); err != nil {
+		t.Fatalf("correct after a failed attempt: %v", err)
 	}
 }

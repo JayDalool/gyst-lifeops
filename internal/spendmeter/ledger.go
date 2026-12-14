@@ -3,6 +3,8 @@ package spendmeter
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"strings"
 	"time"
 
 	"lifeops-tracker/internal/clock"
@@ -23,13 +25,17 @@ const (
 	ClassUrgent Class = "urgent"
 )
 
-// countedExpr is one row's share of counted spend: a correction wins, then the
-// settled figure, a release counts 0, and anything still open counts its worst case.
+// countedExpr is one row's share of counted spend: a correction (its own row in
+// ai_spend_corrections) wins, then the settled figure, a release counts 0, and
+// anything still open counts its worst case. Use it with countedFrom.
 const countedExpr = `CASE
-	WHEN corrected_micro IS NOT NULL THEN corrected_micro
-	WHEN state = 'settled' THEN settled_micro
-	WHEN state = 'released' THEN 0
-	ELSE reserved_micro END`
+	WHEN c.corrected_micro IS NOT NULL THEN c.corrected_micro
+	WHEN l.state = 'settled' THEN l.settled_micro
+	WHEN l.state = 'released' THEN 0
+	ELSE l.reserved_micro END`
+
+// countedFrom joins each ledger row to its correction, if any.
+const countedFrom = `ai_spend_ledger l LEFT JOIN ai_spend_corrections c ON c.ledger_id = l.id`
 
 // Ledger reads and writes ai_spend_ledger. Every decision that depends on
 // counted spend runs inside one BEGIN IMMEDIATE transaction, so two callers
@@ -60,14 +66,7 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 	}
 	defer conn.Close()
 
-	// A cancel can land after the driver has taken the write lock but before it
-	// reports BEGIN as done, so a failed BEGIN is rolled back too. The rollback
-	// runs on its own timeout, which the caller's cancel cannot end.
-	rollback := func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-		defer cancel()
-		conn.ExecContext(rctx, "ROLLBACK")
-	}
+	rollback := rollbackFunc(ctx, conn)
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		rollback()
 		return 0, err
@@ -92,7 +91,7 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 
 	var counted int64
 	if err := conn.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM ai_spend_ledger WHERE created_at >= ?`,
+		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM `+countedFrom+` WHERE l.created_at >= ?`,
 		clock.FormatInstant(monthStart(l.clock))).Scan(&counted); err != nil {
 		return 0, err
 	}
@@ -145,8 +144,8 @@ const breakerRows = 200
 // run is 3 or more only one reserved row may exist (the probe), and a new
 // probe goes only once the pause since the newest run row has passed.
 func breaker(ctx context.Context, conn *sql.Conn, now time.Time) error {
-	rows, err := conn.QueryContext(ctx, `SELECT state, corrected_micro IS NOT NULL, created_at, COALESCE(settled_at, created_at)
-		FROM ai_spend_ledger ORDER BY id DESC LIMIT ?`, breakerRows)
+	rows, err := conn.QueryContext(ctx, `SELECT l.state, c.id IS NOT NULL, l.created_at, COALESCE(l.settled_at, l.created_at)
+		FROM `+countedFrom+` ORDER BY l.id DESC LIMIT ?`, breakerRows)
 	if err != nil {
 		return err
 	}
@@ -221,7 +220,7 @@ func (l *Ledger) ExpireStale(ctx context.Context) error {
 func (l *Ledger) Counted(ctx context.Context) (int64, error) {
 	var counted int64
 	err := l.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM ai_spend_ledger WHERE created_at >= ?`,
+		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM `+countedFrom+` WHERE l.created_at >= ?`,
 		clock.FormatInstant(monthStart(l.clock))).Scan(&counted)
 	return counted, err
 }
@@ -254,4 +253,20 @@ func LevelFor(counted int64) Level {
 		return LevelWarning
 	}
 	return LevelNormal
+}
+
+// rollbackFunc returns the rollback for a transaction on conn. A cancel can land
+// after the driver has taken the write lock but before it reports BEGIN as done,
+// so a failed BEGIN is rolled back too. The rollback runs on its own timeout,
+// which the caller's cancel cannot end. A rollback that fails for any reason but
+// "no transaction is active" leaves the connection in an unknown state: it is
+// dropped from the pool (driver.ErrBadConn), as repository.immediateTx does.
+func rollbackFunc(ctx context.Context, conn *sql.Conn) func() {
+	return func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+		defer cancel()
+		if _, err := conn.ExecContext(rctx, "ROLLBACK"); err != nil && !strings.Contains(err.Error(), "no transaction is active") {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}
 }
