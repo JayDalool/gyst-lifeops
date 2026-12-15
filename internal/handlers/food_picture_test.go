@@ -12,6 +12,7 @@ import (
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 )
 
 // GYST-243: a category icon before every food name. Fictional foods only.
@@ -255,6 +256,14 @@ func TestFoodPictureAria(t *testing.T) {
 		if strings.TrimSpace(text) != "" {
 			t.Errorf("tile holds text %q", text)
 		}
+		// The name is in the row copy exactly once; the Add button's hidden label is a separate mention.
+		copyRe := regexp.MustCompile(`(?s)<span class="hv3-row-copy">(.*?)</span></span></span>`)
+		if c := copyRe.FindStringSubmatch(row); c == nil || strings.Count(c[1], "Zqa roll") != 1 {
+			t.Errorf("the name is not in the row copy exactly once: %s", row)
+		}
+		if !strings.Contains(row, `<span class="hv3-sr"> Zqa roll</span>`) {
+			t.Error("the Add button lost its accessible label")
+		}
 		// The tile adds no occurrence of the name: with it removed the count is unchanged.
 		if strings.Count(row, "Zqa roll") != strings.Count(strings.Replace(row, tile, "", 1), "Zqa roll") {
 			t.Error("the tile changes how often the name appears")
@@ -359,5 +368,23 @@ func TestFoodPictureColours(t *testing.T) {
 		if strings.Contains(line, "--vn-food-") && !strings.Contains(line, ".hv3-food-pic") {
 			t.Errorf("a food colour is used outside .hv3-food-pic: %s", line)
 		}
+	}
+}
+
+// A diary item with no catalogue food (nil FoodID, as a camera item can be)
+// draws the "other" tile.
+func TestFoodPictureNilFoodIDDiaryItem(t *testing.T) {
+	h := testHandler(t)
+	k := 100.0
+	_, _, _, err := h.Service.Repo.CreateMealWithItems(t.Context(),
+		repository.DiaryMealInsert{LocalDate: h.Service.TodayString(), MealSlot: "lunch", CreatedVia: "camera", IdempotencyKey: "0123456789abcdef0123456789abcdef", CreatedAt: clock.FormatInstant(h.Service.Now())},
+		[]repository.DiaryItemInsert{{Name: "Zqn plate", Unit: "serving", Amount: 1, QuantityProvenance: "user_confirmed", NutritionProv: "user", Nutrients: models.Nutrients{Kcal: &k}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diary := itemsDo(h, "GET", "/health/nutrition", nil, nil).Body.String()
+	row := rowFor(t, rowsAfter(diary, `id="diary"`), "Zqn plate")
+	if got := iconOf(t, row); got != "bowl" {
+		t.Errorf("icon %s", got)
 	}
 }

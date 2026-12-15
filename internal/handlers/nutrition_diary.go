@@ -58,6 +58,7 @@ type diaryResultView struct {
 }
 
 type nutritionDiary struct {
+	itemKeys map[int64]repository.FoodKey // diary item id -> food key, for the page's one group read
 	Groups   []diaryGroupView
 	Count    int
 	Query    string
@@ -144,6 +145,7 @@ func diaryAmountText(it models.DiaryItem) (shown, plain string) {
 // from health_foods and reach the catalogue only when one is logged.
 func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 	d := &data.Diary
+	d.itemKeys = map[int64]repository.FoodKey{}
 	d.Slots = diarySlotOrder
 	d.Preslot = slotForHour(h.Service.Now().In(h.Service.Location()).Hour())
 	q := r.URL.Query()
@@ -165,11 +167,40 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 		}
 	}
 	keysByID := h.foodKeysByID(r.Context(), foodIDs)
-	itemKeys := make([]repository.FoodKey, 0, len(keysByID))
+	// One batch of groups for the whole page, items and search results together:
+	// the deferred call runs on every return below, so no path reads twice.
+	var allKeys []repository.FoodKey
 	for _, k := range keysByID {
-		itemKeys = append(itemKeys, k)
+		allKeys = append(allKeys, k)
 	}
-	itemPics := h.foodPictures(r.Context(), itemKeys)
+	itemKey := func(it models.DiaryItem) (repository.FoodKey, bool) {
+		if it.FoodID == nil {
+			return repository.FoodKey{}, false
+		}
+		k, ok := keysByID[*it.FoodID]
+		return k, ok
+	}
+	var resultFoods []services.FoodChoice
+	defer func() {
+		for _, f := range resultFoods {
+			if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+				allKeys = append(allKeys, k)
+			}
+		}
+		pics := h.foodPictures(r.Context(), allKeys)
+		for gi := range d.Groups {
+			for ii := range d.Groups[gi].Items {
+				if k, ok := d.itemKeys[d.Groups[gi].Items[ii].ID]; ok {
+					d.Groups[gi].Items[ii].Picture = pics.of(k)
+				}
+			}
+		}
+		for i := range d.Results {
+			if k, ok := foodKeyOf(resultFoods[i].Provider, resultFoods[i].ProviderID); ok {
+				d.Results[i].Picture = pics.of(k)
+			}
+		}
+	}()
 	for _, slot := range diarySlotOrder {
 		g := diaryGroupView{Label: slot.Label}
 		for _, it := range items {
@@ -178,10 +209,8 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 			}
 			shown, plain := diaryAmountText(it)
 			v := diaryItemView{ID: it.ID, Name: it.Name, Amount: shown, AmountIn: plain, UnitName: map[string]string{"g": "grams", "serving": "servings"}[it.Unit], Picture: otherPicture()}
-			if it.FoodID != nil {
-				if k, ok := keysByID[*it.FoodID]; ok {
-					v.Picture = itemPics.of(k)
-				}
+			if k, ok := itemKey(it); ok {
+				d.itemKeys[it.ID] = k
 			}
 			if it.Kcal != nil {
 				v.Kcal = formatThousands(*it.Kcal)
@@ -235,13 +264,7 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 		return "Search failed. Try again."
 	}
 	d.Searched = true
-	resultKeys := make([]repository.FoodKey, 0, len(foods))
-	for _, f := range foods {
-		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
-			resultKeys = append(resultKeys, k)
-		}
-	}
-	pics := h.foodPictures(r.Context(), resultKeys)
+	resultFoods = foods
 	for _, f := range foods {
 		_, name, def := foodUnit(f.NutritionFood)
 		detail := "per 100 g"
@@ -273,9 +296,6 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 			}
 		}
 		pic := otherPicture()
-		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
-			pic = pics.of(k)
-		}
 		d.Results = append(d.Results, diaryResultView{Ref: f.Ref, Name: f.Name, Detail: detail, Key: newDiaryKey(), UnitName: name, Default: def, Picture: pic})
 	}
 	return ""

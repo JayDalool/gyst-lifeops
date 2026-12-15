@@ -714,3 +714,41 @@ func TestApplyRefusesWithoutGroupsMigration(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// GYST-243 review: a food that was grouped and whose file now has no usable
+// group (missing, or too long to keep) must lose its stored group, so it falls
+// back to "other" instead of keeping a stale icon. No version is made, and a
+// dry run leaves the stored group alone.
+func TestRerunClearsGroupWhenFileHasNone(t *testing.T) {
+	for name, category := range map[string]string{"missing": "", "overlong": strings.Repeat("x", 130)} {
+		t.Run(name, func(t *testing.T) {
+			repo, d := testRepo(t, true)
+			mustRun(t, repo, srSrc, fdcZip(t, "SRLegacyFoods", fdcFoodJSON(11, "Test candy", "Sweets", nut{1008, 400})), true, at1)
+			var oldID int64
+			if err := d.QueryRow(`SELECT id FROM nutrition_foods WHERE provider_id = '11'`).Scan(&oldID); err != nil {
+				t.Fatal(err)
+			}
+			again := fdcZip(t, "SRLegacyFoods", fdcFoodJSON(11, "Test candy", category, nut{1008, 400}))
+			mustRun(t, repo, srSrc, again, false, at2) // dry run
+			if got := groupRows(t, d); got["usda_fdc/11"] != "fdc:Sweets" {
+				t.Fatalf("a dry run changed the group: %v", got)
+			}
+			res := mustRun(t, repo, srSrc, again, true, at2)
+			if res.Unchanged != 1 || res.Versioned != 0 || rowCount(t, d, `1 = 1`) != 1 {
+				t.Fatalf("%+v", res)
+			}
+			if got := groupRows(t, d); len(got) != 0 {
+				t.Fatalf("stale group kept: %v", got)
+			}
+			// What the resolver reads for an old diary id: no group, so "other".
+			keys, err := repo.FoodKeysByID(t.Context(), []int64{oldID})
+			if err != nil || len(keys) != 1 {
+				t.Fatalf("keys %v %v", keys, err)
+			}
+			groups, err := repo.FoodGroups(t.Context(), []repository.FoodKey{keys[oldID]})
+			if err != nil || services.FoodCategory(groups[keys[oldID]]) != services.CategoryOther {
+				t.Fatalf("groups %v err %v", groups, err)
+			}
+		})
+	}
+}

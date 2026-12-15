@@ -39,7 +39,7 @@ var foodCategoryTable = map[string][]string{
 		"fdc:Fruits and Fruit Juices", "cnf:9",
 		"fndds:Apples", "fndds:Bananas", "fndds:Blueberries and other berries", "fndds:Citrus fruits", "fndds:Dried fruits",
 		"fndds:Grapes", "fndds:Mango and papaya", "fndds:Melons", "fndds:Other fruits and fruit salads",
-		"fndds:Peaches and nectarines", "fndds:Pears", "fndds:Pineapple", "fndds:Strawberries", "fndds:Baby food: fruit",
+		"fndds:Peaches and nectarines", "fndds:Pears", "fndds:Pineapple", "fndds:Strawberries",
 	},
 	CategoryVegetable: {
 		"fdc:Vegetables and Vegetable Products", "fdc:Legumes and Legume Products", "cnf:11", "cnf:16",
@@ -49,7 +49,7 @@ var foodCategoryTable = map[string][]string{
 		"fndds:Olives, pickles, pickled vegetables", "fndds:Onions", "fndds:Other dark green vegetables",
 		"fndds:Other red and orange vegetables", "fndds:Other starchy vegetables", "fndds:Other vegetables and combinations",
 		"fndds:Spinach", "fndds:String beans", "fndds:Tomatoes", "fndds:Vegetable dishes", "fndds:Vegetables on a sandwich",
-		"fndds:White potatoes, baked or boiled", "fndds:Baby food: vegetables",
+		"fndds:White potatoes, baked or boiled",
 	},
 	CategoryMeat: {
 		"fdc:Beef Products", "fdc:Lamb, Veal, and Game Products", "fdc:Pork Products", "fdc:Poultry Products",
@@ -99,7 +99,7 @@ var foodCategoryTable = map[string][]string{
 		"fdc:Meals, Entrees, and Side Dishes", "fdc:Nut and Seed Products", "fdc:Restaurant Foods", "fdc:Snacks",
 		"fdc:Soups, Sauces, and Gravies", "fdc:Spices and Herbs",
 		"cnf:2", "cnf:3", "cnf:4", "cnf:6", "cnf:12", "cnf:21", "cnf:22", "cnf:25",
-		"fndds:Baby food: cereals", "fndds:Baby food: meat and dinners", "fndds:Baby food: mixtures",
+		"fndds:Baby food: cereals", "fndds:Baby food: fruit", "fndds:Baby food: vegetables", "fndds:Baby food: meat and dinners", "fndds:Baby food: mixtures",
 		"fndds:Baby food: snacks and sweets", "fndds:Baby food: yogurt", "fndds:Burgers", "fndds:Burritos and tacos",
 		"fndds:Butter and animal fats", "fndds:Cheese sandwiches", "fndds:Chicken fillet sandwiches",
 		"fndds:Deli and cured meat sandwiches", "fndds:Dips, gravies, other sauces", "fndds:Egg rolls, dumplings, sushi",

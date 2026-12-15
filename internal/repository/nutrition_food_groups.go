@@ -21,10 +21,13 @@ const maxFoodKeysPerQuery = 400
 // every food of an import batch, unchanged ones included: a re-import never
 // touches an unchanged nutrition_foods row (classifyImport), so the group must
 // be written beside it or foods imported before GYST-243 would stay "other".
-// An empty group is not written.
+// An empty group (the file now has none, or one too long to keep) deletes the
+// food's side row, so a stale icon cannot outlive the data; the food falls back
+// to "other". No nutrition_foods row is touched, so no version is made.
 func upsertFoodGroupTx(ctx context.Context, conn *sql.Conn, provider, providerID, group string) error {
 	if group == "" {
-		return nil
+		_, err := conn.ExecContext(ctx, `DELETE FROM nutrition_food_groups WHERE provider = ? AND provider_id = ?`, provider, providerID)
+		return err
 	}
 	_, err := conn.ExecContext(ctx, `INSERT INTO nutrition_food_groups (provider, provider_id, food_group) VALUES (?, ?, ?)
  ON CONFLICT(provider, provider_id) DO UPDATE SET food_group = excluded.food_group WHERE food_group IS NOT excluded.food_group`,
