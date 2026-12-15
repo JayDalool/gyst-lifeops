@@ -22,10 +22,10 @@ var (
 	githubNumber = regexp.MustCompile(`^[0-9]{1,10}$`)
 )
 
-// Only /issues/N and /pull/N links sync; trailing parts such as /pull/12/files
-// are ignored, as before. Number 0 is refused.
 func validGitHubName(s string) bool { return githubName.MatchString(s) && s != "." && s != ".." }
 
+// Only /issues/N and /pull/N links sync; trailing parts such as /pull/12/files
+// are ignored, as before. Number 0 is refused.
 func (p GitHub) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapshot, error) {
 	u, err := url.Parse(link.URL)
 	if err != nil {
