@@ -1,0 +1,88 @@
+package handlers
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// GYST-184: the Settings Data card shows the last backup from the shared
+// status reader. Fixture values are synthetic.
+func backupPage(t *testing.T, body string, path string) string {
+	t.Helper()
+	h := authHandler(t)
+	now := time.Date(2026, 11, 5, 18, 0, 0, 0, time.UTC)
+	h.Service.Now = func() time.Time { return now }
+	// A fixed offset keeps the local-time expectation independent of tz rules.
+	h.Service.Loc = time.FixedZone("test", -6*3600)
+	if path == "" {
+		path = filepath.Join(t.TempDir(), "synthetic_status.json")
+		if body != "\x00none" {
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	h.Service.BackupStatusPath = path
+	return getSettings(t, h, signIn(t, h))
+}
+
+func backupBody(age time.Duration, result string, verified bool) string {
+	now := time.Date(2026, 11, 5, 18, 0, 0, 0, time.UTC)
+	v := "false"
+	if verified {
+		v = "true"
+	}
+	return `{"finished_at":"` + now.Add(-age).Format(time.RFC3339) + `","result":"` + result + `","verified":` + v + `,"location":"/synthetic/secret-place"}`
+}
+
+func TestSettingsBackupLine(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		want    []string
+		notWant []string
+	}{
+		{"fresh ok", backupBody(2*time.Hour, "ok", true), []string{"Nov 5, 2026, 10:00 AM", "<strong>OK</strong>"}, []string{"Late:", "Unknown", "Failed"}},
+		{"just under 36h", backupBody(36*time.Hour-time.Minute, "ok", true), []string{"<strong>OK</strong>"}, []string{"Late:"}},
+		{"exactly 36h", backupBody(36*time.Hour, "ok", true), []string{"<strong>OK</strong>", "Late:"}, nil},
+		{"just under 72h", backupBody(72*time.Hour-time.Minute, "ok", true), []string{"Late:"}, nil},
+		{"exactly 72h", backupBody(72*time.Hour, "ok", true), []string{"Late:"}, nil},
+		{"failed", backupBody(time.Hour, "failed", true), []string{"<strong>Failed</strong>"}, []string{"Late:"}},
+		{"unverified", backupBody(time.Hour, "ok", false), []string{"<strong>Failed</strong>"}, []string{"<strong>OK</strong>"}},
+		{"failed and old", backupBody(40*time.Hour, "failed", false), []string{"<strong>Failed</strong>", "Late:"}, nil},
+		{"invalid json", "{nope", []string{"<strong>Unknown</strong>"}, []string{"<strong>OK</strong>"}},
+		{"oversized", `{"result":"` + strings.Repeat("x", 70<<10) + `"}`, []string{"<strong>Unknown</strong>"}, []string{"<strong>OK</strong>"}},
+		{"future", backupBody(-time.Hour, "ok", true), []string{"<strong>Unknown</strong>"}, []string{"<strong>OK</strong>"}},
+		{"missing file", "\x00none", []string{"<strong>Unknown</strong>", "GYST can't see a backup"}, []string{"<strong>OK</strong>"}},
+	}
+	for _, c := range cases {
+		page := backupPage(t, c.body, "")
+		for _, w := range c.want {
+			if !strings.Contains(page, w) {
+				t.Errorf("%s: page is missing %q", c.name, w)
+			}
+		}
+		for _, w := range c.notWant {
+			if strings.Contains(page, w) {
+				t.Errorf("%s: page has %q", c.name, w)
+			}
+		}
+		for _, leak := range []string{"synthetic_status", "secret-place", "last_run", ".json", "no such file"} {
+			if strings.Contains(page, leak) {
+				t.Errorf("%s: page leaks %q", c.name, leak)
+			}
+		}
+	}
+}
+
+func TestSettingsBackupUnconfiguredIsUnknown(t *testing.T) {
+	h := authHandler(t)
+	h.Service.BackupStatusPath = ""
+	page := getSettings(t, h, signIn(t, h))
+	if !strings.Contains(page, "<strong>Unknown</strong>") || strings.Contains(page, "<strong>OK</strong>") {
+		t.Fatal("unconfigured path must show Unknown")
+	}
+}

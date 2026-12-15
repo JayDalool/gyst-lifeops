@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -358,4 +359,43 @@ func contains(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// GYST-184: Settings and Attention read the status file through one reader, so
+// the same input gets the same band and result in both.
+func TestReadBackupStatusSharedWithAttention(t *testing.T) {
+	svc, _ := attentionService(t)
+	pinUTC(t, svc, "2026-11-05T18:00:00Z")
+	now := svc.Now()
+	at := func(age time.Duration) string { return now.Add(-age).UTC().Format(time.RFC3339) }
+	cases := []struct {
+		name string
+		body string
+		age  BackupAge
+		res  BackupResult
+		sev  AttentionSeverity
+	}{
+		{"fresh", backupJSON(at(35*time.Hour+59*time.Minute), "ok", true), BackupAgeFresh, BackupResultOK, ""},
+		{"36h", backupJSON(at(36*time.Hour), "ok", true), BackupAgeLate, BackupResultOK, AttentionWarning},
+		{"71h59m", backupJSON(at(71*time.Hour+59*time.Minute), "ok", true), BackupAgeLate, BackupResultOK, AttentionWarning},
+		{"72h", backupJSON(at(72*time.Hour), "ok", true), BackupAgeCritical, BackupResultOK, AttentionCritical},
+		{"failed", backupJSON(at(time.Hour), "failed", true), BackupAgeFresh, BackupResultFailed, AttentionWarning},
+		{"unverified", backupJSON(at(time.Hour), "ok", false), BackupAgeFresh, BackupResultFailed, AttentionWarning},
+		{"failed and late", backupJSON(at(40*time.Hour), "failed", false), BackupAgeLate, BackupResultFailed, AttentionWarning},
+	}
+	for _, c := range cases {
+		writeBackup(t, svc, c.body)
+		st, err := svc.ReadBackupStatus(now)
+		if err != nil || st.Age != c.age || st.Result != c.res {
+			t.Fatalf("%s: state = %#v, err = %v", c.name, st, err)
+		}
+		items, _ := backupAttention{svc}.Produce(context.Background(), now)
+		if (c.sev == "") != (len(items) == 0) || (len(items) == 1 && items[0].Severity != c.sev) {
+			t.Fatalf("%s: items = %#v", c.name, items)
+		}
+	}
+	svc.BackupStatusPath = ""
+	if _, err := svc.ReadBackupStatus(now); !errors.Is(err, ErrBackupNotConfigured) {
+		t.Fatalf("unconfigured err = %v", err)
+	}
 }
