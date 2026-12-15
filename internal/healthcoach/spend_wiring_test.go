@@ -157,8 +157,8 @@ func TestHardCapRefusesBeforeAnySendWithSentence(t *testing.T) {
 	m, database := wiredMeter(t, fake)
 	at := clock.FormatInstant(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC))
 	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?)`,
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?, '2026-12')`,
 		spendmeter.HardCapMicro, at); err != nil {
 		t.Fatal(err)
 	}
@@ -372,8 +372,8 @@ func TestExtraOptionsCannotReplaceTheMeterOrRetryPolicy(t *testing.T) {
 	m, database := wiredMeter(t, fake)
 	at := clock.FormatInstant(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC))
 	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?)`,
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?, '2026-12')`,
 		spendmeter.HardCapMicro, at); err != nil {
 		t.Fatal(err)
 	}

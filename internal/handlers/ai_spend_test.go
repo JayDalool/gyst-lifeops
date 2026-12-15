@@ -57,8 +57,9 @@ func newSpendFixture(t *testing.T) *spendFixture {
 func (f *spendFixture) seed(t *testing.T, agent, model, state string, reserved, settled int64, age time.Duration) int64 {
 	t.Helper()
 	created := clock.FormatInstant(spendNow.Add(-age))
-	res, err := f.db.Exec(`INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-		VALUES (?, 'x', 'anthropic', ?, 'normal', 'reserved', ?, '2026-12-13', 1, ?)`, agent, model, reserved, created)
+	res, err := f.db.Exec(`INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+		VALUES (?, 'x', 'anthropic', ?, 'normal', 'reserved', ?, '2026-12-13', 1, ?, ?)`, agent, model, reserved, created,
+		spendNow.Add(-age).In(clock.Clock{}.Location()).Format("2006-01"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"strings"
 	"time"
 
@@ -59,6 +60,13 @@ type reservation struct {
 
 // reserve checks the breaker and the class line and inserts a 'reserved' row,
 // all in one write transaction. No network I/O happens here.
+//
+// The clock is read once: the expiry cut-off, the breaker, the month and the
+// row's created_at all come from that one instant, so a midnight or a clock
+// change cannot split a decision across two months (GYST-199 review p8 #2).
+// A refusal commits instead of rolling back, so the expiry it just did is kept:
+// a stale reservation must not stay invisible behind a refused request
+// (review p5 #4).
 func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 	conn, err := l.db.Conn(ctx)
 	if err != nil {
@@ -77,44 +85,68 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 			rollback()
 		}
 	}()
+	commit := func() error {
+		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+			return err
+		}
+		committed = true
+		return nil
+	}
+	refuse := func(refusal error) (int64, error) {
+		if err := commit(); err != nil {
+			return 0, err
+		}
+		return 0, refusal
+	}
 
 	now := l.clock.Now().UTC()
+	month := appMonth(now, l.clock.Location())
 	if _, err := conn.ExecContext(ctx,
 		`UPDATE ai_spend_ledger SET state = 'expired' WHERE state = 'reserved' AND created_at < ?`,
 		clock.FormatInstant(now.Add(-reservationTTL))); err != nil {
 		return 0, err
 	}
 
-	if err := breaker(ctx, conn, now); err != nil {
+	if err := breaker(ctx, conn, now, true); err != nil {
+		if errors.Is(err, ErrPaused) {
+			return refuse(err)
+		}
 		return 0, err
 	}
 
 	var counted int64
 	if err := conn.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM `+countedFrom+` WHERE l.created_at >= ?`,
-		clock.FormatInstant(monthStart(l.clock))).Scan(&counted); err != nil {
+		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM `+countedFrom+` WHERE l.app_month >= ?`,
+		month).Scan(&counted); err != nil {
 		return 0, err
 	}
-	total := counted + r.amount
+	// Compare against the room left, never counted + amount, so a huge amount
+	// cannot overflow into a pass.
 	switch {
-	case total > HardCapMicro:
-		return 0, ErrHardCap
-	case r.class == ClassNormal && total > OperatingMicro:
-		return 0, ErrOperatingLimit
+	case r.amount < 1:
+		return 0, ErrNotRecognised
+	case r.amount > HardCapMicro-counted:
+		return refuse(ErrHardCap)
+	case r.class == ClassNormal && r.amount > OperatingMicro-counted:
+		return refuse(ErrOperatingLimit)
 	}
 
 	res, err := conn.ExecContext(ctx, `INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-		VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?)`,
-		r.agent, r.task, r.provider, r.model, string(r.class), r.amount, PriceDate, PriceRev, clock.FormatInstant(now))
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+		VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?)`,
+		r.agent, r.task, r.provider, r.model, string(r.class), r.amount, PriceDate, PriceRev, clock.FormatInstant(now), month)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+	if err := commit(); err != nil {
 		return 0, err
 	}
-	committed = true
 	return res.LastInsertId()
+}
+
+// appMonth is the application-timezone month (YYYY-MM) of an instant.
+func appMonth(t time.Time, loc *time.Location) string {
+	return t.In(loc).Format("2006-01")
 }
 
 // breakerPause is how long AI stays paused after n unclear rows in a row. The
@@ -133,31 +165,44 @@ func breakerPause(n int) time.Duration {
 	return 24 * time.Hour
 }
 
-// breakerRows is how many of the newest rows the breaker reads; the ladder
-// stops growing at 6, so a bounded read is enough to find the run.
+// breakerRows bounds the rows the breaker reads. Only rows that can matter are
+// selected (see breaker), so the bound is applied after the skipped ones are
+// gone: 200 released or corrected rows cannot hide an unresolved run, and the
+// ladder stops growing at 6, so a bounded read finds it.
 const breakerRows = 200
 
 // breaker reads the run of unclear rows from the ledger, so the state survives
 // a restart and no memory is involved. The run is every uncorrected row in state
-// 'unclear' or 'expired' since the last settled row, newest first; released rows
-// neither add to it nor end it, and a corrected row no longer counts. While the
-// run is 3 or more only one reserved row may exist (the probe), and a new
-// probe goes only once the pause since the newest run row has passed.
-func breaker(ctx context.Context, conn *sql.Conn, now time.Time) error {
-	rows, err := conn.QueryContext(ctx, `SELECT l.state, c.id IS NOT NULL, l.created_at, COALESCE(l.settled_at, l.created_at)
-		FROM `+countedFrom+` ORDER BY l.id DESC LIMIT ?`, breakerRows)
+// 'unclear' or 'expired' since the last settled row, newest first; released and
+// held rows and corrected rows are not selected at all, so they neither add to
+// the run nor end it nor use up the read bound. While the run is 3 or more only
+// one reserved row may exist (the probe), and a new probe goes only once the
+// pause since the newest run row has passed.
+//
+// A run row stamped ahead of now (a clock that was set back) must not anchor
+// the pause in the future: its stamp becomes now, and with persist true that
+// is written once as effective_at, so the origin is bounded and survives a
+// restart. Without persist (a read-only caller) the same clamp applies in memory.
+func breaker(ctx context.Context, conn *sql.Conn, now time.Time, persist bool) error {
+	rows, err := conn.QueryContext(ctx, `SELECT l.id, l.state, l.created_at, l.settled_at, l.effective_at
+		FROM `+countedFrom+`
+		WHERE l.state IN ('settled', 'reserved') OR (l.state IN ('unclear', 'expired') AND c.id IS NULL)
+		ORDER BY l.id DESC LIMIT ?`, breakerRows)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	type future struct{ id int64 }
+	var ahead []future
 	run := 0
 	reserved := false
 	var anchor time.Time
 scan:
 	for rows.Next() {
-		var state, created, settled string
-		var corrected bool
-		if err := rows.Scan(&state, &corrected, &created, &settled); err != nil {
+		var id int64
+		var state, created string
+		var settled, effective sql.NullString
+		if err := rows.Scan(&id, &state, &created, &settled, &effective); err != nil {
+			rows.Close()
 			return err
 		}
 		switch state {
@@ -166,21 +211,41 @@ scan:
 		case "reserved":
 			reserved = true
 		case "unclear", "expired":
-			if corrected {
+			run++
+			stamp := created
+			if state == "unclear" && settled.Valid {
+				stamp = settled.String
+			}
+			if effective.Valid {
+				stamp = effective.String
+			}
+			t, perr := clock.ParseInstant(stamp)
+			if perr != nil {
 				continue
 			}
-			run++
-			stamp := settled
-			if state == "expired" {
-				stamp = created
+			if t.After(now) {
+				if !effective.Valid {
+					ahead = append(ahead, future{id})
+				}
+				t = now
 			}
-			if t, err := clock.ParseInstant(stamp); err == nil && t.After(anchor) {
+			if t.After(anchor) {
 				anchor = t
 			}
 		}
 	}
-	if err := rows.Err(); err != nil {
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
 		return err
+	}
+	if persist {
+		for _, f := range ahead {
+			if _, err := conn.ExecContext(ctx, `UPDATE ai_spend_ledger SET effective_at = ? WHERE id = ? AND effective_at IS NULL`,
+				clock.FormatInstant(now), f.id); err != nil {
+				return err
+			}
+		}
 	}
 	pause := breakerPause(run)
 	if pause == 0 {
@@ -233,30 +298,34 @@ type tokenCount struct {
 
 // ExpireStale marks reservations older than reservationTTL as 'expired'. At
 // startup it also expires a reservation dated ahead of now (a clock that was
-// set back): no request can still be in flight for it. A failure there must
-// never stop the app.
+// set back): no request can still be in flight for it, and its pause origin is
+// now, not its future date (effective_at), so three such rows cannot block AI
+// for years. A failure there must never stop the app.
 func (l *Ledger) ExpireStale(ctx context.Context) error {
 	now := l.clock.Now().UTC()
+	stamp := clock.FormatInstant(now)
 	_, err := l.db.ExecContext(ctx,
-		`UPDATE ai_spend_ledger SET state = 'expired' WHERE state = 'reserved' AND (created_at < ? OR created_at > ?)`,
-		clock.FormatInstant(now.Add(-reservationTTL)), clock.FormatInstant(now))
+		`UPDATE ai_spend_ledger
+		 SET state = 'expired', effective_at = CASE WHEN created_at > ? THEN ? ELSE effective_at END
+		 WHERE state = 'reserved' AND (created_at < ? OR created_at > ?)`,
+		stamp, stamp, clock.FormatInstant(now.Add(-reservationTTL)), stamp)
 	return err
 }
 
-// Counted returns counted spend for this month and later, in micro-USD.
+// Counted returns counted spend for this month and later, in micro-USD. A
+// month is the one stored on the row at reservation, so a later zone change or
+// a settlement after midnight never moves a row.
 func (l *Ledger) Counted(ctx context.Context) (int64, error) {
 	var counted int64
 	err := l.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM `+countedFrom+` WHERE l.created_at >= ?`,
-		clock.FormatInstant(monthStart(l.clock))).Scan(&counted)
+		`SELECT COALESCE(SUM(`+countedExpr+`), 0) FROM `+countedFrom+` WHERE l.app_month >= ?`,
+		l.currentMonth()).Scan(&counted)
 	return counted, err
 }
 
-// monthStart is the first instant of the current month in the application
-// timezone, in UTC.
-func monthStart(c clock.Clock) time.Time {
-	now := c.Now().In(c.Location())
-	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, c.Location()).UTC()
+// currentMonth is the application-timezone month of the clock now.
+func (l *Ledger) currentMonth() string {
+	return appMonth(l.clock.Now().UTC(), l.clock.Location())
 }
 
 // Level is how far counted spend has gone.

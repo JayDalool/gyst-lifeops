@@ -21,8 +21,8 @@ import (
 func TestPrayerPushGoesOutWhateverTheSpendLedgerHolds(t *testing.T) {
 	scenarios := map[string]func(t *testing.T, database *sql.DB){
 		"ledger above 30 USD": func(t *testing.T, database *sql.DB) {
-			mustExec(t, database, `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-				VALUES ('a','t','anthropic','claude-sonnet-5','normal','reserved',31000000,'2026-12-13',1,'2026-12-13T10:00:00.000000000Z')`)
+			mustExec(t, database, `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+				VALUES ('a','t','anthropic','claude-sonnet-5','normal','reserved',31000000,'2026-12-13',1,'2026-12-13T10:00:00.000000000Z','2026-12')`)
 			mustExec(t, database, `UPDATE ai_spend_ledger SET state='settled', settled_micro=31000000, settled_at='2026-12-13T10:00:01.000000000Z', input_tokens=1, output_tokens=1, served_model='claude-sonnet-5'`)
 		},
 		"ledger table missing": func(t *testing.T, database *sql.DB) {

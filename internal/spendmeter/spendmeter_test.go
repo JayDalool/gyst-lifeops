@@ -71,9 +71,9 @@ func seed(t *testing.T, database *sql.DB, at time.Time, state string, micro int6
 		reserved = 1
 	}
 	res, err := database.Exec(`INSERT INTO ai_spend_ledger
-		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?)`,
-		reserved, clock.FormatInstant(at))
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?, ?)`,
+		reserved, clock.FormatInstant(at), appMonth(at, clock.Clock{}.Location()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -993,7 +993,7 @@ func TestLedgerTriggersRefuseRewrites(t *testing.T) {
 			t.Errorf("%s: expected the trigger to refuse", name)
 		}
 	}
-	ins := `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at) VALUES ('a','t','anthropic','claude-sonnet-5','normal', ?, 100, '2026-12-13', 1, ?)`
+	ins := `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month) VALUES ('a','t','anthropic','claude-sonnet-5','normal', ?, 100, '2026-12-13', 1, ?, '2026-12')`
 	at := clock.FormatInstant(fixedNow)
 	refuse("insert as settled", ins, "settled", at)
 	refuse("insert as unclear", ins, "unclear", at)
@@ -1002,7 +1002,7 @@ func TestLedgerTriggersRefuseRewrites(t *testing.T) {
 	seed(t, database, fixedNow, "released", 0)   // id 3
 	seed(t, database, fixedNow, "expired", 100)  // id 4
 	seed(t, database, fixedNow, "reserved", 100) // id 5
-	refuse("OR REPLACE", `INSERT OR REPLACE INTO ai_spend_ledger (id, agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at) VALUES (5,'a','t','anthropic','claude-sonnet-5','normal','reserved',1,'2026-12-13',1,?)`, at)
+	refuse("OR REPLACE", `INSERT OR REPLACE INTO ai_spend_ledger (id, agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month) VALUES (5,'a','t','anthropic','claude-sonnet-5','normal','reserved',1,'2026-12-13',1,?,'2026-12')`, at)
 	refuse("delete", `DELETE FROM ai_spend_ledger WHERE id = 5`)
 	refuse("identity change", `UPDATE ai_spend_ledger SET reserved_micro = 1 WHERE id = 5`)
 	refuse("price stamp change", `UPDATE ai_spend_ledger SET price_rev = 2 WHERE id = 5`)
@@ -1420,8 +1420,8 @@ func TestMigrationLimits(t *testing.T) {
 	ctx := context.Background()
 	at := clock.FormatInstant(fixedNow)
 	for _, id := range []int{-1, 0} {
-		if _, err := database.Exec(`INSERT INTO ai_spend_ledger (id, agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-			VALUES (?, 'a','t','anthropic','claude-sonnet-5','normal','reserved',1,'2026-12-13',1,?)`, id, at); err == nil {
+		if _, err := database.Exec(`INSERT INTO ai_spend_ledger (id, agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+			VALUES (?, 'a','t','anthropic','claude-sonnet-5','normal','reserved',1,'2026-12-13',1,?,'2026-12')`, id, at); err == nil {
 			t.Errorf("ledger id %d was accepted", id)
 		}
 	}

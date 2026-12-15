@@ -58,18 +58,27 @@ func (l *Ledger) Snapshot(ctx context.Context) (Snapshot, error) {
 		return s, err
 	}
 	s.CountedMicro, s.Level = counted, LevelFor(counted)
-	from := clock.FormatInstant(monthStart(l.clock))
+	month := l.currentMonth()
 
+	// A reservation older than the TTL is no longer in flight: its settle never
+	// came. It still counts at its worst case, so it is listed as held and
+	// Correct accepts it, without waiting for another request to expire it.
 	cutoff := clock.FormatInstant(l.clock.Now().UTC().Add(-reservationTTL))
 	if err := l.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM ai_spend_ledger WHERE state = 'reserved' AND created_at >= ?`, cutoff).Scan(&s.InFlight); err != nil {
 		return s, err
 	}
 
+	// Held rows: every uncorrected unclear, expired or held row of this month and
+	// later, a stale reservation, and any row of an earlier month that still
+	// drives a pause (the run since the last settled row), so each blocking
+	// hold has a way to be corrected.
 	rows, err := l.db.QueryContext(ctx, `SELECT l.id, l.agent, l.task, l.model, l.reserved_micro, l.created_at
 		FROM `+countedFrom+`
-		WHERE c.id IS NULL AND l.state IN ('unclear', 'expired', 'held') AND l.created_at >= ?
-		ORDER BY l.id DESC LIMIT ?`, from, maxHeldListed)
+		WHERE c.id IS NULL
+		  AND (l.state IN ('unclear', 'expired', 'held') OR (l.state = 'reserved' AND l.created_at < ?))
+		  AND (l.app_month >= ? OR l.id > (SELECT COALESCE(MAX(id), 0) FROM ai_spend_ledger WHERE state = 'settled'))
+		ORDER BY l.id DESC LIMIT ?`, cutoff, month, maxHeldListed)
 	if err != nil {
 		return s, err
 	}
@@ -101,7 +110,7 @@ func (l *Ledger) Snapshot(ctx context.Context) (Snapshot, error) {
 
 	var above int
 	if err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_spend_ledger
-		WHERE state = 'settled' AND settled_micro > reserved_micro AND created_at >= ?`, from).Scan(&above); err != nil {
+		WHERE state = 'settled' AND settled_micro > reserved_micro AND app_month >= ?`, month).Scan(&above); err != nil {
 		return s, err
 	}
 	s.AboveEstimate = above > 0
@@ -111,7 +120,7 @@ func (l *Ledger) Snapshot(ctx context.Context) (Snapshot, error) {
 		return s, err
 	}
 	defer conn.Close()
-	switch err := breaker(ctx, conn, l.clock.Now().UTC()); err {
+	switch err := breaker(ctx, conn, l.clock.Now().UTC(), false); err {
 	case nil:
 	case ErrPaused:
 		s.Paused = true

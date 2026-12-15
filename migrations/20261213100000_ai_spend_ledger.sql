@@ -36,13 +36,22 @@ CREATE TABLE ai_spend_ledger (
     served_model TEXT CHECK (served_model IS NULL OR length(served_model) BETWEEN 1 AND 64),
     created_at TEXT NOT NULL CHECK (length(created_at) = 30),
     settled_at TEXT CHECK (settled_at IS NULL OR length(settled_at) = 30),
+    -- The application-timezone month (YYYY-MM) of the one clock reading taken
+    -- at reservation. Fixed on the row: a zone change, DST or a settlement
+    -- after midnight never moves it. Counted spend is every row whose month is
+    -- the current month or later, so a clock set back cannot free money.
+    app_month TEXT NOT NULL CHECK (length(app_month) = 7 AND app_month GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'),
+    -- Set once by the app when a run row's stamp lies ahead of the clock (the
+    -- clock was set back): the instant the pause is counted from instead.
+    -- It is the only column that may change on a final row.
+    effective_at TEXT CHECK (effective_at IS NULL OR length(effective_at) = 30),
     -- State, time and amount agree. A settled row always has its cost (a NULL
     -- cost would be skipped by SUM and read as free), its tokens and the model
     -- that answered; a release is exactly 0; every other open or unclear state
     -- has no settled cost, so its worst case keeps counting.
     CHECK (
         (state = 'reserved' AND settled_micro IS NULL AND settled_at IS NULL AND input_tokens IS NULL AND output_tokens IS NULL AND served_model IS NULL)
-     OR (state = 'expired' AND settled_micro IS NULL AND settled_at IS NULL)
+     OR (state = 'expired' AND settled_micro IS NULL)
      OR (state = 'settled' AND settled_micro IS NOT NULL AND settled_at IS NOT NULL
          AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL AND served_model IS NOT NULL)
      OR (state = 'released' AND settled_micro IS NOT NULL AND settled_micro = 0 AND settled_at IS NOT NULL AND input_tokens IS NULL AND output_tokens IS NULL)
@@ -51,6 +60,7 @@ CREATE TABLE ai_spend_ledger (
 );
 
 CREATE INDEX ai_spend_ledger_created ON ai_spend_ledger (created_at);
+CREATE INDEX ai_spend_ledger_month ON ai_spend_ledger (app_month);
 CREATE INDEX ai_spend_ledger_state ON ai_spend_ledger (state);
 
 -- Append-only (plan P3). A row starts as a reservation, and INSERT OR REPLACE
@@ -65,8 +75,13 @@ BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger rows start reserved and are never rep
 -- so is any row that has a correction. A correction never changes a ledger row:
 -- it is its own row below.
 CREATE TRIGGER ai_spend_ledger_final BEFORE UPDATE ON ai_spend_ledger
-WHEN OLD.state IN ('settled', 'released', 'unclear', 'held')
-  OR EXISTS (SELECT 1 FROM ai_spend_corrections WHERE ledger_id = OLD.id)
+WHEN (OLD.state IN ('settled', 'released', 'unclear', 'held')
+  OR EXISTS (SELECT 1 FROM ai_spend_corrections WHERE ledger_id = OLD.id))
+  AND NOT (OLD.effective_at IS NULL AND NEW.effective_at IS NOT NULL
+    AND NEW.state IS OLD.state AND NEW.settled_micro IS OLD.settled_micro AND NEW.settled_at IS OLD.settled_at
+    AND NEW.input_tokens IS OLD.input_tokens AND NEW.output_tokens IS OLD.output_tokens
+    AND NEW.cache_creation_tokens IS OLD.cache_creation_tokens AND NEW.cache_read_tokens IS OLD.cache_read_tokens
+    AND NEW.served_model IS OLD.served_model)
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger row is final'); END;
 
 CREATE TRIGGER ai_spend_ledger_no_reopen BEFORE UPDATE ON ai_spend_ledger
@@ -83,7 +98,7 @@ CREATE TRIGGER ai_spend_ledger_identity BEFORE UPDATE ON ai_spend_ledger
 WHEN NEW.id IS NOT OLD.id OR NEW.agent IS NOT OLD.agent OR NEW.task IS NOT OLD.task
   OR NEW.provider IS NOT OLD.provider OR NEW.model IS NOT OLD.model OR NEW.class IS NOT OLD.class
   OR NEW.reserved_micro IS NOT OLD.reserved_micro OR NEW.price_date IS NOT OLD.price_date
-  OR NEW.price_rev IS NOT OLD.price_rev OR NEW.created_at IS NOT OLD.created_at
+  OR NEW.price_rev IS NOT OLD.price_rev OR NEW.created_at IS NOT OLD.created_at OR NEW.app_month IS NOT OLD.app_month
 BEGIN SELECT RAISE(ABORT, 'ai_spend_ledger reservation is fixed'); END;
 
 CREATE TRIGGER ai_spend_ledger_no_delete BEFORE DELETE ON ai_spend_ledger

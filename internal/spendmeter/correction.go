@@ -98,6 +98,14 @@ func (l *Ledger) correct(ctx context.Context, rowID, corrected int64, reason str
 		}
 	}()
 
+	// A reservation past its TTL never settled: it holds its worst case and is
+	// correctable like an expired row. Expire it here, in the same transaction,
+	// so Settings never waits for another AI request to do it (review p5 #4).
+	if _, err := conn.ExecContext(ctx,
+		`UPDATE ai_spend_ledger SET state = 'expired' WHERE id = ? AND state = 'reserved' AND created_at < ?`,
+		rowID, clock.FormatInstant(l.clock.Now().UTC().Add(-reservationTTL))); err != nil {
+		return err
+	}
 	var held int64
 	var state string
 	err = conn.QueryRowContext(ctx, `SELECT reserved_micro, state FROM ai_spend_ledger WHERE id = ?`, rowID).Scan(&held, &state)

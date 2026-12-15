@@ -17,8 +17,8 @@ func TestLedgerRefusesInconsistentRows(t *testing.T) {
 	at := clock.FormatInstant(fixedNow)
 	insert := func(reserved string) error {
 		_, err := database.Exec(`INSERT INTO ai_spend_ledger
-			(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
-			VALUES ('a','t','anthropic','claude-sonnet-5','normal','reserved', `+reserved+`, '2026-12-13', 1, ?)`, at)
+			(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+			VALUES ('a','t','anthropic','claude-sonnet-5','normal','reserved', `+reserved+`, '2026-12-13', 1, ?, '2026-12')`, at)
 		return err
 	}
 	for _, bad := range []string{"0", "-5", "1.5", "NULL", "9223372036854775807", "100000000001"} {
