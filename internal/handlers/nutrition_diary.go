@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -38,6 +39,7 @@ type diaryItemView struct {
 	// estimate, and any still-estimated value shows the chip.
 	AIKcal, AIAny bool
 	AIChip        string
+	Picture       foodPicture // GYST-243: the category icon, same as in search
 }
 
 type diaryGroupView struct {
@@ -52,6 +54,7 @@ type diaryResultView struct {
 	Key      string // idempotency key of this rendered form
 	UnitName string
 	Default  string
+	Picture  foodPicture
 }
 
 type nutritionDiary struct {
@@ -153,6 +156,20 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 		return "The diary could not be loaded."
 	}
 	d.Count = len(items)
+	// One batched read of the groups for the whole page. An item points at the
+	// exact food version it was logged with, so its key is read through that id.
+	var foodIDs []int64
+	for _, it := range items {
+		if it.FoodID != nil {
+			foodIDs = append(foodIDs, *it.FoodID)
+		}
+	}
+	keysByID := h.foodKeysByID(r.Context(), foodIDs)
+	itemKeys := make([]repository.FoodKey, 0, len(keysByID))
+	for _, k := range keysByID {
+		itemKeys = append(itemKeys, k)
+	}
+	itemPics := h.foodPictures(r.Context(), itemKeys)
 	for _, slot := range diarySlotOrder {
 		g := diaryGroupView{Label: slot.Label}
 		for _, it := range items {
@@ -160,7 +177,12 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 				continue
 			}
 			shown, plain := diaryAmountText(it)
-			v := diaryItemView{ID: it.ID, Name: it.Name, Amount: shown, AmountIn: plain, UnitName: map[string]string{"g": "grams", "serving": "servings"}[it.Unit]}
+			v := diaryItemView{ID: it.ID, Name: it.Name, Amount: shown, AmountIn: plain, UnitName: map[string]string{"g": "grams", "serving": "servings"}[it.Unit], Picture: otherPicture()}
+			if it.FoodID != nil {
+				if k, ok := keysByID[*it.FoodID]; ok {
+					v.Picture = itemPics.of(k)
+				}
+			}
 			if it.Kcal != nil {
 				v.Kcal = formatThousands(*it.Kcal)
 			}
@@ -213,6 +235,13 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 		return "Search failed. Try again."
 	}
 	d.Searched = true
+	resultKeys := make([]repository.FoodKey, 0, len(foods))
+	for _, f := range foods {
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+			resultKeys = append(resultKeys, k)
+		}
+	}
+	pics := h.foodPictures(r.Context(), resultKeys)
 	for _, f := range foods {
 		_, name, def := foodUnit(f.NutritionFood)
 		detail := "per 100 g"
@@ -243,7 +272,11 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 				detail += " · " + foodSource(f.NutritionFood) + aiPartNote(f.NutritionFood)
 			}
 		}
-		d.Results = append(d.Results, diaryResultView{Ref: f.Ref, Name: f.Name, Detail: detail, Key: newDiaryKey(), UnitName: name, Default: def})
+		pic := otherPicture()
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+			pic = pics.of(k)
+		}
+		d.Results = append(d.Results, diaryResultView{Ref: f.Ref, Name: f.Name, Detail: detail, Key: newDiaryKey(), UnitName: name, Default: def, Picture: pic})
 	}
 	return ""
 }

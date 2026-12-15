@@ -93,6 +93,24 @@ exact name and numbers it was logged with. The importer refuses the whole run,
 dry run or apply, if the file holds no foods or fewer than half of the family's
 current foods.
 
+### Food groups (GYST-243)
+
+Each food's group, as the dataset publishes it, is stored beside the food in
+`nutrition_food_groups` (key: provider and provider id, not version), not in
+`nutrition_foods`: the catalogue rows stay immutable. The text keeps its source
+prefix: `fdc:Sweets` (Foundation and SR Legacy `foodCategory`), `fndds:Yogurt, Greek`
+(FNDDS `wweiaFoodCategoryDescription`; its numeric code is a different number for
+every food, so the description is the key) and `cnf:19` (`CNF_Food_Group_Code`).
+`internal/services/food_category.go` turns a group into one of nine icon
+categories when a row is drawn, so a change of that table needs no re-import. A
+group no table knows, or none, draws the "other" icon.
+
+An import writes the group of every food it reads, unchanged foods included (a
+re-run adds no version, only the group row). A dry run writes nothing. Foods
+imported before GYST-243 therefore show the "other" icon until the four imports
+are run again after deploy (safe to repeat). The importer also refuses to run
+until `20261212100000_nutrition_food_groups.sql` is applied.
+
 ## Saved photo foods are not a data source
 
 The owner's saved photo foods (provider `user`, id `photo:...`, GYST-241) live in

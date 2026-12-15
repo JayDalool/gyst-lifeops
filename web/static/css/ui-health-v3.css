@@ -298,6 +298,21 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 .hv3-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: var(--vn-s3); align-items: end; margin: var(--vn-s3) 0; }
 .hv3-field { display: grid; gap: 6px; min-width: 0; font-size: var(--vn-t-foot); color: var(--vn-ink-2); font-weight: 550; }
 .hv3-field.wide { grid-column: 1 / -1; }
+.hv3-cam-copy { display: grid; gap: 2px; min-width: 0; text-align: left; }
+/* GYST-243: the category tile before a food name. Decorative (aria-hidden in the markup); each group also has its own
+   drawing, so colour is never the only signal. The colour tokens are in ui-tokens.css and apply only here. */
+.hv3-food-pic { --pic: var(--vn-food-other); display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--vn-r-md); color: var(--pic); background: color-mix(in srgb, var(--pic) 14%, var(--vn-surface)); }
+.hv3-food-pic .vn-icon { width: 20px; height: 20px; }
+.hv3-food-pic[data-group="fruit"] { --pic: var(--vn-food-fruit); }
+.hv3-food-pic[data-group="vegetable"] { --pic: var(--vn-food-vegetable); }
+.hv3-food-pic[data-group="meat"] { --pic: var(--vn-food-meat); }
+.hv3-food-pic[data-group="fish"] { --pic: var(--vn-food-fish); }
+.hv3-food-pic[data-group="dairy"] { --pic: var(--vn-food-dairy); }
+.hv3-food-pic[data-group="grain"] { --pic: var(--vn-food-grain); }
+.hv3-food-pic[data-group="drink"] { --pic: var(--vn-food-drink); }
+.hv3-food-pic[data-group="sweet"] { --pic: var(--vn-food-sweet); }
+.hv3-food-pic[data-group="other"] { --pic: var(--vn-food-other); }
+.hv3-food-name { display: flex; align-items: center; gap: var(--vn-s3); min-width: 0; }
 .hv3-field input, .hv3-field select, .hv3-field textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--vn-ink-3); border-radius: var(--vn-r-md); background: var(--vn-surface); color: var(--vn-ink); font: 400 16px/1.3 var(--vn-font); }
 .hv3-field textarea { resize: vertical; }
 .hv3-field :focus { outline: 2px solid var(--vn-accent); outline-offset: 0; }
@@ -600,5 +615,5 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 .hv3-cam-total { margin: var(--vn-s2) 0; font-weight: 600; color: var(--vn-ink); }
 .hv3-cam-find { display: grid; gap: var(--vn-s2); margin: var(--vn-s3) 0; padding: var(--vn-s3) var(--vn-s4); border-radius: var(--vn-r-md); background: var(--vn-surface-2); }
 .hv3-cam-results { display: grid; gap: var(--vn-s1); list-style: none; margin: 0; padding: 0; }
-.hv3-cam-result { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 44px; padding: var(--vn-s2) var(--vn-s3); border: 0; border-radius: var(--vn-r-sm); background: var(--vn-surface); color: var(--vn-ink); font: inherit; text-align: left; cursor: pointer; }
+.hv3-cam-result { display: flex; flex-direction: row; align-items: center; gap: var(--vn-s3); width: 100%; min-height: 44px; padding: var(--vn-s2) var(--vn-s3); border: 0; border-radius: var(--vn-r-sm); background: var(--vn-surface); color: var(--vn-ink); font: inherit; text-align: left; cursor: pointer; }
 @media (min-width: 600px) { .hv3-cam-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } .hv3-cam-grid .wide { grid-column: span 4; } }

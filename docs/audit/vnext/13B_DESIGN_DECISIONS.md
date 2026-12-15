@@ -342,6 +342,7 @@ Inbox and calendar colours reuse these six plus grey. No new colour tokens.
 | **Sizes** | 16 inline and chips · 20 rows and buttons · 22 tab bar · 24 large. |
 | **Why** | Jay asked for more icons (round 3); one sprite keeps them consistent and inside `script-src 'self'` and `img-src 'self'`. |
 | **Source** | Round 3. |
+| **GYST-243 exception** | Jay approved on 2026-12-12: six food-category symbols that are not in round 7 (`i-carrot`, `i-meat`, `i-fish`, `i-milk`, `i-grain`, `i-sweet`; GYST's own drawings, no new licence) plus round 7's `i-cup` and `i-bowl`, so the sprite is version r7-7. Colour rule, food rows only: each food-group icon (all nine, the round 7 ones too) is drawn in `--vn-food-<group>` on a 40 px tile of that colour mixed 14% into the surface, at least 3:1; the same icons elsewhere keep their colour. The icons are decorative: the food name is the only text. |
 
 ## DD-16 — Motion
 
