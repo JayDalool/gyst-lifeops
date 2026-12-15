@@ -50,6 +50,13 @@ figure in the Anthropic Console. Until then only the Console limit protects.
 - "The AI budget for this month is used up": over US$20 counted. It opens again on
   the 1st (app timezone). An unclear or held row counts at its worst case until it
   is corrected.
+- "This request is larger than what is left of this month's AI budget": counted spend is
+  below the line, but this one request's worst case would pass it. A shorter question
+  or a smaller photo may still go; Settings shows the room left.
+- A reservation whose answer never came (a crash, a kill) stays counted at its worst
+  case and is listed under "Amounts held" in Settings after 10 minutes, so it can be
+  corrected without sending anything. Each row's month is fixed when it is reserved
+  (app timezone), so a later zone change or a settlement after midnight moves nothing.
 - "has no verified price": the model is not in the price table (for example
   `gpt-5.6-sol`, whose published price ended 2026-11-30). Choose a priced model in
   Settings. Prices are added by a change to `internal/spendmeter/prices.go`, with
