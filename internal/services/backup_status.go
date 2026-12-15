@@ -61,6 +61,9 @@ func parseBackupStatus(data []byte) (backupStatus, error) {
 		return st, errors.New("backup status is not an object")
 	}
 	seen := map[string]bool{}
+	// A pointer so JSON null is visible: decoding null into a bool would leave
+	// false and read as a known failure.
+	var verified *bool
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -77,7 +80,7 @@ func parseBackupStatus(data []byte) (backupStatus, error) {
 		case "result":
 			target = &st.Result
 		case "verified":
-			target = &st.Verified
+			target = &verified
 		}
 		if target == nil {
 			var skip json.RawMessage
@@ -100,9 +103,12 @@ func parseBackupStatus(data []byte) (backupStatus, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return st, errors.New("backup status has trailing data")
 	}
-	if len(seen) != 3 || st.Result == "" {
+	// Only the results the backup writer produces are accepted; a blank or
+	// unknown outcome is not a known result.
+	if len(seen) != 3 || verified == nil || (st.Result != "ok" && st.Result != "failed") {
 		return st, errors.New("backup status is incomplete")
 	}
+	st.Verified = *verified
 	return st, nil
 }
 
