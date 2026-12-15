@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -186,6 +187,9 @@ func TestListRowRingContrast(t *testing.T) {
 	if hv, _ := lfFind(comp, "a.gyst-row:hover"); hv["background"] != "var(--gyst-blue-soft)" {
 		t.Fatalf("hover background = %q", hv["background"])
 	}
+	if sel, _ := lfFind(comp, `a.gyst-row[aria-current="true"]`); sel["background"] != "var(--vn-accent-soft)" {
+		t.Fatalf("selected row background = %q, want var(--vn-accent-soft)", sel["background"])
+	}
 	if lst, _ := lfFind(comp, ".gyst-list"); lst["background"] != "var(--gyst-surface)" {
 		t.Fatalf("list background = %q", lst["background"])
 	}
@@ -298,7 +302,6 @@ func TestListPagesInventory(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatal("no templates", err)
 	}
-	seen := map[string]bool{}
 	for _, f := range files {
 		name := filepath.Base(f)
 		raw, err := os.ReadFile(f)
@@ -310,7 +313,6 @@ func TestListPagesInventory(t *testing.T) {
 		kind, listed := known[name]
 		switch {
 		case listed:
-			seen[name] = true
 			if kind == "link" && !linkRow(s) {
 				t.Errorf("%s no longer renders link rows; update the inventory", name)
 			}
@@ -328,8 +330,20 @@ func TestListPagesInventory(t *testing.T) {
 			t.Errorf("%s renders list rows but is not in the GYST-232 inventory", name)
 		}
 	}
-	if len(seen) != 7 {
-		t.Errorf("inventory covers %d templates, want exactly 7 (%d link pages, %d div pages)", len(seen), len(usesList), len(divOnly))
+	// Count the templates that really contain a gyst-list wrapper and compare that set with the expected
+	// seven, so removing or adding a wrapper fails even if the file name stays in the lists above.
+	var withList []string
+	for _, f := range files {
+		raw, _ := os.ReadFile(f)
+		if strings.Contains(string(raw), "gyst-list") {
+			withList = append(withList, filepath.Base(f))
+		}
+	}
+	sort.Strings(withList)
+	want := append(append([]string{}, usesList...), divOnly...)
+	sort.Strings(want)
+	if strings.Join(withList, ",") != strings.Join(want, ",") {
+		t.Errorf("templates with a gyst-list are %v, want exactly %v", withList, want)
 	}
 	// Galaxy and its scripts must not render list rows, so the Galaxy page is unchanged by the ring.
 	galaxy := []string{"../../web/templates/galaxy.html"}
