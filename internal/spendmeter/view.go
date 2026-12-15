@@ -157,10 +157,12 @@ func (l *Ledger) localDay(stored string) string {
 	return t.In(l.clock.Location()).Format("2006-01-02")
 }
 
-// HasPrice reports whether the price table has a row for model.
-func HasPrice(model string) bool {
-	_, ok := prices[model]
-	return ok
+// HasPrice reports whether the price table has a row for model sold on
+// provider. A model of the other provider has no price here: the meter refuses
+// it before any send, so Settings must say so too.
+func HasPrice(provider, model string) bool {
+	p, ok := prices[model]
+	return ok && p.Provider == provider
 }
 
 // IsOpus reports whether model is an Opus model id.

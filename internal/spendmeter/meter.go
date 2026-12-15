@@ -150,6 +150,12 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A price row belongs to one provider: a Claude id on OpenAI, or an OpenAI
+	// id on Anthropic, is refused here, before any reservation or send
+	// (GYST-199 review r2 p8 #4). An unpriced model fails in Bound below.
+	if p, ok := prices[shape.model]; ok && p.Provider != provider {
+		return nil, fmt.Errorf("%w: model is not sold on this provider", ErrNoPrice)
+	}
 	if err := checkHeaders(req.Header, provider, route.Query, shape); err != nil {
 		return nil, err
 	}
@@ -354,12 +360,20 @@ type usage struct {
 	OutputTokens  *count `json:"output_tokens"`
 	CacheCreation *count `json:"cache_creation_input_tokens"`
 	CacheRead     *count `json:"cache_read_input_tokens"`
+	// CacheDetail splits the cache writes by duration. The two durations bill
+	// at different rates, so the total alone cannot be priced exactly.
+	CacheDetail *struct {
+		Write5m *count `json:"ephemeral_5m_input_tokens"`
+		Write1h *count `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 	// InputDetails is OpenAI's split of input_tokens: cached_tokens is part of
 	// input_tokens, billed at the cached rate.
 	InputDetails *struct {
 		Cached *count `json:"cached_tokens"`
 	} `json:"input_tokens_details"`
-	// InferenceGeo is the geo the call ran in. Anything but "global" bills 1.1x.
+	// InferenceGeo is the geo the call ran in. Anything but "global" bills 1.1x,
+	// and an Anthropic reply that names none is billed 1.1x too (the plan's
+	// unknown-geo rule: when the geo is not known, assume the dearer one).
 	// An entry without one inherits the reply's top-level value.
 	InferenceGeo string `json:"inference_geo"`
 	// ServerToolUse is billed per use and has no price row: any use is unclear.
@@ -480,9 +494,23 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (res costResult
 	if fallback {
 		allowed = append(allowed, fallbackModel)
 	}
+	// The answering model is checked on its own, before any entry is priced: a
+	// valid iteration must not vouch for an unverified top-level or usage model,
+	// and provider text is never stored (GYST-199 review r2 p5 #2, p8 #5).
 	served := requestModel
-	if u.served != "" {
-		served = u.served
+	st = priceOK
+	for _, name := range []string{u.served, u.usage.Model} {
+		if name == "" {
+			continue
+		}
+		base, es := resolveModel(name, allowed)
+		if es == priceUnpriced {
+			return costResult{}, priceUnpriced
+		}
+		if es == priceHeld {
+			st = priceHeld
+		}
+		served = base
 	}
 	if usesServerTools(u.ServerToolUse) {
 		return costResult{}, priceUnpriced
@@ -504,7 +532,6 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (res costResult
 			entries = append(entries, e)
 		}
 	}
-	st = priceOK
 	for _, e := range entries {
 		if e.InputTokens == nil || e.OutputTokens == nil || usesServerTools(e.ServerToolUse) {
 			return costResult{}, priceUnpriced
@@ -513,6 +540,7 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (res costResult
 		if name == "" {
 			name = served
 		}
+		// Only the validated base id is stored as the served model.
 		base, es := resolveModel(name, allowed)
 		if es == priceUnpriced {
 			return costResult{}, priceUnpriced
@@ -533,11 +561,27 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (res costResult
 			input -= cached
 			cacheRead += cached
 		}
-		// Tenths of a micro-USD, so the 0.1 cache-read rate stays integral.
-		tenths := (input*10+cacheWrite*cacheWriteMult*10)*p.InPerMTok +
-			cacheRead*10*p.CacheReadPerMTok + e.OutputTokens.val()*10*p.OutPerMTok
-		c := ceilDiv(tenths, 10*1_000_000)
-		if e.InferenceGeo != "" && e.InferenceGeo != "global" {
+		// Cache writes are priced at the duration the reply reports. A total
+		// the durations do not add up to is ambiguous billing: held unclear.
+		var w5, w1 int64
+		if cacheWrite > 0 || e.CacheDetail != nil {
+			if e.CacheDetail == nil {
+				return costResult{}, priceUnpriced
+			}
+			w5, w1 = e.CacheDetail.Write5m.val(), e.CacheDetail.Write1h.val()
+			if w5+w1 != cacheWrite {
+				return costResult{}, priceUnpriced
+			}
+		}
+		// Hundredths of a micro-USD, so the 1.25x write and 0.1 read rates stay integral.
+		hundredths := (input*100+w5*cacheWrite5mHundredths+w1*cacheWrite1hHundredths)*p.InPerMTok +
+			cacheRead*100*p.CacheReadPerMTok + e.OutputTokens.val()*100*p.OutPerMTok
+		c := ceilDiv(hundredths, 100*1_000_000)
+		geoKnownGlobal := e.InferenceGeo == "global"
+		if p.Provider == "openai" {
+			geoKnownGlobal = e.InferenceGeo == "" || e.InferenceGeo == "global"
+		}
+		if !geoKnownGlobal {
 			c = ceilDiv(c*geoNum, geoDen)
 		}
 		res.cost += c

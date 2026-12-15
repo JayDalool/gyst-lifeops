@@ -415,7 +415,7 @@ func statusReply(status int, body string) http.HandlerFunc {
 // a connection is released; every other non-settled outcome is held as unclear.
 func TestSettleOutcomes(t *testing.T) {
 	const sonnet = "claude-sonnet-5-5"
-	usageOK := `{"model":"claude-sonnet-5-5","stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}`
+	usageOK := `{"model":"claude-sonnet-5-5","stop_reason":"end_turn","usage":{"inference_geo":"global","input_tokens":5,"output_tokens":2}}`
 	type tc struct {
 		name    string
 		handler http.HandlerFunc
@@ -426,7 +426,7 @@ func TestSettleOutcomes(t *testing.T) {
 	// 5 in + 2 out at 2 and 10 USD per MTok: 10 + 20 = 30 micro-USD.
 	cases := []tc{
 		{name: "200 with usage", handler: statusReply(200, usageOK), state: "settled", cost: 30},
-		{name: "refusal with usage", handler: statusReply(200, `{"model":"claude-sonnet-5-5","stop_reason":"refusal","usage":{"input_tokens":5,"output_tokens":0}}`), state: "settled", cost: 10},
+		{name: "refusal with usage", handler: statusReply(200, `{"model":"claude-sonnet-5-5","stop_reason":"refusal","usage":{"inference_geo":"global","input_tokens":5,"output_tokens":0}}`), state: "settled", cost: 10},
 		{name: "an iteration on another family is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":1,"output_tokens":1,"iterations":[{"model":"claude-opus-5-5","input_tokens":5,"output_tokens":1}]}}`), state: "unclear"},
 		{name: "geo us", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"us"}}`), state: "settled", cost: 33},
 		{name: "geo global", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"inference_geo":"global"}}`), state: "settled", cost: 30},
@@ -436,10 +436,10 @@ func TestSettleOutcomes(t *testing.T) {
 		{name: "empty usage object is unclear, never 0", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{}}`), state: "unclear"},
 		{name: "zero input tokens is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":0,"output_tokens":4}}`), state: "unclear"},
 		{name: "unknown iteration type is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"iterations":[{"type":"compaction","input_tokens":5,"output_tokens":2}]}}`), state: "unclear"},
-		{name: "message iteration settles", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"iterations":[{"type":"message","input_tokens":5,"output_tokens":2}]}}`), state: "settled", cost: 30},
+		{name: "message iteration settles", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"inference_geo":"global","input_tokens":5,"output_tokens":2,"iterations":[{"type":"message","input_tokens":5,"output_tokens":2}]}}`), state: "settled", cost: 30},
 		{name: "server tool use is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"server_tool_use":{"web_search_requests":1}}}`), state: "unclear"},
 		{name: "unreadable server tool use is unclear", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"server_tool_use":"yes"}}`), state: "unclear"},
-		{name: "zero server tool use settles", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2,"server_tool_use":{"web_search_requests":0}}}`), state: "settled", cost: 30},
+		{name: "zero server tool use settles", handler: statusReply(200, `{"model":"claude-sonnet-5-5","usage":{"inference_geo":"global","input_tokens":5,"output_tokens":2,"server_tool_use":{"web_search_requests":0}}}`), state: "settled", cost: 30},
 		{name: "200 without usage", handler: statusReply(200, `{"id":"x"}`), state: "unclear"},
 		{name: "200 truncated", handler: func(w http.ResponseWriter, r *http.Request) {
 			io.Copy(io.Discard, r.Body)
@@ -711,10 +711,10 @@ func TestUnwiredRefusesEverySend(t *testing.T) {
 // a change here must come with a new check of those pages.
 func TestPriceRowsAreTheVerifiedOnes(t *testing.T) {
 	want := map[string]Price{
-		"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000, CacheReadPerMTok: 200_000},
-		"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000},
-		"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
-		"gpt-6.1-sol":       {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000, CachedInInput: true},
+		"claude-opus-5-5":   {Provider: "anthropic", InPerMTok: 4_000_000, OutPerMTok: 20_000_000, CacheReadPerMTok: 200_000},
+		"claude-sonnet-5-5": {Provider: "anthropic", InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000},
+		"claude-sonnet-5":   {Provider: "anthropic", InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
+		"gpt-6.1-sol":       {Provider: "openai", InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000, CachedInInput: true},
 	}
 	if len(prices) != len(want) {
 		t.Fatalf("%d price rows, want %d", len(prices), len(want))
@@ -1075,7 +1075,7 @@ func TestLockedLedgerRefusesReservation(t *testing.T) {
 // requested id has a price. The named fallback follows the same rule.
 func TestDatedSnapshotRule(t *testing.T) {
 	cost := func(served string, fallback bool, model string) (int64, priceStatus) {
-		u := replyUsage{usage: usage{InputTokens: cnt(5), OutputTokens: cnt(2)}, served: served}
+		u := replyUsage{usage: usage{InputTokens: cnt(5), OutputTokens: cnt(2), InferenceGeo: "global"}, served: served}
 		res, st := usageCost(u, model, fallback)
 		c := res.cost
 		return c, st
@@ -1179,7 +1179,7 @@ func TestDatedSnapshotIsHeldAndOutsideThePauseUntilVerified(t *testing.T) {
 // Cache-read tokens settle at the model's own cache-read price: 0.10 USD per
 // MTok on Sonnet 5.5 and 0.20 on Opus 5.5 (Anthropic models page, 2026-12-13).
 func TestCacheReadSettlesAtTheModelsCacheReadPrice(t *testing.T) {
-	u := replyUsage{usage: usage{InputTokens: cnt(0), OutputTokens: cnt(0), CacheRead: cnt(1_000_000)}}
+	u := replyUsage{usage: usage{InputTokens: cnt(0), OutputTokens: cnt(0), CacheRead: cnt(1_000_000), InferenceGeo: "global"}}
 	for model, want := range map[string]int64{"claude-sonnet-5-5": 100_000, "claude-opus-5-5": 200_000} {
 		res, st := usageCost(u, model, false)
 		got := res.cost

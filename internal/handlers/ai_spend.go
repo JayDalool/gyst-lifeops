@@ -226,7 +226,7 @@ func (h *Handler) spendModelNotes(ai aiSettingsData) (noPrice, opus []string) {
 			noPrice = append(noPrice, fmt.Sprintf("Photos are refused with OpenAI (%s): no image price is published. Use Anthropic for photos.", m))
 			continue
 		}
-		if !spendmeter.HasPrice(m) {
+		if !spendmeter.HasPrice(provider, m) {
 			noPrice = append(noPrice, fmt.Sprintf("No verified price for %s, so AI %s is refused until one is added. Choose %s instead.", m, use.label, pricedAlternative(provider, use.photo)))
 		}
 		if provider == services.AIProviderAnthropic && spendmeter.IsOpus(m) {

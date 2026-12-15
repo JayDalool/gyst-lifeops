@@ -23,7 +23,7 @@ const (
 	imageTokens        = 4784
 	replayedTurnTokens = 4000
 	fixedMarginTokens  = 2048
-	cacheWriteMult     = 2 // highest input-side multiplier (1-hour cache write)
+	cacheWriteMult     = 2 // highest input-side multiplier (1-hour cache write), reservations only
 	geoNum, geoDen     = 11, 10
 )
 
@@ -34,6 +34,10 @@ const (
 // comment. A model with no row is refused (ErrNoPrice), so a model that is not
 // priced here fails closed rather than going out unmetered.
 type Price struct {
+	// Provider is the API the model is sold on ("anthropic" or "openai"). A
+	// request is priced only when its model belongs to the provider it is sent
+	// to (GYST-199 review r2 p8 #4).
+	Provider         string
 	InPerMTok        int64
 	OutPerMTok       int64
 	CacheReadPerMTok int64 // settlement only; the reservation takes no cache discount
@@ -53,16 +57,16 @@ var prices = map[string]Price{
 	// Opus 5.5 source: the Anthropic models page, https://platform.claude.com/docs/en/models/overview,
 	// checked 2026-12-13: input 4, output 20, cache reads 5% of input = 0.20 USD
 	// per MTok. The plan lists cache reads at 0.20 (read 2026-11-30).
-	"claude-opus-5-5": {InPerMTok: 4_000_000, OutPerMTok: 20_000_000, CacheReadPerMTok: 200_000},
+	"claude-opus-5-5": {Provider: "anthropic", InPerMTok: 4_000_000, OutPerMTok: 20_000_000, CacheReadPerMTok: 200_000},
 	// Sonnet 5.5 source: the same page, checked 2026-12-13: input 2, output 10,
 	// cache reads 5% of input = 0.10. The plan lists 0.10 (read 2026-11-30).
-	"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000},
-	"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
+	"claude-sonnet-5-5": {Provider: "anthropic", InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000},
+	"claude-sonnet-5":   {Provider: "anthropic", InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
 	// OpenAI, standard text tier, short context (<=272K input),
 	// https://developers.openai.com/api/docs/pricing checked 2026-12-13.
 	// Cached input is 0.10 USD per MTok, the accepted plan schedule (2/0.10/10;
 	// GYST-199 review p5 #3 found the code at 0.20, which disagreed with it).
-	"gpt-6.1-sol": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000, CachedInInput: true},
+	"gpt-6.1-sol": {Provider: "openai", InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000, CachedInInput: true},
 	// gpt-5.6-sol has no row: its published price ended 2026-11-30 and no dated
 	// price replaced it, so it is refused with the "no verified price" sentence
 	// until a dated row is added here (plan Q5).
@@ -80,6 +84,15 @@ const (
 // fallbackModel is the named fallback priced in when a request carries a
 // fallbacks block, since the API may re-serve a refusal on it.
 const fallbackModel = "claude-sonnet-5"
+
+// Cache-write multipliers by duration, hundredths of the input price, for
+// settling what a reply reports (Anthropic pricing page, checked 2026-12-13:
+// 5-minute writes 1.25x, 1-hour writes 2x input). The reservation keeps the
+// higher one.
+const (
+	cacheWrite5mHundredths = 125
+	cacheWrite1hHundredths = 200
+)
 
 // ceilDiv returns ceil(a/b) for non-negative a and b > 0.
 func ceilDiv(a, b int64) int64 { return (a + b - 1) / b }

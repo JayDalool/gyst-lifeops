@@ -153,3 +153,38 @@ func TestNoMarkerReachesTheLedgerCorrectionsAuditOrLogs(t *testing.T) {
 		t.Errorf("rows = %d, want 4 (success, error reply, send error, panic)", countRows(t, database, "ai_spend_ledger"))
 	}
 }
+
+// GYST-199 review r2 p5 #2: an unverified model name in a reply, beside a valid
+// named iteration, leaves the row unclear with the full reserve, and the name
+// never reaches storage.
+func TestUnverifiedReplyModelStaysUnclearAndIsNotStored(t *testing.T) {
+	const marker = "fictional-reply-marker"
+	replies := map[string]string{
+		"top-level": `{"model":"` + marker + `","usage":{"iterations":[{"type":"message","model":"claude-sonnet-5-5","input_tokens":5,"output_tokens":2}]}}`,
+		"usage":     `{"model":"claude-sonnet-5-5","usage":{"model":"` + marker + `","iterations":[{"type":"message","model":"claude-sonnet-5-5","input_tokens":5,"output_tokens":2}]}}`,
+	}
+	for name, body := range replies {
+		database, l, _ := newFixture(t)
+		m := &Meter{Ledger: l, Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: "x.test", Path: "/v1/messages"}},
+			Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+		resp, err := m.RoundTrip(markedRequest(context.Background(), "http://x.test/v1/messages"))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		resp.Body.Close()
+		var state string
+		var settled sql.NullInt64
+		var reserved int64
+		if err := database.QueryRow(`SELECT state, settled_micro, reserved_micro FROM ai_spend_ledger`).Scan(&state, &settled, &reserved); err != nil {
+			t.Fatal(err)
+		}
+		if state != "unclear" || settled.Valid || reserved <= 0 {
+			t.Errorf("%s: state %q settled %v reserved %d, want unclear, no settled cost, full reserve", name, state, settled, reserved)
+		}
+		if strings.Contains(dumpTable(t, database, "ai_spend_ledger"), marker) {
+			t.Errorf("%s: the reply's model text reached the ledger", name)
+		}
+	}
+}

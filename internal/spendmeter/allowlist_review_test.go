@@ -112,3 +112,32 @@ func TestLabelPairsRouteHostAndHeadersAreFixed(t *testing.T) {
 		t.Fatalf("%d sends and %d rows from refused requests", sent, countRows(t, database, "ai_spend_ledger"))
 	}
 }
+
+// GYST-199 review r2 p8 #4: a model belongs to one provider. A Claude id on
+// OpenAI and an OpenAI id on Anthropic send nothing and leave no row.
+func TestModelIsBoundToItsProviderBeforeReserve(t *testing.T) {
+	database, l, _ := newFixture(t)
+	sent := 0
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sent++
+		return nil, errors.New("must not be sent")
+	})}
+	ctx := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"})
+	cases := []struct{ name, url, body string }{
+		{"claude id on openai", "https://api.openai.com/v1/responses",
+			`{"model":"claude-sonnet-5-5","max_output_tokens":10,"store":false,"input":[{"role":"user","content":"hi"}]}`},
+		{"openai id on anthropic chat", "https://api.anthropic.com/v1/messages?beta=true",
+			`{"model":"gpt-6.1-sol","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`},
+		{"openai id on anthropic photo", "https://api.anthropic.com/v1/messages",
+			`{"model":"gpt-6.1-sol","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`},
+	}
+	for _, c := range cases {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.url, strings.NewReader(c.body))
+		if _, err := m.RoundTrip(req); !errors.Is(err, ErrNoPrice) {
+			t.Errorf("%s: err = %v, want ErrNoPrice", c.name, err)
+		}
+	}
+	if sent != 0 || countRows(t, database, "ai_spend_ledger") != 0 {
+		t.Fatalf("%d sends, %d rows, want 0 and 0", sent, countRows(t, database, "ai_spend_ledger"))
+	}
+}

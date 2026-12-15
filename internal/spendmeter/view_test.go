@@ -54,7 +54,7 @@ func TestSnapshotErrorsWhenTheLedgerIsUnreadable(t *testing.T) {
 }
 
 func TestHasPriceAndIsOpus(t *testing.T) {
-	if !HasPrice("claude-sonnet-5-5") || HasPrice("gpt-5.6-sol") || HasPrice("") {
+	if !HasPrice("anthropic", "claude-sonnet-5-5") || HasPrice("anthropic", "gpt-6.1-sol") || HasPrice("openai", "claude-sonnet-5-5") || HasPrice("anthropic", "gpt-5.6-sol") || HasPrice("anthropic", "") {
 		t.Error("HasPrice disagrees with the price table")
 	}
 	if !IsOpus("claude-opus-5-5") || IsOpus("claude-sonnet-5-5") {

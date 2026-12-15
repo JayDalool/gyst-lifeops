@@ -2,6 +2,7 @@ package spendmeter
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,9 @@ func TestUsageReadingIsValidatedAsAWhole(t *testing.T) {
 		cost  int64 // expected micro-USD when priced
 		st    priceStatus
 	}{
-		{"plain reading", s55, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2}}`, 30, priceOK},
+		{"plain reading", s55, `{"model":"claude-sonnet-5-5","usage":{"inference_geo":"global","input_tokens":5,"output_tokens":2}}`, 30, priceOK},
+		{"missing Anthropic geo bills the dearer geo",
+			s55, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2}}`, 33, priceOK},
 		{"missing output is not zero", s55, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5}}`, 0, priceUnpriced},
 		{"null output is not zero", s55, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":null}}`, 0, priceUnpriced},
 		{"negative output cannot cancel a charge", s55, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":-1}}`, 0, priceUnpriced},
@@ -49,7 +52,7 @@ func TestUsageReadingIsValidatedAsAWhole(t *testing.T) {
 		{"an iteration's own global geo wins over the top level",
 			s55, `{"model":"claude-sonnet-5-5","usage":{"inference_geo":"us","iterations":[{"type":"message","inference_geo":"global","input_tokens":5,"output_tokens":2}]}}`, 30, priceOK},
 		{"mixed models in iterations each at their own price",
-			s55, `{"model":"claude-sonnet-5-5","usage":{"iterations":[{"type":"message","model":"claude-sonnet-5-5","input_tokens":5,"output_tokens":2},{"type":"message","model":"claude-sonnet-5","input_tokens":10,"output_tokens":1}]}}`, 30 + 30, priceOK},
+			s55, `{"model":"claude-sonnet-5-5","usage":{"inference_geo":"global","iterations":[{"type":"message","model":"claude-sonnet-5-5","input_tokens":5,"output_tokens":2},{"type":"message","model":"claude-sonnet-5","input_tokens":10,"output_tokens":1}]}}`, 30 + 30, priceOK},
 		{"an unpriced model among iterations",
 			s55, `{"model":"claude-sonnet-5-5","usage":{"iterations":[{"type":"message","input_tokens":5,"output_tokens":2},{"type":"message","model":"claude-opus-5-5","input_tokens":1,"output_tokens":1}]}}`, 0, priceUnpriced},
 	}
@@ -80,5 +83,67 @@ func TestOpenAICachedInputIsSplitOutAndBilledAtTheCachedRate(t *testing.T) {
 	body := []byte(`{"model":"gpt-6.1-sol","max_output_tokens":100,"store":false,"input":[{"role":"user","content":"hi"}]}`)
 	if a, err := Bound(body); err != nil || a <= 0 {
 		t.Fatalf("bound %d err %v", a, err)
+	}
+}
+
+// GYST-199 review r2 p8 #5: cache writes settle at the reported duration. 1000
+// writes at Sonnet 5.5 (2.00 USD per MTok in): 5 minutes 1.25x = 2500, 1 hour
+// 2x = 4000 micro-USD. A total the durations do not explain stays unclear.
+func TestCacheWritesArePricedAtTheReportedDuration(t *testing.T) {
+	const s55 = "claude-sonnet-5-5"
+	r := func(total, five, hour string) string {
+		return `{"model":"claude-sonnet-5-5","usage":{"inference_geo":"global","input_tokens":0,"output_tokens":0,` +
+			total + `"cache_creation":{` + five + hour + `}}}`
+	}
+	cases := []struct {
+		name  string
+		reply string
+		cost  int64
+		st    priceStatus
+	}{
+		{"1000 five-minute writes", r(`"cache_creation_input_tokens":1000,`, `"ephemeral_5m_input_tokens":1000,`, `"ephemeral_1h_input_tokens":0`), 2500, priceOK},
+		{"1000 one-hour writes", r(`"cache_creation_input_tokens":1000,`, `"ephemeral_5m_input_tokens":0,`, `"ephemeral_1h_input_tokens":1000`), 4000, priceOK},
+		{"400 five-minute and 600 one-hour", r(`"cache_creation_input_tokens":1000,`, `"ephemeral_5m_input_tokens":400,`, `"ephemeral_1h_input_tokens":600`), 3400, priceOK},
+		{"durations short of the total", r(`"cache_creation_input_tokens":1000,`, `"ephemeral_5m_input_tokens":400,`, `"ephemeral_1h_input_tokens":500`), 0, priceUnpriced},
+		{"durations beyond the total", r(`"cache_creation_input_tokens":100,`, `"ephemeral_5m_input_tokens":400,`, `"ephemeral_1h_input_tokens":500`), 0, priceUnpriced},
+		{"total without a duration split",
+			`{"model":"claude-sonnet-5-5","usage":{"inference_geo":"global","input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":1000}}`, 0, priceUnpriced},
+		{"split without a total", r(``, `"ephemeral_5m_input_tokens":1000,`, `"ephemeral_1h_input_tokens":0`), 0, priceUnpriced},
+	}
+	for _, c := range cases {
+		res, st := priceReply(t, s55, false, c.reply)
+		if st != c.st || (st == priceOK && res.cost != c.cost) {
+			t.Errorf("%s: cost %d status %d, want cost %d status %d", c.name, res.cost, st, c.cost, c.st)
+		}
+	}
+}
+
+// GYST-199 review r2 p5 #2, p8 #5: the answering model is validated on its own.
+// A valid named iteration must not vouch for an unknown top-level or usage
+// model, and none of its text may be stored.
+func TestUnverifiedAnsweringModelIsNotPricedThroughAnIteration(t *testing.T) {
+	const marker = "fictional-reply-marker"
+	cases := []struct {
+		name  string
+		reply string
+		st    priceStatus
+	}{
+		{"unknown top-level model, valid iteration",
+			`{"model":"` + marker + `","usage":{"iterations":[{"type":"message","model":"claude-sonnet-5-5","input_tokens":5,"output_tokens":2}]}}`, priceUnpriced},
+		{"unknown usage model, valid iteration",
+			`{"model":"claude-sonnet-5-5","usage":{"model":"` + marker + `","iterations":[{"type":"message","model":"claude-sonnet-5-5","input_tokens":5,"output_tokens":2}]}}`, priceUnpriced},
+		{"unknown usage model without iterations",
+			`{"model":"claude-sonnet-5-5","usage":{"model":"` + marker + `","input_tokens":5,"output_tokens":2}}`, priceUnpriced},
+		{"dated top-level model, valid iteration is held",
+			`{"model":"claude-sonnet-5-5-20261201","usage":{"iterations":[{"type":"message","model":"claude-sonnet-5-5","input_tokens":5,"output_tokens":2}]}}`, priceHeld},
+	}
+	for _, c := range cases {
+		res, st := priceReply(t, "claude-sonnet-5-5", false, c.reply)
+		if st != c.st || (st == priceUnpriced && res.cost != 0) || strings.Contains(res.tokens.served, marker) {
+			t.Errorf("%s: cost %d status %d served %q, want zero cost, status %d, no marker", c.name, res.cost, st, res.tokens.served, c.st)
+		}
+		if st == priceHeld && res.tokens.served != "claude-sonnet-5-5" {
+			t.Errorf("%s: stored %q, want the validated id", c.name, res.tokens.served)
+		}
 	}
 }
