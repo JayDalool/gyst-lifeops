@@ -20,7 +20,9 @@
 //     course and workout titles are Jay's own and are cleaned and capped.
 //   - Logs hold the source, the outcome and the duration. Never a title, a name
 //     or a tool result.
-//   - A key, code or ID number never reaches the model (see "The guard").
+//   - The guard withholds keys, codes and ID numbers it recognises (see "The
+//     guard"). It is a filter with stated limits, not a guarantee: read them
+//     there before relying on it.
 //
 // # GET versus POST (Issue #188)
 //
@@ -53,8 +55,18 @@
 //   - Catalogue.Tools wraps every tool. A hit it still finds drops the result
 //     and, if the context came from WithGate, cancels it with ErrWithheld, so
 //     the provider's tool loop sends no further request. Without WithGate the
-//     result is still dropped (fail closed). The provider loops reuse the
-//     context for the next request, so a cancelled one cannot send it.
+//     result is still dropped (fail closed) but the turn is not cancelled: only
+//     a context from WithGate can stop it. The provider loops reuse the
+//     context for the next request, so a cancelled one cannot send it. No
+//     Secretary turn calls a provider yet; the turn code (GYST-256) owns the
+//     WithGate call, the order below, storage and the spend reservation.
+//   - A tool error the guard does not know to be a fixed sentence (or a panic)
+//     is replaced by ErrToolFailed and stops the turn, because both provider
+//     loops copy err.Error() into the next request.
+//   - Each string is checked on its own, as the original text, and again inside
+//     its encoded row; every key is read. Invalid UTF-8, malformed or trailing
+//     JSON and a repeated key are hits, because decoding would repair or drop
+//     them before the guard could see them.
 //   - Call order for the turn code (GYST-256): CheckText(question), then
 //     CheckRequest(rules, brief, history), both before the chat row is
 //     stored, before any log of the text and before the spend reservation
@@ -70,7 +82,10 @@
 // other scripts, spaced-out or dotted digits, digits written in words,
 // leetspeak, base64 or other encodings, and text split across two items. The
 // entropy rule does not catch hex-only secrets (they are exempt, so ids and
-// hashes pass) or secrets under 32 characters. The calendar tickets (#237,
+// hashes pass) or secrets under 32 characters, and it takes out URLs, email
+// addresses and Message-IDs first, so an opaque token inside a query string,
+// an address or a Message-ID passes. Independent fields, rows or turns are not
+// put back together: a key split across two items is not found. The calendar tickets (#237,
 // #240) must Guard each event title, description and guest name raw, before
 // Clean shortens it, and as its own row.
 //

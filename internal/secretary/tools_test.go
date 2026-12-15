@@ -882,6 +882,23 @@ func TestRawTitleCheckedBeforeCap(t *testing.T) {
 	}
 }
 
+// c9 (GYST-255 review): a long block title is cut by the cap on its own, with a
+// short course name.
+func TestRawBlockTitleCheckedBeforeCap(t *testing.T) {
+	key := "sk_test_" + mixedRun(78, 24)
+	e := secretarytest.New(t)
+	title := strings.Repeat("a", 70) + " " + key
+	addCourseBlock(t, e, "Wheel course", title)
+	addCourseBlock(t, e, "Pottery course", "Wheel basics")
+	if cut, _ := secretary.Clean(title, secretary.TitleCap); secretary.Guard(cut) {
+		t.Fatalf("the cut title must not hit by itself: %q", cut)
+	}
+	out, err := secretarytest.Run(t, catalogue(t, e), "get_courses", `{}`)
+	if err != nil || strings.Contains(out, "sk_test_") || asMap(t, out)["hidden_sensitive"] != float64(1) || !strings.Contains(out, "Wheel basics") {
+		t.Errorf("get_courses did not hide only the long block title: %v %s", err, out)
+	}
+}
+
 // c9/c11 (point 2): a hit hides its own row only. The others stay and the turn
 // goes on: the counting provider receives its next request.
 func TestRowCheckHidesOnlyThatRow(t *testing.T) {

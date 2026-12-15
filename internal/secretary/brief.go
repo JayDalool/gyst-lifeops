@@ -364,11 +364,15 @@ func (c *Catalogue) briefTraining(asOf func(time.Time) any) (json.RawMessage, ti
 	}
 	if newest != nil {
 		title, _ := Clean(newest.Title, TitleCap)
-		if Guard(newest.Title) || Guard(encodeJSON(title)) {
+		// The row as the brief carries it, date and title together: a benign
+		// title like "Set up 2FA" next to its date would hit the final
+		// CheckRequest on every turn while it is the latest workout.
+		row := map[string]any{"date": svc.DateOf(newest.StartedAt), "title": title}
+		if sensitiveRow(row, newest.Title) {
 			c.noteSkips(1)
 			last = map[string]any{"hidden_sensitive": 1}
 		} else {
-			last = map[string]any{"date": svc.DateOf(newest.StartedAt), "title": title}
+			last = row
 		}
 	}
 	// No snapshot yet means unknown, not zero workouts (RULES 3.2): the week is

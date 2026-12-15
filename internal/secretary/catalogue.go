@@ -105,6 +105,8 @@ func (c *Catalogue) hevyAnswer(ctx context.Context, input json.RawMessage, inner
 	if cache.SyncedAt.IsZero() {
 		return map[string]any{"available": false, "reason": "no_hevy_data", "as_of": nil, "stale": true}, nil
 	}
+	// Invalid UTF-8 in a reader's string is marked before marshalling repairs it.
+	v, _ = markInvalid(v)
 	m, err := asObject(v)
 	if err != nil {
 		return nil, errUnavailable

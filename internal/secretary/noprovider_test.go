@@ -20,7 +20,7 @@ const module = "lifeops-tracker/internal/"
 // Imports a production file of internal/secretary may have.
 var allowedSecretary = map[string]bool{
 	"bytes": true, "context": true, "encoding/json": true, "errors": true, "fmt": true, "log/slog": true, "math": true,
-	"regexp": true, "slices": true, "strings": true, "sync": true, "time": true, "unicode": true, "unicode/utf8": true,
+	"reflect": true, "regexp": true, "slices": true, "strings": true, "sync": true, "time": true, "unicode": true, "unicode/utf8": true,
 	module + "clock": true, module + "healthcoach": true, module + "models": true, module + "services": true,
 }
 

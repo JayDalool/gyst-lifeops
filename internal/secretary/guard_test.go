@@ -2,6 +2,7 @@ package secretary_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -57,6 +58,22 @@ func TestGuardAPITokenEntropy(t *testing.T) {
 		sum := sha256.Sum256([]byte(s))
 		near = append(near, fmt.Sprintf("%x", sum))
 	}
+	// The escaped form a row holds: json.Marshal writes "<" as \u003c.
+	// The "(" keeps the email rule off the run, so only the Message-ID rule,
+	// which needs the unescaped "<", can take it out.
+	literal := "<" + mixedRun(606, 45) + "(x@mail.example.invalid>"
+	enc, err := json.Marshal(literal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	escaped := string(enc[1 : len(enc)-1])
+	if !strings.Contains(escaped, `\u003c`) || escaped == literal {
+		t.Fatalf("the escaped Message-ID must differ from the literal one: %q", escaped)
+	}
+	// Read without unescaping, "u003c" glues to the run and no Message-ID matches.
+	if !hasKind(strings.ReplaceAll(escaped, `\u003c`, "u003c"), "api_token") {
+		t.Fatal("the escaped fixture must hit unless the unescaping works, or the test proves nothing")
+	}
 	token := mixedRun(404, 60)
 	local := mixedRun(505, 50)
 	id := mixedRun(606, 45)
@@ -64,7 +81,8 @@ func TestGuardAPITokenEntropy(t *testing.T) {
 		"https://track.example.invalid/c?t="+token+"&u=1",
 		"mail "+local+"@example.invalid",
 		"<"+id+"@mail.example.invalid>",
-		`<`+id+`@mail.example.invalid>`,
+		literal,
+		escaped,
 		mixedRun(707, 31),
 	)
 	for _, n := range near {
