@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -205,5 +206,17 @@ func TestSettingsPrayerSectionHasDeviceAlertsControl(t *testing.T) {
 			t.Errorf("id %q appears more than once on /settings", match[1])
 		}
 		seen[match[1]] = true
+	}
+}
+
+// GYST-185 user check: both device-alert buttons carry the hidden attribute, but .btn sets display:flex, which
+// overrides it, so Turn off and Turn on showed together. A [hidden] rule scoped to the row must win.
+func TestDeviceAlertButtonsHonourHiddenAttribute(t *testing.T) {
+	css, err := os.ReadFile("../../web/static/css/ui-components.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`\[data-device-alerts\]\s+\[hidden\]\s*\{\s*display:\s*none\s*!important;`).Match(css) {
+		t.Fatal("ui-components.css needs `[data-device-alerts] [hidden] { display: none !important; }` so the hidden Off/On buttons stay hidden")
 	}
 }

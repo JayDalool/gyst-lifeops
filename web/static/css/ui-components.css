@@ -6,6 +6,8 @@
 .gyst-scope :where(button,input,select,textarea) { font: inherit; }
 .gyst-scope :where(a,button,input,select,textarea,summary):focus-visible { outline: 2px solid var(--gyst-blue); outline-offset: 3px; }
 .gyst-scope [hidden] { display: none !important; }
+/* GYST-185: the Off/On buttons use [hidden], but .btn sets display:flex; keep hidden winning inside the row. */
+[data-device-alerts] [hidden] { display: none !important; }
 .gyst-page-title { font-size: 1.75rem; line-height: 1.214; font-weight: 700; letter-spacing: -.035em; }
 .gyst-section-title { font-size: 1.25rem; line-height: 1.4; font-weight: 600; letter-spacing: -.02em; }
 .gyst-caption { font-size: .875rem; line-height: 1.43; color: var(--gyst-text-secondary); }
