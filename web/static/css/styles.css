@@ -1852,7 +1852,7 @@ th {
   background: var(--vn-crit-soft);
   color: var(--vn-crit-text);
 }
-/* Sits above the tick-off toast (Undo stays uncovered): its height 46px plus a gap. */
+/* Sits above the tick-off toast (Undo stays uncovered): the tick-off toast is about 62px tall (44px Undo, 2 x 8px padding, border); 46px plus 3 x 8px leaves a gap of about 8px. */
 :root:has(.completion-toast.is-visible) .lifeops-toast.failure-toast {
   margin-bottom: calc(46px + 3 * var(--vn-s2));
 }

@@ -139,8 +139,16 @@ func TestOtherFailureMessagePairsContrast(t *testing.T) {
 			surf, ink, ink2 := r.Decls["--vn-surface"], r.Decls["--vn-ink"], r.Decls["--vn-ink-2"]
 			check("P2 "+name, r.Decls["--vn-warn-text"], soft[dark]["--vn-warn-soft"])
 			check("P4 "+name, ink2, surf)
+			// #cam-find-note sits in .hv3-cam-find, which is filled with --vn-surface-2 (ui-health-v3.css).
+			check("P4 on surface-2 "+name, ink2, r.Decls["--vn-surface-2"])
 			check("P5 "+name, ink2, blendHex(t, ink, surf, 5.5))
 			check("P6 "+name, r.Decls["--vn-crit-text"], soft[dark]["--vn-crit-soft"])
+		}
+		if strings.Contains(r.Selector, "[data-accent=") {
+			// An accent block sets the four accent tokens and nothing else, so it cannot move a warning or critical colour.
+			if got := strings.Join(r.Names, ","); got != "--vn-accent,--vn-accent-text,--vn-accent-soft,--vn-on-accent" {
+				t.Errorf("%s sets %s, want only the four accent tokens", name, got)
+			}
 		}
 		if r.Decls["--vn-accent-text"] != "" {
 			accents++
