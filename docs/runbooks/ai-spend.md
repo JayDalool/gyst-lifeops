@@ -12,6 +12,24 @@ The Anthropic Console monthly limit is the only stop outside GYST. It resets
 differ by a few hours. Other users of the same key or workspace are not seen by
 GYST.
 
+## Before deploying: refuse the deploy unless all of this is confirmed
+
+The lead does not request the deploy, and nobody runs it, until each of these is
+confirmed by Jay or checked and written down. A deploy of the meter without them
+is rejected:
+
+1. Settings and the correction form (PR B) are in the same deploy as the wiring
+   (PR A2). The wiring alone would hold money with no way to correct it.
+2. The Anthropic Console monthly spend limit is set (the line in
+   `docs/jay/MY_ACTIONS.md`). Jay confirms it; no amount or key goes in a ticket.
+3. The saved chat and photo models are read in Settings and confirmed, so a saved
+   Opus id is a choice and not a surprise. Each has a price row, or AI for it is
+   refused.
+4. The reset offsets are known: the Console resets 00:00 UTC on the 1st, GYST's
+   month follows the app timezone (currently UTC-5 in winter), so for a few hours
+   the two months differ. Spend near the turn of the month is counted by GYST in
+   the old month while the Console already counts it in the new one.
+
 ## Roll back to an older binary
 
 An older binary has no meter: it spends unmetered, defaults to Opus, and uses the
