@@ -1,10 +1,12 @@
 package spendmeter
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"sort"
-	"strings"
 )
 
 // The transport sends only requests it can describe exactly. Every object in
@@ -27,6 +29,8 @@ type node struct {
 	free   bool             // any JSON value (a schema or a tool input subtree)
 	alt    []*node          // any one of these
 	maxLen int              // array length cap when > 0
+	minLen int              // array length floor when > 0
+	must   []string         // object: keys that have to be present
 }
 
 func obj(keys map[string]*node) *node { return &node{keys: keys} }
@@ -36,11 +40,16 @@ func oneOf(n ...*node) *node          { return &node{alt: n} }
 func typed(d map[string]*node) *node  { return &node{disc: d} }
 func pinned(b bool) *node             { return &node{only: &b} }
 func capped(n *node, max int) *node   { n.maxLen = max; return n }
-func anyStr() *node                   { return &node{str: true} }
-func anyNum() *node                   { return &node{num: true} }
-func anyBool() *node                  { return &node{flag: true} }
-func anyJSON() *node                  { return &node{free: true} }
-func block(kv map[string]*node) *node { return obj(kv) }
+func exactly(n *node, count int) *node {
+	n.maxLen, n.minLen = count, count
+	return n
+}
+func requiring(n *node, keys ...string) *node { n.must = keys; return n }
+func anyStr() *node                           { return &node{str: true} }
+func anyNum() *node                           { return &node{num: true} }
+func anyBool() *node                          { return &node{flag: true} }
+func anyJSON() *node                          { return &node{free: true} }
+func block(kv map[string]*node) *node         { return obj(kv) }
 func withType(t string, kv map[string]*node) *node {
 	kv["type"] = enumOf(t)
 	return obj(kv)
@@ -50,13 +59,19 @@ func withType(t string, kv map[string]*node) *node {
 // the fallback is pinned here.
 const sonnet55 = "claude-sonnet-5-5"
 
+// Each call site has its own exact body (GYST-199 review p8 #4): Coach chat
+// (Anthropic on the beta route, OpenAI without "text") and the meal photo
+// (Anthropic on the plain route, OpenAI with "text"). A key, block or tool
+// that one site sends is not allowed at the other.
 var (
-	anthropicTextBlock = withType("text", map[string]*node{"text": anyStr()})
-	anthropicBlocks    = typed(map[string]*node{
+	anthropicTextBlock  = withType("text", map[string]*node{"text": anyStr()})
+	anthropicImageBlock = withType("image", map[string]*node{"source": requiring(obj(map[string]*node{
+		"type": enumOf("base64"), "media_type": enumOf("image/jpeg", "image/png", "image/webp", "image/gif"), "data": anyStr(),
+	}), "type", "media_type", "data")})
+	// Blocks of the Coach tool loop: its own text, the model's tool calls and
+	// replayed turns, and the echoed fallback marker. No images.
+	anthropicChatBlocks = typed(map[string]*node{
 		"text": anthropicTextBlock,
-		"image": withType("image", map[string]*node{"source": obj(map[string]*node{
-			"type": enumOf("base64"), "media_type": enumOf("image/jpeg", "image/png", "image/webp", "image/gif"), "data": anyStr(),
-		})}),
 		"tool_use": withType("tool_use", map[string]*node{
 			"id": anyStr(), "name": anyStr(), "input": anyJSON(),
 			"caller": obj(map[string]*node{"type": enumOf("direct")}),
@@ -73,13 +88,15 @@ var (
 			"trigger": anyJSON(),
 		}),
 	})
-	anthropicBody = obj(map[string]*node{
+	anthropicPhotoBlocks = typed(map[string]*node{"text": anthropicTextBlock, "image": anthropicImageBlock})
+
+	anthropicChatBody = requiring(obj(map[string]*node{
 		"model":      anyStr(),
 		"max_tokens": anyNum(),
 		"system":     oneOf(anyStr(), arrOf(anthropicTextBlock)),
 		"messages": arrOf(obj(map[string]*node{
 			"role":    enumOf("user", "assistant"),
-			"content": oneOf(anyStr(), arrOf(anthropicBlocks)),
+			"content": oneOf(anyStr(), arrOf(anthropicChatBlocks)),
 		})),
 		// Only custom (client) tools. A server tool has its own type string and
 		// is refused because "type" may only be "custom".
@@ -87,26 +104,40 @@ var (
 			"type": enumOf("custom"), "name": anyStr(), "description": anyStr(),
 			"input_schema": obj(map[string]*node{"type": enumOf("object"), "properties": anyJSON(), "required": arrOf(anyStr())}),
 		})),
+		"output_config": obj(map[string]*node{"effort": enumOf("low")}),
+		// The one named fallback: exactly one entry, with its model, nothing
+		// else. Checked again against the request model and route.
+		"fallbacks": exactly(arrOf(requiring(obj(map[string]*node{"model": enumOf("claude-sonnet-5")}), "model")), 1),
+	}), "model", "max_tokens", "messages")
+	anthropicPhotoBody = requiring(obj(map[string]*node{
+		"model":      anyStr(),
+		"max_tokens": anyNum(),
+		"system":     oneOf(anyStr(), arrOf(anthropicTextBlock)),
+		"messages": arrOf(obj(map[string]*node{
+			"role":    enumOf("user"),
+			"content": oneOf(anyStr(), arrOf(anthropicPhotoBlocks)),
+		})),
 		"output_config": obj(map[string]*node{
 			"effort": enumOf("low"),
-			"format": obj(map[string]*node{"type": enumOf("json_schema"), "schema": anyJSON()}),
+			"format": requiring(obj(map[string]*node{"type": enumOf("json_schema"), "schema": anyJSON()}), "type", "schema"),
 		}),
-		// The one named fallback, nothing else. Checked again against the model.
-		"fallbacks": capped(arrOf(obj(map[string]*node{"model": enumOf("claude-sonnet-5")})), 1),
-	})
+	}), "model", "max_tokens", "messages")
 
-	openAIContent = obj(map[string]*node{
-		"type": enumOf("input_text", "input_image", "output_text", "refusal"),
+	openAITextContent = obj(map[string]*node{
+		"type": enumOf("input_text", "output_text", "refusal"),
+		"text": anyStr(), "annotations": anyJSON(), "logprobs": anyJSON(), "refusal": anyStr(),
+	})
+	openAIPhotoContent = obj(map[string]*node{
+		"type": enumOf("input_text", "input_image"),
 		"text": anyStr(), "image_url": anyStr(), "detail": enumOf("high"),
-		"annotations": anyJSON(), "logprobs": anyJSON(), "refusal": anyStr(),
 	})
 	// Input items are either a plain {role, content} message or an output item
 	// echoed back by the stateless tool loop.
-	openAIItem = oneOf(
-		obj(map[string]*node{"role": enumOf("user", "assistant"), "content": oneOf(anyStr(), arrOf(openAIContent))}),
+	openAIChatItem = oneOf(
+		obj(map[string]*node{"role": enumOf("user", "assistant"), "content": oneOf(anyStr(), arrOf(openAITextContent))}),
 		typed(map[string]*node{
 			"message": withType("message", map[string]*node{
-				"id": anyStr(), "status": anyStr(), "role": enumOf("assistant"), "content": arrOf(openAIContent),
+				"id": anyStr(), "status": anyStr(), "role": enumOf("assistant"), "content": arrOf(openAITextContent),
 			}),
 			"reasoning": withType("reasoning", map[string]*node{
 				"id": anyStr(), "encrypted_content": anyStr(), "summary": anyJSON(), "status": anyStr(),
@@ -119,10 +150,10 @@ var (
 			}),
 		}),
 	)
-	openAIBody = obj(map[string]*node{
+	openAIChatBody = requiring(obj(map[string]*node{
 		"model":             anyStr(),
 		"instructions":      anyStr(),
-		"input":             arrOf(openAIItem),
+		"input":             arrOf(openAIChatItem),
 		"reasoning":         obj(map[string]*node{"effort": enumOf("low")}),
 		"max_output_tokens": anyNum(),
 		"store":             pinned(false),
@@ -130,10 +161,20 @@ var (
 		"tools": arrOf(obj(map[string]*node{
 			"type": enumOf("function"), "name": anyStr(), "description": anyStr(), "parameters": anyJSON(), "strict": anyBool(),
 		})),
-		"text": obj(map[string]*node{"format": obj(map[string]*node{
+	}), "model", "input", "max_output_tokens", "store")
+	openAIPhotoBody = requiring(obj(map[string]*node{
+		"model":        anyStr(),
+		"instructions": anyStr(),
+		"input": exactly(arrOf(obj(map[string]*node{
+			"role": enumOf("user"), "content": arrOf(openAIPhotoContent),
+		})), 1),
+		"reasoning":         obj(map[string]*node{"effort": enumOf("low")}),
+		"max_output_tokens": anyNum(),
+		"store":             pinned(false),
+		"text": requiring(obj(map[string]*node{"format": requiring(obj(map[string]*node{
 			"type": enumOf("json_schema"), "name": anyStr(), "strict": anyBool(), "schema": anyJSON(),
-		})}),
-	})
+		}), "type", "schema")}), "format"),
+	}), "model", "input", "max_output_tokens", "store", "text")
 )
 
 // check validates v against n. path names the place in a refusal; it holds key
@@ -169,6 +210,11 @@ func (n *node) check(v any, path string) error {
 			}
 			return d.check(v, path)
 		}
+		for _, k := range n.must {
+			if _, ok := t[k]; !ok {
+				return fmt.Errorf("%s: key %q is missing", path, k)
+			}
+		}
 		for _, k := range sortedKeys(t) {
 			child, ok := keys[k]
 			if !ok {
@@ -184,6 +230,9 @@ func (n *node) check(v any, path string) error {
 		}
 		if n.maxLen > 0 && len(t) > n.maxLen {
 			return fmt.Errorf("%s: too many entries", path)
+		}
+		if n.minLen > 0 && len(t) < n.minLen {
+			return fmt.Errorf("%s: too few entries", path)
 		}
 		for i, e := range t {
 			if err := n.arr.check(e, fmt.Sprintf("%s[%d]", path, i)); err != nil {
@@ -228,11 +277,13 @@ func sortedKeys(m map[string]any) []string {
 	return out
 }
 
-// validateBody refuses any body outside the exact lists for its provider.
+// validateBody refuses any body outside the exact list for its call site.
 func validateBody(provider, query string, body []byte) error {
+	if err := rejectDuplicateKeys(body); err != nil {
+		return fmt.Errorf("%w: %v", ErrNotRecognised, err)
+	}
 	var doc any
-	dec := json.NewDecoder(strings.NewReader(string(body)))
-	if err := dec.Decode(&doc); err != nil {
+	if err := json.Unmarshal(body, &doc); err != nil {
 		return fmt.Errorf("%w: body is not JSON", ErrNotRecognised)
 	}
 	root, ok := doc.(map[string]any)
@@ -242,27 +293,37 @@ func validateBody(provider, query string, body []byte) error {
 	var spec *node
 	switch provider {
 	case "anthropic":
-		spec = anthropicBody
+		// Chat is the beta route, the photo the plain one.
+		spec = anthropicPhotoBody
+		if query == "beta=true" {
+			spec = anthropicChatBody
+		}
 	case "openai":
-		spec = openAIBody
+		// The photo is the only OpenAI body with structured output ("text").
+		spec = openAIChatBody
+		if _, has := root["text"]; has {
+			spec = openAIPhotoBody
+		}
 	default:
 		return fmt.Errorf("%w: unknown provider", ErrNotRecognised)
 	}
 	if err := spec.check(root, "body"); err != nil {
 		return fmt.Errorf("%w: %v", ErrNotRecognised, err)
 	}
+	limitKey := "max_tokens"
+	if provider == "openai" {
+		limitKey = "max_output_tokens"
+	}
+	// A whole number: a fractional limit would be truncated later and priced low.
+	if mt, ok := root[limitKey].(float64); !ok || mt != math.Trunc(mt) || mt < 1 || mt > maxAllowedTokens {
+		return fmt.Errorf("%w: %s is out of range", ErrNotRecognised, limitKey)
+	}
 	if provider == "anthropic" {
-		if mt, _ := root["max_tokens"].(float64); mt < 1 || mt > maxAllowedTokens {
-			return fmt.Errorf("%w: max_tokens is out of range", ErrNotRecognised)
-		}
 		// The fallback is named for claude-sonnet-5-5 chat only, on the beta route.
 		if _, has := root["fallbacks"]; has && (root["model"] != sonnet55 || query != "beta=true") {
 			return fmt.Errorf("%w: a fallback is not allowed here", ErrNotRecognised)
 		}
 	} else {
-		if mt, _ := root["max_output_tokens"].(float64); mt < 1 || mt > maxAllowedTokens {
-			return fmt.Errorf("%w: max_output_tokens is out of range", ErrNotRecognised)
-		}
 		// pinned(false) only rejects store:true; the key must also be present,
 		// or OpenAI would keep the default and store the response.
 		if v, has := root["store"]; !has || v != false {
@@ -270,6 +331,55 @@ func validateBody(provider, query string, body []byte) error {
 		}
 	}
 	return nil
+}
+
+// rejectDuplicateKeys refuses an object that names a key twice. The decoder
+// into a map keeps the last one, but the wire bytes keep both, and the provider
+// may read the first: what was checked would not be what is sent.
+func rejectDuplicateKeys(body []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	type frame struct {
+		object bool
+		seen   map[string]bool
+		expect bool // object: the next string token is a key
+	}
+	var stack []frame
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("body is not JSON")
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{':
+				stack = append(stack, frame{object: true, seen: map[string]bool{}, expect: true})
+			case '[':
+				stack = append(stack, frame{})
+			default:
+				stack = stack[:len(stack)-1]
+				if n := len(stack); n > 0 && stack[n-1].object {
+					stack[n-1].expect = true
+				}
+			}
+			continue
+		}
+		if n := len(stack); n > 0 && stack[n-1].object {
+			f := &stack[n-1]
+			if f.expect {
+				key, _ := tok.(string)
+				if f.seen[key] {
+					return fmt.Errorf("body repeats a key")
+				}
+				f.seen[key] = true
+				f.expect = false
+			} else {
+				f.expect = true
+			}
+		}
+	}
 }
 
 // maxAllowedTokens is the highest max_tokens any GYST call asks for.

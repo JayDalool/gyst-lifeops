@@ -56,12 +56,21 @@ type Meter struct {
 	Routes []Route // nil means DefaultRoutes
 }
 
-// Label names the agent, task and class of one AI call. The adapter sets it on
-// the request context; a request without one is refused.
+// Label names the agent and task of one AI call. The adapter sets it on the
+// request context; a request without a known pair is refused. The spending
+// class is never taken from the caller: it comes from knownPairs, so nothing a
+// request, a setting or a model reply says can pick the urgent line.
 type Label struct {
 	Agent string
 	Task  string
-	Class Class
+}
+
+// knownPairs is the fixed list of agent/task pairs and the class each is held
+// to (plan: Coach chat and meal photos are non-urgent). No urgent pair exists
+// today; one is added here, by a reviewed change, when a real alert needs it.
+var knownPairs = map[Label]Class{
+	{Agent: "coach", Task: "chat"}:        ClassNormal,
+	{Agent: "camera", Task: "meal_photo"}: ClassNormal,
 }
 
 type labelKey struct{}
@@ -71,12 +80,17 @@ func WithLabel(ctx context.Context, l Label) context.Context {
 	return context.WithValue(ctx, labelKey{}, l)
 }
 
-func labelFrom(ctx context.Context) (Label, bool) {
+// labelFrom returns the label and the class its pair is held to.
+func labelFrom(ctx context.Context) (Label, Class, bool) {
 	l, ok := ctx.Value(labelKey{}).(Label)
-	if !ok || l.Agent == "" || l.Task == "" || (l.Class != ClassNormal && l.Class != ClassUrgent) {
-		return Label{}, false
+	if !ok {
+		return Label{}, "", false
 	}
-	return l, true
+	class, known := knownPairs[l]
+	if !known {
+		return Label{}, "", false
+	}
+	return l, class, true
 }
 
 // match returns the route the request is for.
@@ -85,7 +99,14 @@ func (m *Meter) match(req *http.Request) (Route, bool) {
 	if routes == nil {
 		routes = DefaultRoutes()
 	}
-	if req.Method != http.MethodPost || req.URL == nil || req.URL.User != nil || req.URL.Fragment != "" {
+	if req.Method != http.MethodPost || req.URL == nil || req.URL.User != nil || req.URL.Fragment != "" ||
+		req.URL.Opaque != "" || req.URL.ForceQuery {
+		return Route{}, false
+	}
+	// The route is what goes on the wire: the escaped path, not the decoded one
+	// (an encoded "/v1/%6Dessages" decodes to a route that is not the one sent),
+	// and a Host header that differs from the URL host names another server.
+	if req.Host != "" && req.Host != req.URL.Host {
 		return Route{}, false
 	}
 	for _, r := range routes {
@@ -93,7 +114,7 @@ func (m *Meter) match(req *http.Request) (Route, bool) {
 		if scheme == "" {
 			scheme = "https"
 		}
-		if req.URL.Scheme == scheme && req.URL.Host == r.Host && req.URL.Path == r.Path && req.URL.RawQuery == r.Query {
+		if req.URL.Scheme == scheme && req.URL.Host == r.Host && req.URL.EscapedPath() == r.Path && req.URL.RawQuery == r.Query {
 			return r, true
 		}
 	}
@@ -108,7 +129,7 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrNotRecognised
 	}
 	provider := route.Provider
-	label, ok := labelFrom(req.Context())
+	label, class, ok := labelFrom(req.Context())
 	if !ok {
 		closeBody(req)
 		return nil, ErrNoLabel
@@ -154,7 +175,7 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	rctx, cancel := settleCtx()
 	id, err := m.Ledger.reserve(rctx, reservation{
 		agent: label.Agent, task: label.Task, provider: provider,
-		model: shape.model, class: label.Class, amount: amount,
+		model: shape.model, class: class, amount: amount,
 	})
 	cancel()
 	if err != nil {
@@ -241,11 +262,16 @@ const (
 // for a claude-sonnet-5-5 request on the beta route that carries the fallback.
 // Header names are compared without case. Nothing is sent on a refusal.
 func checkHeaders(h http.Header, provider, query string, shape requestShape) error {
+	// Count by lower-cased name first: the same field under two casings is one
+	// field sent twice, and each copy alone would look single.
+	values := map[string][]string{}
 	for name, vals := range h {
 		lower := strings.ToLower(name)
-		if !strings.HasPrefix(lower, "anthropic-") {
-			continue
+		if strings.HasPrefix(lower, "anthropic-") {
+			values[lower] = append(values[lower], vals...)
 		}
+	}
+	for lower, vals := range values {
 		switch {
 		case provider == "anthropic" && lower == "anthropic-version" && len(vals) == 1 && vals[0] == anthropicVersion:
 		case provider == "anthropic" && lower == "anthropic-beta" && len(vals) == 1 && vals[0] == fallbackBeta &&

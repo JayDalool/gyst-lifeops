@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 )
 
 // Money is held in micro-USD (1 USD = 1,000,000) as int64 so sums never drift.
@@ -170,7 +171,7 @@ func lookup(v any, keys ...string) (any, bool) {
 
 func numberField(m map[string]any, key string) (int64, bool) {
 	f, ok := m[key].(float64)
-	if !ok {
+	if !ok || f != math.Trunc(f) || f > math.MaxInt32 || f < math.MinInt32 {
 		return 0, false
 	}
 	return int64(f), true

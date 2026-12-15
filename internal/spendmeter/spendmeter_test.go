@@ -252,7 +252,7 @@ func TestTenConcurrentRequestsAtNineteenNinetyStayUnderTwenty(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 				http.MethodPost, srv.URL+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 4000)))
 			resp, err := client.Do(req)
 			if err == nil {
@@ -290,7 +290,7 @@ func TestEachCallSettlesToOneRow(t *testing.T) {
 	client := &http.Client{Transport: m}
 
 	for i := 0; i < 3; i++ {
-		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 			http.MethodPost, srv.URL+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
 		resp, err := client.Do(req)
 		if err != nil {
@@ -390,7 +390,7 @@ func settleRow(t *testing.T, scheme string, handler http.HandlerFunc, model stri
 		ctx, cancel = ctxFn()
 	}
 	defer cancel()
-	req, _ := http.NewRequestWithContext(WithLabel(ctx, Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+	req, _ := http.NewRequestWithContext(WithLabel(ctx, Label{Agent: "coach", Task: "chat"}),
 		http.MethodPost, scheme+"://"+host+"/v1/messages", bytes.NewReader(smallBody(model, 10)))
 	resp, err := (&http.Client{Transport: m}).Do(req)
 	if err == nil {
@@ -514,7 +514,7 @@ func TestSettleOutcomes(t *testing.T) {
 		m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("boom")
 		}), Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: "x.test", Path: "/v1/messages"}}}
-		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 			http.MethodPost, "http://x.test/v1/messages", bytes.NewReader(smallBody(sonnet, 10)))
 		if _, err := m.RoundTrip(req); err == nil {
 			t.Fatal("want the transport error")
@@ -549,7 +549,7 @@ func TestRefusalsWriteNoRow(t *testing.T) {
 		return nil, nil
 	})}
 	body := smallBody("claude-sonnet-5", 10)
-	labelled := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal})
+	labelled := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"})
 
 	req, _ := http.NewRequestWithContext(labelled, http.MethodPost, "https://api.anthropic.com/v1/complete", bytes.NewReader(body))
 	if _, err := m.RoundTrip(req); !errors.Is(err, ErrNotRecognised) {
@@ -700,7 +700,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestUnwiredRefusesEverySend(t *testing.T) {
-	req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "a", Task: "t", Class: ClassNormal}),
+	req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "a", Task: "t"}),
 		http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
 	if _, err := Unwired.RoundTrip(req); !errors.Is(err, ErrNotWired) {
 		t.Fatalf("err = %v, want ErrNotWired", err)
@@ -754,7 +754,7 @@ func TestSendCloneCannotBeReplayedAndHasNoIdempotencyKey(t *testing.T) {
 		io.Copy(io.Discard, r.Body)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1,"output_tokens":1}}`)), Header: http.Header{}}, nil
 	})}
-	req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+	req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 		http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5", 10)))
 	req.Header.Set("Idempotency-Key", "k1")
 	req.Header.Set("X-Idempotency-Key", "k2")
@@ -777,7 +777,7 @@ func TestAllowlistRefusesWhatItDoesNotKnow(t *testing.T) {
 		sent++
 		return nil, errors.New("must not be sent")
 	})}
-	ctx := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal})
+	ctx := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"})
 	base := func() map[string]any {
 		return map[string]any{
 			"model": "claude-sonnet-5-5", "max_tokens": 100,
@@ -868,7 +868,7 @@ func TestUnreadableLedgerRefusesAndSendsNothing(t *testing.T) {
 	database, l, _ := newFixture(t)
 	sent := 0
 	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) { sent++; return nil, errors.New("sent") })}
-	ctx := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal})
+	ctx := WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"})
 	do := func() error {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5-5", 10)))
 		_, err := m.RoundTrip(req)
@@ -953,7 +953,7 @@ func TestExpiredOrMissingPriceIsRefused(t *testing.T) {
 	})}
 	for _, model := range []string{"gpt-5.6-sol", "claude-unknown-9"} {
 		body := []byte(fmt.Sprintf(`{"model":%q,"max_output_tokens":10,"store":false,"input":[]}`, model))
-		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
 		if _, err := m.RoundTrip(req); !errors.Is(err, ErrNoPrice) {
 			t.Fatalf("%s: err = %v, want ErrNoPrice", model, err)
@@ -1140,7 +1140,7 @@ func TestDatedSnapshotIsHeldAndOutsideThePauseUntilVerified(t *testing.T) {
 	})}
 	send := func() error {
 		body := []byte(`{"model":"gpt-6.1-sol","max_output_tokens":10,"store":false,"input":[]}`)
-		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(body))
 		resp, err := m.RoundTrip(req)
 		if err == nil {
@@ -1379,7 +1379,7 @@ func TestHeaderAllowlist(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"model":"claude-sonnet-5-5","usage":{"input_tokens":5,"output_tokens":2}}`))}, nil
 			})}
 			raw, _ := json.Marshal(c.body)
-			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+			req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 				http.MethodPost, c.url, bytes.NewReader(raw))
 			req.Header = http.Header(c.header)
 			if req.Header == nil {
@@ -1404,7 +1404,7 @@ func TestHeaderAllowlist(t *testing.T) {
 			return nil, nil
 		})}
 		raw := []byte(`{"model":"gpt-6.1-sol","max_output_tokens":100,"store":false,"input":[{"role":"user","content":"hi"}]}`)
-		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 			http.MethodPost, "https://api.openai.com/v1/responses", bytes.NewReader(raw))
 		req.Header = http.Header{"Anthropic-Version": {"2023-06-01"}}
 		if _, err := m.RoundTrip(req); !errors.Is(err, ErrNotRecognised) {
@@ -1492,7 +1492,7 @@ func TestTokenColumnsAreNullWithoutUsage(t *testing.T) {
 			host = strings.TrimPrefix(srv.URL, "http://")
 		}
 		m := &Meter{Ledger: l, Next: http.DefaultTransport, Routes: []Route{{Provider: "anthropic", Scheme: "http", Host: host, Path: "/v1/messages"}}}
-		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}),
 			http.MethodPost, "http://"+host+"/v1/messages", bytes.NewReader(smallBody("claude-sonnet-5-5", 10)))
 		if resp, err := (&http.Client{Transport: m}).Do(req); err == nil {
 			io.Copy(io.Discard, resp.Body)
@@ -1577,7 +1577,7 @@ func TestFutureDatedRowsExpireAtStartupAndCountFromNow(t *testing.T) {
 // lands while the body is being checked (a body reader that cancels mid-read).
 func TestCancelledRequestNeverReserves(t *testing.T) {
 	database, l, _ := newFixture(t)
-	ctx, cancel := context.WithCancel(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat", Class: ClassNormal}))
+	ctx, cancel := context.WithCancel(WithLabel(context.Background(), Label{Agent: "coach", Task: "chat"}))
 	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("a cancelled request must never be sent")
 		return nil, nil

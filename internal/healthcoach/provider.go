@@ -84,8 +84,8 @@ var SpendRefusals = []error{ErrSpendPaused, ErrSpendOperatingLimit, ErrSpendHard
 // Labels the adapters put on every call so the spend ledger can say what it
 // paid for. Coach chat and meal photos are both normal-class spending.
 var (
-	coachLabel = spendmeter.Label{Agent: "coach", Task: "chat", Class: spendmeter.ClassNormal}
-	photoLabel = spendmeter.Label{Agent: "camera", Task: "meal_photo", Class: spendmeter.ClassNormal}
+	coachLabel = spendmeter.Label{Agent: "coach", Task: "chat"}
+	photoLabel = spendmeter.Label{Agent: "camera", Task: "meal_photo"}
 )
 
 // spendRefusal maps a spend-guard refusal to its user sentence, or nil when

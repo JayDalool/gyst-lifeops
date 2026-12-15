@@ -31,7 +31,7 @@ func markedRequest(ctx context.Context, url string) *http.Request {
 	body := `{"model":"claude-sonnet-5-5","max_tokens":10,"system":"` + markPrompt + `","messages":[{"role":"user","content":[` +
 		`{"type":"text","text":"` + markPrompt + `"},` +
 		`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + markPhoto + `"}}]}]}`
-	req, _ := http.NewRequestWithContext(WithLabel(ctx, Label{Agent: "coach", Task: "chat", Class: ClassNormal}),
+	req, _ := http.NewRequestWithContext(WithLabel(ctx, Label{Agent: "coach", Task: "chat"}),
 		http.MethodPost, url, strings.NewReader(body))
 	req.Header.Set("X-Api-Key", markKey)
 	req.Header.Set("Authorization", "Bearer "+markKey)
