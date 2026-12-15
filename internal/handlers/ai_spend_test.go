@@ -66,12 +66,20 @@ func (f *spendFixture) seed(t *testing.T, agent, model, state string, reserved, 
 	if state == "reserved" {
 		return id
 	}
-	var amount any
+	var amount, inTok, outTok, served any
 	if settled >= 0 {
 		amount = settled
 	}
-	if _, err := f.db.Exec(`UPDATE ai_spend_ledger SET state = ?, settled_micro = ?, settled_at = ? WHERE id = ?`,
-		state, amount, created, id); err != nil {
+	var settledAt any = created
+	switch state {
+	case "settled":
+		inTok, outTok, served = 1, 1, model
+	case "expired":
+		settledAt = nil
+	}
+	if _, err := f.db.Exec(`UPDATE ai_spend_ledger SET state = ?, settled_micro = ?, settled_at = ?,
+		input_tokens = ?, output_tokens = ?, served_model = ? WHERE id = ?`,
+		state, amount, settledAt, inTok, outTok, served, id); err != nil {
 		t.Fatal(err)
 	}
 	return id

@@ -162,7 +162,7 @@ func TestHardCapRefusesBeforeAnySendWithSentence(t *testing.T) {
 		spendmeter.HardCapMicro, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec(`UPDATE ai_spend_ledger SET state = 'settled', settled_micro = ?, settled_at = ?`, spendmeter.HardCapMicro, at); err != nil {
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET state = 'settled', settled_micro = ?, settled_at = ?, input_tokens = 1, output_tokens = 1, served_model = 'claude-sonnet-5'`, spendmeter.HardCapMicro, at); err != nil {
 		t.Fatal(err)
 	}
 	_, err := NewAnthropic("test-only-key", "", m).Respond(context.Background(), coachRequest())

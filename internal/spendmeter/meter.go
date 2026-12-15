@@ -211,13 +211,13 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	if resp.StatusCode/100 == 2 {
 		if u, ok := parseUsage(raw); ok {
-			cost, in, out, st := usageCost(u, shape.model, shape.fallback)
+			res, st := usageCost(u, shape.model, shape.fallback)
 			switch st {
 			case priceOK:
-				m.settle(id, "settled", &cost, &tokenCount{in, out})
+				m.settle(id, "settled", &res.cost, &res.tokens)
 				return resp, nil
 			case priceHeld:
-				m.settle(id, "held", nil, &tokenCount{in, out})
+				m.settle(id, "held", nil, &res.tokens)
 				return resp, nil
 			}
 		}
@@ -288,17 +288,63 @@ func closeBody(req *http.Request) {
 	}
 }
 
+// maxCount is the largest token count one usage field may report. A real reply
+// is far below it (a context is at most a few million tokens); a larger,
+// negative, fractional or non-numeric value is an unreadable reading, so the
+// row stays at its worst case. The cap also keeps the cost arithmetic far from
+// int64 overflow (GYST-199 review p5 #2).
+const maxCount = 100_000_000
+
+// maxIterations bounds the entries read from usage.iterations.
+const maxIterations = 64
+
+// count is one token count. A pointer to it is nil when the field is absent
+// or null, so "not reported" is never read as zero.
+type count int64
+
+func (c *count) UnmarshalJSON(b []byte) error {
+	s := string(b)
+	if s == "" || len(s) > 9 {
+		return fmt.Errorf("token count out of range")
+	}
+	var v int64
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return fmt.Errorf("token count is not a whole number")
+		}
+		v = v*10 + int64(r-'0')
+	}
+	if v > maxCount {
+		return fmt.Errorf("token count out of range")
+	}
+	*c = count(v)
+	return nil
+}
+
 // usage is the token counts of one usage block.
 type usage struct {
 	Model         string `json:"model"`
-	InputTokens   int64  `json:"input_tokens"`
-	OutputTokens  int64  `json:"output_tokens"`
-	CacheCreation int64  `json:"cache_creation_input_tokens"`
-	CacheRead     int64  `json:"cache_read_input_tokens"`
+	InputTokens   *count `json:"input_tokens"`
+	OutputTokens  *count `json:"output_tokens"`
+	CacheCreation *count `json:"cache_creation_input_tokens"`
+	CacheRead     *count `json:"cache_read_input_tokens"`
+	// InputDetails is OpenAI's split of input_tokens: cached_tokens is part of
+	// input_tokens, billed at the cached rate.
+	InputDetails *struct {
+		Cached *count `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
 	// InferenceGeo is the geo the call ran in. Anything but "global" bills 1.1x.
+	// An entry without one inherits the reply's top-level value.
 	InferenceGeo string `json:"inference_geo"`
 	// ServerToolUse is billed per use and has no price row: any use is unclear.
 	ServerToolUse json.RawMessage `json:"server_tool_use"`
+}
+
+func (c *count) val() int64 {
+	if c == nil {
+		return 0
+	}
+	return int64(*c)
 }
 
 // iteration is one entry of usage.iterations. Only a plain "message" entry (or
@@ -316,8 +362,8 @@ type replyUsage struct {
 	served string
 }
 
-// parseUsage reads the usage block of a 2xx reply. A reply without usage is
-// not settled (the caller records 'unclear').
+// parseUsage reads the usage block of a 2xx reply. A reply without a usable
+// usage object is not settled (the caller records 'unclear').
 func parseUsage(raw []byte) (replyUsage, bool) {
 	var reply struct {
 		Model string      `json:"model"`
@@ -397,7 +443,13 @@ func resolveModel(served string, allowed []string) (string, priceStatus) {
 // resolveModel: a served model that is not the requested id (or the named
 // fallback), or a dated name while datedSnapshotsBilledAsBase is false, is not
 // priced and the row stays at its worst case.
-func usageCost(u replyUsage, requestModel string, fallback bool) (cost, in, out int64, st priceStatus) {
+//
+// A reading is complete only if every entry reports input and output tokens;
+// a missing field is not zero, so one incomplete entry (even beside a valid
+// one) keeps the whole row at its worst case. Top-level server-tool use is
+// checked even when iterations carry the tokens, and the top-level geo is
+// inherited by an entry that names none (GYST-199 review p5 #2).
+func usageCost(u replyUsage, requestModel string, fallback bool) (res costResult, st priceStatus) {
 	allowed := []string{requestModel}
 	if fallback {
 		allowed = append(allowed, fallbackModel)
@@ -406,20 +458,30 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (cost, in, out 
 	if u.served != "" {
 		served = u.served
 	}
+	if usesServerTools(u.ServerToolUse) {
+		return costResult{}, priceUnpriced
+	}
 	entries := []usage{u.usage}
 	if len(u.Iterations) > 0 {
+		if len(u.Iterations) > maxIterations {
+			return costResult{}, priceUnpriced
+		}
 		entries = entries[:0]
 		for _, it := range u.Iterations {
 			if it.Type != "" && it.Type != "message" {
-				return 0, 0, 0, priceUnpriced
+				return costResult{}, priceUnpriced
 			}
-			entries = append(entries, it.usage)
+			e := it.usage
+			if e.InferenceGeo == "" {
+				e.InferenceGeo = u.InferenceGeo
+			}
+			entries = append(entries, e)
 		}
 	}
 	st = priceOK
 	for _, e := range entries {
-		if usesServerTools(e.ServerToolUse) {
-			return 0, 0, 0, priceUnpriced
+		if e.InputTokens == nil || e.OutputTokens == nil || usesServerTools(e.ServerToolUse) {
+			return costResult{}, priceUnpriced
 		}
 		name := e.Model
 		if name == "" {
@@ -427,29 +489,50 @@ func usageCost(u replyUsage, requestModel string, fallback bool) (cost, in, out 
 		}
 		base, es := resolveModel(name, allowed)
 		if es == priceUnpriced {
-			return 0, 0, 0, priceUnpriced
+			return costResult{}, priceUnpriced
 		}
 		if es == priceHeld {
 			st = priceHeld
 		}
 		p := prices[base]
+		input := e.InputTokens.val()
+		cacheWrite, cacheRead := e.CacheCreation.val(), e.CacheRead.val()
+		if e.InputDetails != nil && e.InputDetails.Cached != nil {
+			// OpenAI: cached tokens are part of input_tokens. Split them out
+			// so they are billed at the cached rate, not the full input rate.
+			cached := e.InputDetails.Cached.val()
+			if !p.CachedInInput || cached > input {
+				return costResult{}, priceUnpriced
+			}
+			input -= cached
+			cacheRead += cached
+		}
 		// Tenths of a micro-USD, so the 0.1 cache-read rate stays integral.
-		tenths := (e.InputTokens*10+e.CacheCreation*cacheWriteMult*10)*p.InPerMTok +
-			e.CacheRead*10*p.CacheReadPerMTok + e.OutputTokens*10*p.OutPerMTok
+		tenths := (input*10+cacheWrite*cacheWriteMult*10)*p.InPerMTok +
+			cacheRead*10*p.CacheReadPerMTok + e.OutputTokens.val()*10*p.OutPerMTok
 		c := ceilDiv(tenths, 10*1_000_000)
 		if e.InferenceGeo != "" && e.InferenceGeo != "global" {
 			c = ceilDiv(c*geoNum, geoDen)
 		}
-		cost += c
-		in += e.InputTokens + e.CacheCreation + e.CacheRead
-		out += e.OutputTokens
+		res.cost += c
+		res.tokens.in += input + cacheWrite + cacheRead
+		res.tokens.out += e.OutputTokens.val()
+		res.tokens.cacheWrite += cacheWrite
+		res.tokens.cacheRead += cacheRead
 	}
 	// A reply that counts no input at all is not a real reading ({"usage":{}}):
 	// settling it would settle a call at 0.
-	if in == 0 {
-		return 0, 0, 0, priceUnpriced
+	if res.tokens.in == 0 {
+		return costResult{}, priceUnpriced
 	}
-	return cost, in, out, st
+	res.tokens.served = served
+	return res, st
+}
+
+// costResult is a priced reply: its cost and the counts that go on the row.
+type costResult struct {
+	cost   int64
+	tokens tokenCount
 }
 
 // usesServerTools says whether a server_tool_use block records any use. A block

@@ -198,26 +198,38 @@ scan:
 // tokens is nil when the reply gave no usable usage: the columns are then NULL,
 // not 0. A release applies to a 'reserved' row only (the migration says so too).
 func (l *Ledger) settle(ctx context.Context, id int64, state string, settled *int64, tokens *tokenCount) error {
-	var amount, inTok, outTok any
+	var amount, inTok, outTok, cw, cr, served any
 	if settled != nil {
 		amount = *settled
 	}
 	if tokens != nil {
-		inTok, outTok = tokens.in, tokens.out
+		inTok, outTok, served = tokens.in, tokens.out, tokens.served
+		// Cache counts are stored only when the reply reported some, so a
+		// reply without them stays NULL, not 0.
+		if tokens.cacheWrite > 0 {
+			cw = tokens.cacheWrite
+		}
+		if tokens.cacheRead > 0 {
+			cr = tokens.cacheRead
+		}
 	}
 	open := `('reserved', 'expired')`
 	if state == "released" {
 		open = `('reserved')`
 	}
 	_, err := l.db.ExecContext(ctx, `UPDATE ai_spend_ledger
-		SET state = ?, settled_micro = ?, input_tokens = ?, output_tokens = ?, settled_at = ?
+		SET state = ?, settled_micro = ?, input_tokens = ?, output_tokens = ?,
+		    cache_creation_tokens = ?, cache_read_tokens = ?, served_model = ?, settled_at = ?
 		WHERE id = ? AND state IN `+open,
-		state, amount, inTok, outTok, clock.FormatInstant(l.clock.Now().UTC()), id)
+		state, amount, inTok, outTok, cw, cr, served, clock.FormatInstant(l.clock.Now().UTC()), id)
 	return err
 }
 
 // tokenCount is the input and output tokens of a reply that had usage.
-type tokenCount struct{ in, out int64 }
+type tokenCount struct {
+	in, out, cacheWrite, cacheRead int64
+	served                         string
+}
 
 // ExpireStale marks reservations older than reservationTTL as 'expired'. At
 // startup it also expires a reservation dated ahead of now (a clock that was

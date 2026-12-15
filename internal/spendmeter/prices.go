@@ -36,6 +36,10 @@ type Price struct {
 	InPerMTok        int64
 	OutPerMTok       int64
 	CacheReadPerMTok int64 // settlement only; the reservation takes no cache discount
+	// CachedInInput is true when the provider counts cached tokens inside
+	// input_tokens (OpenAI), so settlement splits them out and bills them at
+	// CacheReadPerMTok. Anthropic reports cache reads apart from input_tokens.
+	CachedInInput bool
 }
 
 var prices = map[string]Price{
@@ -55,9 +59,9 @@ var prices = map[string]Price{
 	"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
 	// OpenAI, standard text tier, short context (<=272K input),
 	// https://developers.openai.com/api/docs/pricing checked 2026-12-13.
-	// Cached input is priced at 0.20 USD per MTok here (0.1x input); the plan
-	// lists 0.10, so this errs high.
-	"gpt-6.1-sol": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
+	// Cached input is 0.10 USD per MTok, the accepted plan schedule (2/0.10/10;
+	// GYST-199 review p5 #3 found the code at 0.20, which disagreed with it).
+	"gpt-6.1-sol": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000, CachedInInput: true},
 	// gpt-5.6-sol has no row: its published price ended 2026-11-30 and no dated
 	// price replaced it, so it is refused with the "no verified price" sentence
 	// until a dated row is added here (plan Q5).
@@ -69,7 +73,7 @@ var prices = map[string]Price{
 // with any change to a row.
 const (
 	PriceDate = "2026-12-13"
-	PriceRev  = 1
+	PriceRev  = 2
 )
 
 // fallbackModel is the named fallback priced in when a request carries a

@@ -66,10 +66,14 @@ func newFixture(t *testing.T) (*sql.DB, *Ledger, *fakeClock) {
 // a settlement would.
 func seed(t *testing.T, database *sql.DB, at time.Time, state string, micro int64) {
 	t.Helper()
+	reserved := micro
+	if reserved < 1 { // a reservation is positive; a released row settles at 0
+		reserved = 1
+	}
 	res, err := database.Exec(`INSERT INTO ai_spend_ledger
 		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
 		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?)`,
-		micro, clock.FormatInstant(at))
+		reserved, clock.FormatInstant(at))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,16 +82,27 @@ func seed(t *testing.T, database *sql.DB, at time.Time, state string, micro int6
 	}
 	id, _ := res.LastInsertId()
 	settled := any(nil)
-	if state == "settled" {
+	if state == "settled" || state == "released" {
 		settled = micro
 	}
-	if _, err := database.Exec(`UPDATE ai_spend_ledger SET state = ?, settled_micro = ?, settled_at = ? WHERE id = ?`,
-		state, settled, clock.FormatInstant(at), id); err != nil {
+	settledAt := any(clock.FormatInstant(at))
+	var inTok, outTok, served any
+	switch state {
+	case "settled":
+		inTok, outTok, served = 1, 1, "claude-sonnet-5"
+	case "expired":
+		settledAt = nil // an expired row has no settlement time
+	}
+	if _, err := database.Exec(`UPDATE ai_spend_ledger SET state = ?, settled_micro = ?, settled_at = ?,
+		input_tokens = ?, output_tokens = ?, served_model = ? WHERE id = ?`,
+		state, settled, settledAt, inTok, outTok, served, id); err != nil {
 		t.Fatal(err)
 	}
 }
 
 var testWho = Who{ActorRef: "session:0a1b2c3d", Ingress: "tailnet", RequestID: "0a1b2c3d4e5f6071"}
+
+func cnt(v int64) *count { c := count(v); return &c }
 
 func usd(d float64) int64 { return int64(d*1_000_000 + 0.5) }
 
@@ -699,7 +714,7 @@ func TestPriceRowsAreTheVerifiedOnes(t *testing.T) {
 		"claude-opus-5-5":   {InPerMTok: 4_000_000, OutPerMTok: 20_000_000, CacheReadPerMTok: 200_000},
 		"claude-sonnet-5-5": {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000},
 		"claude-sonnet-5":   {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
-		"gpt-6.1-sol":       {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 200_000},
+		"gpt-6.1-sol":       {InPerMTok: 2_000_000, OutPerMTok: 10_000_000, CacheReadPerMTok: 100_000, CachedInInput: true},
 	}
 	if len(prices) != len(want) {
 		t.Fatalf("%d price rows, want %d", len(prices), len(want))
@@ -1017,7 +1032,7 @@ func TestLedgerTriggersRefuseRewrites(t *testing.T) {
 	}
 	refuse("late settle of a corrected expired row", `UPDATE ai_spend_ledger SET state = 'settled', settled_micro = 1 WHERE id = 4`)
 	// A normal settle and a late settle (expired row, no correction) still work.
-	if err := l.settle(ctx, 5, "settled", func() *int64 { v := int64(7); return &v }(), &tokenCount{1, 1}); err != nil {
+	if err := l.settle(ctx, 5, "settled", func() *int64 { v := int64(7); return &v }(), &tokenCount{in: 1, out: 1, served: "claude-sonnet-5"}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
 	var state string
@@ -1060,8 +1075,9 @@ func TestLockedLedgerRefusesReservation(t *testing.T) {
 // requested id has a price. The named fallback follows the same rule.
 func TestDatedSnapshotRule(t *testing.T) {
 	cost := func(served string, fallback bool, model string) (int64, priceStatus) {
-		u := replyUsage{usage: usage{InputTokens: 5, OutputTokens: 2}, served: served}
-		c, _, _, st := usageCost(u, model, fallback)
+		u := replyUsage{usage: usage{InputTokens: cnt(5), OutputTokens: cnt(2)}, served: served}
+		res, st := usageCost(u, model, fallback)
+		c := res.cost
 		return c, st
 	}
 	old := datedSnapshotsBilledAsBase
@@ -1163,9 +1179,10 @@ func TestDatedSnapshotIsHeldAndOutsideThePauseUntilVerified(t *testing.T) {
 // Cache-read tokens settle at the model's own cache-read price: 0.10 USD per
 // MTok on Sonnet 5.5 and 0.20 on Opus 5.5 (Anthropic models page, 2026-12-13).
 func TestCacheReadSettlesAtTheModelsCacheReadPrice(t *testing.T) {
-	u := replyUsage{usage: usage{CacheRead: 1_000_000}}
+	u := replyUsage{usage: usage{InputTokens: cnt(0), OutputTokens: cnt(0), CacheRead: cnt(1_000_000)}}
 	for model, want := range map[string]int64{"claude-sonnet-5-5": 100_000, "claude-opus-5-5": 200_000} {
-		got, _, _, st := usageCost(u, model, false)
+		res, st := usageCost(u, model, false)
+		got := res.cost
 		if st != priceOK || got != want {
 			t.Errorf("%s: cache read cost %d (status %d), want %d", model, got, st, want)
 		}
@@ -1439,7 +1456,7 @@ func TestMigrationLimits(t *testing.T) {
 		t.Errorf("a reserved row released to %q", state)
 	}
 	// An expired row may still settle late.
-	if err := l.settle(ctx, 2, "settled", func() *int64 { v := int64(5); return &v }(), &tokenCount{1, 1}); err != nil {
+	if err := l.settle(ctx, 2, "settled", func() *int64 { v := int64(5); return &v }(), &tokenCount{in: 1, out: 1, served: "claude-sonnet-5"}); err != nil {
 		t.Fatal(err)
 	}
 	database.QueryRow(`SELECT state FROM ai_spend_ledger WHERE id = 2`).Scan(&state)

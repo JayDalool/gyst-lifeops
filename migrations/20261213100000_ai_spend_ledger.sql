@@ -16,18 +16,38 @@ CREATE TABLE ai_spend_ledger (
     model TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 64),
     class TEXT NOT NULL CHECK (class IN ('normal', 'urgent')),
     state TEXT NOT NULL CHECK (state IN ('reserved', 'settled', 'released', 'unclear', 'expired', 'held')),
-    reserved_micro INTEGER NOT NULL CHECK (reserved_micro >= 0),
+    -- A reservation is a positive whole number of micro-USD, capped far below
+    -- anything real (100000 USD) so sums cannot overflow (GYST-199 review).
+    reserved_micro INTEGER NOT NULL CHECK (typeof(reserved_micro) = 'integer' AND reserved_micro BETWEEN 1 AND 100000000000),
     -- The day the prices were read and the table's revision, so a figure can be
     -- traced to the prices it used. Written at reservation, never changed.
     price_date TEXT NOT NULL CHECK (length(price_date) = 10 AND price_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
     price_rev INTEGER NOT NULL CHECK (price_rev >= 1),
-    settled_micro INTEGER CHECK (settled_micro IS NULL OR settled_micro >= 0),
+    settled_micro INTEGER CHECK (settled_micro IS NULL
+        OR (typeof(settled_micro) = 'integer' AND settled_micro BETWEEN 0 AND 100000000000)),
     -- NULL when the reply gave no usable usage (unclear, released): 0 would
     -- read as "nothing was used".
-    input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
-    output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+    input_tokens INTEGER CHECK (input_tokens IS NULL OR (typeof(input_tokens) = 'integer' AND input_tokens >= 0)),
+    output_tokens INTEGER CHECK (output_tokens IS NULL OR (typeof(output_tokens) = 'integer' AND output_tokens >= 0)),
+    -- Cache counts and the model that answered, from the reply; NULL when the
+    -- reply did not report them. They are part of input_tokens, not extra.
+    cache_creation_tokens INTEGER CHECK (cache_creation_tokens IS NULL OR (typeof(cache_creation_tokens) = 'integer' AND cache_creation_tokens >= 0)),
+    cache_read_tokens INTEGER CHECK (cache_read_tokens IS NULL OR (typeof(cache_read_tokens) = 'integer' AND cache_read_tokens >= 0)),
+    served_model TEXT CHECK (served_model IS NULL OR length(served_model) BETWEEN 1 AND 64),
     created_at TEXT NOT NULL CHECK (length(created_at) = 30),
-    settled_at TEXT CHECK (settled_at IS NULL OR length(settled_at) = 30)
+    settled_at TEXT CHECK (settled_at IS NULL OR length(settled_at) = 30),
+    -- State, time and amount agree. A settled row always has its cost (a NULL
+    -- cost would be skipped by SUM and read as free), its tokens and the model
+    -- that answered; a release is exactly 0; every other open or unclear state
+    -- has no settled cost, so its worst case keeps counting.
+    CHECK (
+        (state = 'reserved' AND settled_micro IS NULL AND settled_at IS NULL AND input_tokens IS NULL AND output_tokens IS NULL AND served_model IS NULL)
+     OR (state = 'expired' AND settled_micro IS NULL AND settled_at IS NULL)
+     OR (state = 'settled' AND settled_micro IS NOT NULL AND settled_at IS NOT NULL
+         AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL AND served_model IS NOT NULL)
+     OR (state = 'released' AND settled_micro IS NOT NULL AND settled_micro = 0 AND settled_at IS NOT NULL AND input_tokens IS NULL AND output_tokens IS NULL)
+     OR (state IN ('unclear', 'held') AND settled_micro IS NULL AND settled_at IS NOT NULL)
+    )
 );
 
 CREATE INDEX ai_spend_ledger_created ON ai_spend_ledger (created_at);
