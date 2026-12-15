@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -517,4 +518,53 @@ func TestSettingsSpendCADNoticeWhenTheRateIsOld(t *testing.T) {
 	wantAll(t, f.settings(t), "C$14.25", "This rate is more than 90 days old, so the CAD figure may be off.")
 	cadRateDate = "2026-09-14" // 90 days: not yet
 	wantNone(t, f.settings(t), "more than 90 days old")
+}
+
+// GYST-199 review (code p8 #8): the 90-day price notice shows at both ages, and
+// the age changes no decision (the level, the room and the held list are the same).
+func TestSettingsSpendPriceNoticeAtBothAges(t *testing.T) {
+	old := spendPriceDate
+	t.Cleanup(func() { spendPriceDate = old })
+	f := newSpendFixture(t)
+	f.seed(t, "coach", "claude-sonnet-5-5", "settled", 10_000_000, 10_000_000, time.Hour)
+	notice := "The AI price table was read on"
+	spendPriceDate = "2026-09-14" // 90 days before spendNow: not yet
+	fresh := f.settings(t)
+	wantNone(t, fresh, notice)
+	spendPriceDate = "2026-09-13" // 91 days
+	stale := f.settings(t)
+	wantAll(t, stale, notice+" 2026-09-13, more than 90 days ago", "AI limits are unchanged")
+	// Only the notice differs: level, amount and room are the same at both ages.
+	wantAll(t, stale, `data-spend-level="normal"`, "This month: US$10.00", "US$10.00 is left before the US$20.00 line")
+	wantAll(t, fresh, `data-spend-level="normal"`, "This month: US$10.00", "US$10.00 is left before the US$20.00 line")
+	// The CAD age is always stated.
+	wantAll(t, fresh, "days old)")
+}
+
+// Held rows carry the provider, the time and the row number, so two same-day
+// rows are told apart and the right usage page is checked.
+func TestSettingsSpendHeldRowsShowProviderTimeAndNumber(t *testing.T) {
+	f := newSpendFixture(t)
+	a := f.seed(t, "coach", "claude-sonnet-5-5", "unclear", 2_500_000, -1, 3*time.Hour)
+	if _, err := f.db.Exec(`INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+		VALUES ('coach', 'chat', 'openai', 'gpt-6.1-sol', 'normal', 'reserved', 2500000, '2026-12-13', 2, ?, '2026-12')`,
+		clock.FormatInstant(spendNow.Add(-2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE ai_spend_ledger SET state = 'unclear', settled_at = ? WHERE provider = 'openai'`, clock.FormatInstant(spendNow.Add(-2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	page := f.settings(t)
+	wantAll(t, page,
+		fmt.Sprintf("#%d · 2026-12-13 07:00 · Anthropic · Coach · claude-sonnet-5-5 · held US$2.50", a),
+		"2026-12-13 08:00 · OpenAI · Coach · gpt-6.1-sol · held US$2.50",
+		"the OpenAI usage page for OpenAI rows", "the Anthropic Console for Anthropic rows")
+}
+
+func TestSettingsSpendNamesAPricedAlternative(t *testing.T) {
+	f := newSpendFixture(t)
+	f.h.AIEnvManaged = true
+	f.h.Coach = healthcoach.NewAnthropic("sk-test-FAKE", "claude-unpriced-test", spendmeter.Unwired)
+	f.h.AIEnvChatModel = "claude-unpriced-test"
+	wantAll(t, f.settings(t), "No verified price for claude-unpriced-test", "Choose claude-sonnet-5-5 instead.")
 }

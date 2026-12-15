@@ -71,7 +71,8 @@ var (
 	ErrSpendPaused           = errors.New("AI is paused because several recent answers could not be confirmed. Nothing was sent. Try again later.")
 	ErrSpendOperatingLimit   = errors.New("The AI budget for this month is used up for questions and photos. It opens again on the 1st.")
 	ErrSpendHardCap          = errors.New("AI is off for the rest of this month because the monthly limit is reached. It opens again on the 1st.")
-	ErrSpendNoPrice          = errors.New("This AI model has no verified price, so nothing was sent. Choose another model in Settings.")
+	ErrSpendRoom             = errors.New("This request is larger than what is left of this month's AI budget, so nothing was sent. A shorter question or a smaller photo may still go through.")
+	ErrSpendNoPrice          = errors.New("This AI model has no verified price, so nothing was sent. In Settings, choose a priced model: claude-sonnet-5-5 for Anthropic, gpt-6.1-sol for OpenAI chat.")
 	ErrSpendTooLarge         = errors.New("This is too large to send to AI. Shorten the question or use a smaller photo.")
 	ErrSpendLedgerUnreadable = errors.New("AI is off because the spending record could not be read. Nothing was sent. Check the database, then try again.")
 	ErrSpendRefused          = errors.New("This AI request was refused by the spend guard, so nothing was sent.")
@@ -79,7 +80,7 @@ var (
 
 // SpendRefusals are the user-facing sentences for every spend-guard refusal.
 // Handlers list them next to the provider errors so the page shows a sentence.
-var SpendRefusals = []error{ErrSpendPaused, ErrSpendOperatingLimit, ErrSpendHardCap, ErrSpendNoPrice, ErrSpendTooLarge, ErrSpendLedgerUnreadable, ErrSpendRefused}
+var SpendRefusals = []error{ErrSpendPaused, ErrSpendOperatingLimit, ErrSpendHardCap, ErrSpendRoom, ErrSpendNoPrice, ErrSpendTooLarge, ErrSpendLedgerUnreadable, ErrSpendRefused}
 
 // Labels the adapters put on every call so the spend ledger can say what it
 // paid for. Coach chat and meal photos are both normal-class spending.
@@ -92,6 +93,10 @@ var (
 // err is not one. Provider failures keep their existing mapping.
 func spendRefusal(err error) error {
 	switch {
+	// Room errors wrap the line errors, so they are tested first: below the
+	// line, a smaller request can still go, and the sentence says so.
+	case errors.Is(err, spendmeter.ErrOperatingRoom), errors.Is(err, spendmeter.ErrHardRoom):
+		return ErrSpendRoom
 	case errors.Is(err, spendmeter.ErrPaused):
 		return ErrSpendPaused
 	case errors.Is(err, spendmeter.ErrOperatingLimit):

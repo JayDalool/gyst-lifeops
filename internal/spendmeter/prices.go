@@ -251,8 +251,13 @@ var (
 	ErrPaused         = errors.New("spendmeter: AI is paused until an unclear charge is corrected")
 	ErrOperatingLimit = errors.New("spendmeter: the AI operating limit for this month is reached")
 	ErrHardCap        = errors.New("spendmeter: the AI hard cap for this month is reached")
-	ErrNotWired       = errors.New("spendmeter: no meter is wired; AI calls are refused")
-	ErrResponseRead   = errors.New("spendmeter: the provider reply could not be read")
+	// ErrOperatingRoom and ErrHardRoom mean the line is not reached yet, but
+	// this one request would pass it: a smaller request can still go. They wrap
+	// the line errors, so callers that only ask "refused by a line" still match.
+	ErrOperatingRoom = fmt.Errorf("%w: this request is larger than the room left", ErrOperatingLimit)
+	ErrHardRoom      = fmt.Errorf("%w: this request is larger than the room left", ErrHardCap)
+	ErrNotWired      = errors.New("spendmeter: no meter is wired; AI calls are refused")
+	ErrResponseRead  = errors.New("spendmeter: the provider reply could not be read")
 	// ErrLedgerUnreadable is returned when the ledger cannot be read or locked
 	// (closed, locked, missing or corrupt). Nothing is sent.
 	ErrLedgerUnreadable = errors.New("spendmeter: the spending ledger could not be read")

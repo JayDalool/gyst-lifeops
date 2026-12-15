@@ -125,10 +125,14 @@ func (l *Ledger) reserve(ctx context.Context, r reservation) (int64, error) {
 	switch {
 	case r.amount < 1:
 		return 0, ErrNotRecognised
-	case r.amount > HardCapMicro-counted:
+	case counted >= HardCapMicro:
 		return refuse(ErrHardCap)
-	case r.class == ClassNormal && r.amount > OperatingMicro-counted:
+	case r.amount > HardCapMicro-counted:
+		return refuse(ErrHardRoom)
+	case r.class == ClassNormal && counted >= OperatingMicro:
 		return refuse(ErrOperatingLimit)
+	case r.class == ClassNormal && r.amount > OperatingMicro-counted:
+		return refuse(ErrOperatingRoom)
 	}
 
 	res, err := conn.ExecContext(ctx, `INSERT INTO ai_spend_ledger

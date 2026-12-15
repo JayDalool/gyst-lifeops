@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/services"
@@ -39,15 +40,35 @@ const (
 var (
 	cadRate     = services.USDCADRate
 	cadRateDate = services.USDCADRateDate
+	// spendPriceDate is the day the price table was read; a variable only so a
+	// test can age it.
+	spendPriceDate = spendmeter.PriceDate
 )
+
+// spendPriceStaleDays is how old the price table may get before Settings says
+// so (90 days, like the CAD rate). It is a notice only: no decision changes.
+const spendPriceStaleDays = 90
+
+// ageInDays is whole days from a YYYY-MM-DD date to now, or false when the date
+// does not parse.
+func ageInDays(date string, now time.Time) (int, bool) {
+	day, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return 0, false
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return int(today.Sub(day).Hours() / 24), true
+}
 
 // spendHeldView is one correctable row.
 type spendHeldView struct {
-	ID    int64
-	Day   string
-	Kind  string // "Coach" or "Photo"
-	Model string
-	Held  string // "US$1.23"
+	ID       int64
+	Day      string
+	Time     string
+	Provider string // "Anthropic" or "OpenAI"
+	Kind     string // "Coach" or "Photo"
+	Model    string
+	Held     string // "US$1.23"
 }
 
 // spendView is what settings.html shows in the AI spending card.
@@ -67,6 +88,8 @@ type spendView struct {
 	Paused        bool
 	AboveEstimate bool
 	NoPrice       []string
+	PriceNotice   string // set when the price table is over 90 days old
+	Room          string // how much room is left under the 20.00 line, below it
 	Last          string
 	Held          []spendHeldView
 	Opus          []string
@@ -83,6 +106,13 @@ func (h *Handler) spendNote(micro int64) (usd, cad string) {
 		cad = c
 	}
 	return usd, cad
+}
+
+func spendProvider(p string) string {
+	if p == "openai" {
+		return "OpenAI"
+	}
+	return "Anthropic"
 }
 
 func spendKind(agent string) string {
@@ -111,7 +141,11 @@ func (h *Handler) spendCard(ctx context.Context, ai aiSettingsData, notice, errT
 	if cad == "" {
 		v.CADNote = "CAD not shown."
 	} else {
-		v.CADNote = fmt.Sprintf("CAD is an estimate before tax, for display only, at %.4f (%s, %s). Limits are in USD.", cadRate, services.USDCADSource, cadRateDate)
+		age := ""
+		if n, ok := ageInDays(cadRateDate, h.Ledger.Now()); ok {
+			age = fmt.Sprintf(", %d days old", n)
+		}
+		v.CADNote = fmt.Sprintf("CAD is an estimate before tax, for display only, at %.4f (%s, %s%s). Limits are in USD.", cadRate, services.USDCADSource, cadRateDate, age)
 		if services.CADRateStale(cadRateDate, h.Ledger.Now()) {
 			v.CADNote += fmt.Sprintf(" This rate is more than %d days old, so the CAD figure may be off.", services.CADStaleDays)
 		}
@@ -131,6 +165,16 @@ func (h *Handler) spendCard(ctx context.Context, ai aiSettingsData, notice, errT
 	default:
 		v.Level, v.LevelText = "normal", "Within the US$15.00 warning line."
 	}
+	// Below the 20.00 line a request larger than the room left is refused while
+	// a smaller one goes, which is not the same as the budget being used up.
+	if snap.CountedMicro < spendmeter.OperatingMicro {
+		v.Room = fmt.Sprintf("%s is left before the US$20.00 line. A request larger than that is refused; a smaller one still goes.", services.FormatUSD(spendmeter.OperatingMicro-snap.CountedMicro))
+	}
+	// The price table is dated; past 90 days Settings says so. Only a notice:
+	// the reservation and settlement decisions do not read this age.
+	if n, ok := ageInDays(spendPriceDate, h.Ledger.Now()); !ok || n > spendPriceStaleDays {
+		v.PriceNotice = fmt.Sprintf("The AI price table was read on %s, more than %d days ago. Check the provider price pages; AI limits are unchanged until the table is updated.", spendPriceDate, spendPriceStaleDays)
+	}
 	v.InFlight, v.Paused, v.AboveEstimate = snap.InFlight > 0, snap.Paused, snap.AboveEstimate
 	if snap.HasReading {
 		v.Last = fmt.Sprintf("Last reading: %s on %s.", services.FormatUSD(snap.LastMicro), snap.LastAt)
@@ -138,7 +182,7 @@ func (h *Handler) spendCard(ctx context.Context, ai aiSettingsData, notice, errT
 		v.Last = "No reading yet."
 	}
 	for _, row := range snap.Held {
-		v.Held = append(v.Held, spendHeldView{ID: row.ID, Day: row.Day, Kind: spendKind(row.Agent), Model: row.Model, Held: services.FormatUSD(row.HeldMicro)})
+		v.Held = append(v.Held, spendHeldView{ID: row.ID, Day: row.Day, Time: row.At, Provider: spendProvider(row.Provider), Kind: spendKind(row.Agent), Model: row.Model, Held: services.FormatUSD(row.HeldMicro)})
 	}
 	v.NoPrice, v.Opus = h.spendModelNotes(ai)
 	return v
@@ -183,13 +227,22 @@ func (h *Handler) spendModelNotes(ai aiSettingsData) (noPrice, opus []string) {
 			continue
 		}
 		if !spendmeter.HasPrice(m) {
-			noPrice = append(noPrice, fmt.Sprintf("No verified price for %s, so AI %s is refused until one is added.", m, use.label))
+			noPrice = append(noPrice, fmt.Sprintf("No verified price for %s, so AI %s is refused until one is added. Choose %s instead.", m, use.label, pricedAlternative(provider, use.photo)))
 		}
 		if provider == services.AIProviderAnthropic && spendmeter.IsOpus(m) {
 			opus = append(opus, fmt.Sprintf("Opus is on for %s (%s), %s. It costs about twice as much as Sonnet.", use.label, m, source))
 		}
 	}
 	return noPrice, opus
+}
+
+// pricedAlternative names a model that has a verified price for this provider
+// and use, so a refusal for an unpriced model points somewhere.
+func pricedAlternative(provider string, photo bool) string {
+	if provider == services.AIProviderOpenAI && !photo {
+		return "gpt-6.1-sol"
+	}
+	return healthcoach.DefaultAnthropicModel
 }
 
 // coachSpendWarning is the Coach page's 15.00 warning, or "" below the line or

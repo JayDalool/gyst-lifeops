@@ -20,6 +20,8 @@ const maxHeldListed = 50
 type HeldRow struct {
 	ID        int64
 	Day       string // local date of the call, YYYY-MM-DD
+	At        string // local time of the call, HH:MM, to tell same-day rows apart
+	Provider  string // "anthropic" or "openai", so Jay checks the right usage page
 	Agent     string
 	Task      string
 	Model     string
@@ -73,7 +75,7 @@ func (l *Ledger) Snapshot(ctx context.Context) (Snapshot, error) {
 	// later, a stale reservation, and any row of an earlier month that still
 	// drives a pause (the run since the last settled row), so each blocking
 	// hold has a way to be corrected.
-	rows, err := l.db.QueryContext(ctx, `SELECT l.id, l.agent, l.task, l.model, l.reserved_micro, l.created_at
+	rows, err := l.db.QueryContext(ctx, `SELECT l.id, l.agent, l.task, l.model, l.reserved_micro, l.created_at, l.provider
 		FROM `+countedFrom+`
 		WHERE c.id IS NULL
 		  AND (l.state IN ('unclear', 'expired', 'held') OR (l.state = 'reserved' AND l.created_at < ?))
@@ -86,10 +88,11 @@ func (l *Ledger) Snapshot(ctx context.Context) (Snapshot, error) {
 	for rows.Next() {
 		var h HeldRow
 		var created string
-		if err := rows.Scan(&h.ID, &h.Agent, &h.Task, &h.Model, &h.HeldMicro, &created); err != nil {
+		if err := rows.Scan(&h.ID, &h.Agent, &h.Task, &h.Model, &h.HeldMicro, &created, &h.Provider); err != nil {
 			return s, err
 		}
 		h.Day = l.localDay(created)
+		h.At = l.localTime(created)
 		s.Held = append(s.Held, h)
 	}
 	if err := rows.Err(); err != nil {
@@ -135,6 +138,15 @@ func (l *Ledger) Corrected(ctx context.Context, rowID int64) (bool, error) {
 	var n int
 	err := l.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_spend_corrections WHERE ledger_id = ?`, rowID).Scan(&n)
 	return n > 0, err
+}
+
+// localTime is the local clock time of a stored instant.
+func (l *Ledger) localTime(stored string) string {
+	t, err := clock.ParseInstant(stored)
+	if err != nil {
+		return ""
+	}
+	return t.In(l.clock.Location()).Format("15:04")
 }
 
 func (l *Ledger) localDay(stored string) string {

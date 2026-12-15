@@ -452,3 +452,48 @@ func TestRealBuildersReserveAtLeastAnIndependentBill(t *testing.T) {
 		}
 	}
 }
+
+// GYST-199 review (code p8 #8): a request that only exceeds the room left is
+// not "the budget is used up". At 19.80 a smaller request still fits; at 19.95
+// this one does not, and both Coach and the camera say so; at 20.00 the
+// month's budget is used up.
+func TestRefusalBelowTheLineIsNotUsedUp(t *testing.T) {
+	photoJSON, _ := json.Marshal(goodVision)
+	for _, c := range []struct {
+		name    string
+		settled int64
+		want    error // nil means the send goes
+	}{
+		{"room for it", 19_800_000, nil},
+		{"over the room left", 19_950_000, ErrSpendRoom},
+		{"used up", 20_000_000, ErrSpendOperatingLimit},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake := &recordingProvider{reply: message("end_turn", `[{"type":"text","text":"ok"}]`)}
+			m, database := wiredMeter(t, fake)
+			at := clock.FormatInstant(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC))
+			if _, err := database.Exec(`INSERT INTO ai_spend_ledger
+				(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
+				VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?, '2026-12')`, c.settled, at); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := database.Exec(`UPDATE ai_spend_ledger SET state = 'settled', settled_micro = ?, settled_at = ?, input_tokens = 1, output_tokens = 1, served_model = 'claude-sonnet-5'`, c.settled, at); err != nil {
+				t.Fatal(err)
+			}
+			a := NewAnthropic("test-only-key", "", m)
+			_, chatErr := a.Respond(context.Background(), coachRequest())
+			fake.reply = message("end_turn", `[{"type":"text","text":`+string(photoJSON)+`}]`)
+			_, photoErr := a.AnalyzeFoodPhoto(context.Background(), fakeJPEG)
+			for surface, err := range map[string]error{"coach": chatErr, "camera": photoErr} {
+				switch {
+				case c.want == nil && err != nil:
+					t.Errorf("%s: %v, want the send to go", surface, err)
+				case c.want != nil && !errors.Is(err, c.want):
+					t.Errorf("%s: %v, want %v", surface, err, c.want)
+				case c.want == ErrSpendRoom && errors.Is(err, ErrSpendOperatingLimit):
+					t.Errorf("%s: a below-the-line refusal reads as used up", surface)
+				}
+			}
+		})
+	}
+}
