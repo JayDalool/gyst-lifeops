@@ -30,6 +30,8 @@ type recordingProvider struct {
 	models []string
 	// fallbacks is the raw fallbacks value of each request ("" when absent).
 	fallbacks []string
+	// bodies is the raw body of each request, for bound checks.
+	bodies [][]byte
 }
 
 func (p *recordingProvider) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -40,6 +42,7 @@ func (p *recordingProvider) RoundTrip(req *http.Request) (*http.Response, error)
 		Fallbacks json.RawMessage `json:"fallbacks"`
 	}
 	_ = json.Unmarshal(raw, &m)
+	p.bodies = append(p.bodies, raw)
 	p.models = append(p.models, m.Model)
 	p.fallbacks = append(p.fallbacks, string(m.Fallbacks))
 	return &http.Response{
@@ -388,5 +391,64 @@ func TestExtraOptionsCannotReplaceTheMeterOrRetryPolicy(t *testing.T) {
 	}
 	if stray.Load() != 0 || fake.calls.Load() != 0 {
 		t.Fatalf("sends: stray client %d, provider %d, want 0 and 0", stray.Load(), fake.calls.Load())
+	}
+}
+
+// GYST-199 review (code p8 #3): the reservation for the real photo and chat
+// builders is at least an independent bill: one token per body byte outside
+// image data, schemas twice, each image at the 4784-token maximum, 2048 tokens
+// of provider prompt, input priced as a 1-hour cache write (2x Sonnet 5.5's
+// 2 USD per MTok), max_tokens of output at 10 USD per MTok, all x1.1, and the
+// same again for the named fallback on chat.
+func TestRealBuildersReserveAtLeastAnIndependentBill(t *testing.T) {
+	photoJSON, _ := json.Marshal(goodVision)
+	fake := &recordingProvider{reply: message("end_turn", `[{"type":"text","text":"ok"}]`)}
+	m, _ := wiredMeter(t, fake)
+	a := NewAnthropic("test-only-key", "", m)
+	if _, err := a.Respond(context.Background(), coachRequest()); err != nil {
+		t.Fatal(err)
+	}
+	fake.reply = message("end_turn", `[{"type":"text","text":`+string(photoJSON)+`}]`)
+	if _, err := a.AnalyzeFoodPhoto(context.Background(), fakeJPEG); err != nil {
+		t.Fatal(err)
+	}
+	for i, body := range fake.bodies {
+		var doc map[string]any
+		if err := json.Unmarshal(body, &doc); err != nil {
+			t.Fatal(err)
+		}
+		var imageBytes, images, schemaBytes int64
+		raw := func(v any) int64 { b, _ := json.Marshal(v); return int64(len(b)) }
+		if tools, ok := doc["tools"]; ok {
+			schemaBytes += raw(tools)
+		}
+		if oc, ok := doc["output_config"].(map[string]any); ok {
+			if f, ok := oc["format"].(map[string]any); ok {
+				schemaBytes += raw(f["schema"])
+			}
+		}
+		for _, msg := range doc["messages"].([]any) {
+			blocks, _ := msg.(map[string]any)["content"].([]any)
+			for _, b := range blocks {
+				bm, _ := b.(map[string]any)
+				if bm["type"] == "image" {
+					images++
+					imageBytes += int64(len(bm["source"].(map[string]any)["data"].(string)))
+				}
+			}
+		}
+		tokens := int64(len(body)) - imageBytes + schemaBytes + images*4784 + 2048
+		oneModel := float64(tokens*2)*2.0 + float64(4000)*10.0 // micro-USD: a token at 2 USD per MTok is 2 micro-USD
+		bill := int64(oneModel * 1.1)
+		if i == 0 { // chat names the claude-sonnet-5 fallback: both attempts
+			bill *= 2
+		}
+		got, err := spendmeter.Bound(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got < bill {
+			t.Errorf("request %d: bound %d is below the independent bill %d", i, got, bill)
+		}
 	}
 }

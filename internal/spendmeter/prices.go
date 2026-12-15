@@ -123,7 +123,7 @@ func shapeOf(body []byte) (requestShape, error) {
 	s.fallback = root["fallbacks"] != nil
 
 	var imageB64 int64
-	s.images, imageB64 = countImages(doc)
+	s.images, imageB64 = countImages(root)
 	if msgs, ok := root["messages"].([]any); ok {
 		for _, m := range msgs {
 			if obj, ok := m.(map[string]any); ok && obj["role"] == "assistant" {
@@ -131,13 +131,20 @@ func shapeOf(body []byte) (requestShape, error) {
 			}
 		}
 	}
+	// Schemas are billed as input twice over in the bound: the custom tools and
+	// a structured-output schema (Anthropic output_config.format.schema, OpenAI
+	// text.format.schema). The body already holds each once; add them again.
 	var schema int64
-	if tools, ok := root["tools"]; ok {
-		raw, err := json.Marshal(tools)
-		if err != nil {
-			return requestShape{}, fmt.Errorf("%w: tools", ErrNotRecognised)
+	for _, sub := range [][]string{{"tools"}, {"output_config", "format", "schema"}, {"text", "format", "schema"}} {
+		v, ok := lookup(root, sub...)
+		if !ok {
+			continue
 		}
-		schema = int64(len(raw))
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return requestShape{}, fmt.Errorf("%w: schema", ErrNotRecognised)
+		}
+		schema += int64(len(raw))
 	}
 	afterImages := int64(len(body)) - imageB64
 	if afterImages > maxInputBytes {
@@ -145,6 +152,20 @@ func shapeOf(body []byte) (requestShape, error) {
 	}
 	s.inBytes = afterImages + schema
 	return s, nil
+}
+
+// lookup follows keys through nested objects.
+func lookup(v any, keys ...string) (any, bool) {
+	for _, k := range keys {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if v, ok = m[k]; !ok {
+			return nil, false
+		}
+	}
+	return v, true
 }
 
 func numberField(m map[string]any, key string) (int64, bool) {
@@ -155,35 +176,35 @@ func numberField(m map[string]any, key string) (int64, bool) {
 	return int64(f), true
 }
 
-// countImages counts base64 image blocks and the bytes of their data strings.
-func countImages(v any) (count, b64 int64) {
-	switch t := v.(type) {
-	case map[string]any:
-		if t["type"] == "image" {
-			if src, ok := t["source"].(map[string]any); ok {
-				if data, ok := src["data"].(string); ok {
-					count++
-					b64 += int64(len(data))
+// countImages counts the real image blocks of a body and the bytes of their
+// data strings. Only a content block of a message (Anthropic messages[].content[]
+// with type "image", OpenAI input[].content[] with type "input_image") is an
+// image: an object in a tool's input or a schema that merely has image-shaped
+// keys is text, so it is not subtracted from the input bytes (review p8 #3).
+func countImages(root map[string]any) (count, b64 int64) {
+	for _, list := range []string{"messages", "input"} {
+		items, _ := root[list].([]any)
+		for _, it := range items {
+			msg, _ := it.(map[string]any)
+			blocks, _ := msg["content"].([]any)
+			for _, bl := range blocks {
+				blk, _ := bl.(map[string]any)
+				switch blk["type"] {
+				case "image":
+					if src, ok := blk["source"].(map[string]any); ok && src["type"] == "base64" {
+						if data, ok := src["data"].(string); ok {
+							count++
+							b64 += int64(len(data))
+						}
+					}
+				case "input_image":
+					// OpenAI photo blocks carry the image as a data URL in image_url.
+					if url, ok := blk["image_url"].(string); ok {
+						count++
+						b64 += int64(len(url))
+					}
 				}
 			}
-		}
-		// OpenAI photo blocks carry the image as a data URL in image_url.
-		if t["type"] == "input_image" {
-			if url, ok := t["image_url"].(string); ok {
-				count++
-				b64 += int64(len(url))
-			}
-		}
-		for _, child := range t {
-			c, b := countImages(child)
-			count += c
-			b64 += b
-		}
-	case []any:
-		for _, child := range t {
-			c, b := countImages(child)
-			count += c
-			b64 += b
 		}
 	}
 	return count, b64
