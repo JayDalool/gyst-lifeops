@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -47,14 +48,18 @@ func TestSettingsBackupLine(t *testing.T) {
 	}{
 		{"fresh ok", backupBody(2*time.Hour, "ok", true), []string{"Nov 5, 2026, 10:00 AM", "<strong>OK</strong>"}, []string{"Late:", "Unknown", "Failed"}},
 		{"just under 36h", backupBody(36*time.Hour-time.Minute, "ok", true), []string{"<strong>OK</strong>"}, []string{"Late:"}},
-		{"exactly 36h", backupBody(36*time.Hour, "ok", true), []string{"<strong>OK</strong>", "Late:"}, nil},
+		{"exactly 36h", backupBody(36*time.Hour, "ok", true), []string{"<strong>OK</strong>", "Late:", "at least 36 hours ago"}, []string{"more than 36"}},
 		{"just under 72h", backupBody(72*time.Hour-time.Minute, "ok", true), []string{"Late:"}, nil},
 		{"exactly 72h", backupBody(72*time.Hour, "ok", true), []string{"Late:"}, nil},
 		{"failed", backupBody(time.Hour, "failed", true), []string{"<strong>Failed</strong>"}, []string{"Late:"}},
 		{"unverified", backupBody(time.Hour, "ok", false), []string{"<strong>Failed</strong>"}, []string{"<strong>OK</strong>"}},
 		{"failed and old", backupBody(40*time.Hour, "failed", false), []string{"<strong>Failed</strong>", "Late:"}, nil},
 		{"invalid json", "{nope", []string{"<strong>Unknown</strong>"}, []string{"<strong>OK</strong>"}},
-		{"oversized", `{"result":"` + strings.Repeat("x", 70<<10) + `"}`, []string{"<strong>Unknown</strong>"}, []string{"<strong>OK</strong>"}},
+		{"oversized", paddedBackup(64<<10 + 1), []string{"<strong>Unknown</strong>"}, []string{"<strong>OK</strong>"}},
+		{"at the cap", paddedBackup(64 << 10), []string{"<strong>OK</strong>"}, []string{"<strong>Unknown</strong>"}},
+		{"only finished_at", `{"finished_at":"2026-11-05T16:00:00Z"}`, []string{"<strong>Unknown</strong>"}, []string{"<strong>Failed</strong>", "<strong>OK</strong>"}},
+		{"conflicting result", `{"finished_at":"2026-11-05T16:00:00Z","result":"failed","result":"ok","verified":true}`, []string{"<strong>Unknown</strong>"}, []string{"<strong>Failed</strong>", "<strong>OK</strong>"}},
+		{"metadata ignored", `{"finished_at":"2026-11-05T16:00:00Z","result":"ok","verified":true,"extra":{"a":1}}`, []string{"<strong>OK</strong>"}, nil},
 		{"future", backupBody(-time.Hour, "ok", true), []string{"<strong>Unknown</strong>"}, []string{"<strong>OK</strong>"}},
 		{"missing file", "\x00none", []string{"<strong>Unknown</strong>", "GYST can't see a backup"}, []string{"<strong>OK</strong>"}},
 	}
@@ -84,5 +89,32 @@ func TestSettingsBackupUnconfiguredIsUnknown(t *testing.T) {
 	page := getSettings(t, h, signIn(t, h))
 	if !strings.Contains(page, "<strong>Unknown</strong>") || strings.Contains(page, "<strong>OK</strong>") {
 		t.Fatal("unconfigured path must show Unknown")
+	}
+}
+
+func paddedBackup(total int) string {
+	base := `{"finished_at":"2026-11-05T16:00:00Z","result":"ok","verified":true,"note":"`
+	return base + strings.Repeat("x", total-len(base)-2) + `"}`
+}
+
+func TestSettingsBackupNonRegularIsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "synthetic_real.json")
+	if err := os.WriteFile(real, []byte(backupBody(time.Hour, "ok", true)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	fifo := filepath.Join(dir, "pipe.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"symlink": link, "fifo": fifo, "directory": dir} {
+		page := backupPage(t, "", path)
+		if !strings.Contains(page, "<strong>Unknown</strong>") || strings.Contains(page, "<strong>OK</strong>") {
+			t.Errorf("%s: not Unknown", name)
+		}
 	}
 }

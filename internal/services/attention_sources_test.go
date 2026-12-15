@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -389,13 +390,93 @@ func TestReadBackupStatusSharedWithAttention(t *testing.T) {
 		if err != nil || st.Age != c.age || st.Result != c.res {
 			t.Fatalf("%s: state = %#v, err = %v", c.name, st, err)
 		}
-		items, _ := backupAttention{svc}.Produce(context.Background(), now)
-		if (c.sev == "") != (len(items) == 0) || (len(items) == 1 && items[0].Severity != c.sev) {
+		items, err := backupAttention{svc}.Produce(context.Background(), now)
+		if err != nil {
+			t.Fatalf("%s: producer error: %v", c.name, err)
+		}
+		wantN := 1
+		if c.sev == "" {
+			wantN = 0
+		}
+		if len(items) != wantN || (wantN == 1 && items[0].Severity != c.sev) {
 			t.Fatalf("%s: items = %#v", c.name, items)
 		}
 	}
 	svc.BackupStatusPath = ""
 	if _, err := svc.ReadBackupStatus(now); !errors.Is(err, ErrBackupNotConfigured) {
 		t.Fatalf("unconfigured err = %v", err)
+	}
+}
+
+// GYST-184: an incomplete, conflicting, oversized or non-regular status is an
+// error in the shared reader (Settings: Unknown, Attention: unavailable), and a
+// valid record padded to exactly the cap still reads.
+func TestReadBackupStatusRejects(t *testing.T) {
+	svc, _ := attentionService(t)
+	pinUTC(t, svc, "2026-11-05T18:00:00Z")
+	now := svc.Now()
+	past := now.Add(-time.Hour).UTC().Format(time.RFC3339)
+	pad := func(total int) string {
+		base := `{"finished_at":"` + past + `","result":"ok","verified":true,"note":"`
+		return base + strings.Repeat("x", total-len(base)-2) + `"}`
+	}
+	bad := map[string]string{
+		"only finished_at":  `{"finished_at":"` + past + `"}`,
+		"no verified":       `{"finished_at":"` + past + `","result":"ok"}`,
+		"no result":         `{"finished_at":"` + past + `","verified":true}`,
+		"empty result":      `{"finished_at":"` + past + `","result":"","verified":true}`,
+		"duplicate result":  `{"finished_at":"` + past + `","result":"failed","result":"ok","verified":true}`,
+		"duplicate by case": `{"finished_at":"` + past + `","result":"failed","RESULT":"ok","verified":true}`,
+		"wrong type":        `{"finished_at":"` + past + `","result":"ok","verified":"yes"}`,
+		"trailing data":     backupJSON(past, "ok", true) + `{}`,
+		"not an object":     `[1]`,
+		"over the cap":      pad(backupStatusMaxSize + 1),
+	}
+	for name, body := range bad {
+		writeBackup(t, svc, body)
+		if _, err := svc.ReadBackupStatus(now); err == nil {
+			t.Fatalf("%s: read succeeded", name)
+		}
+		if items, err := (backupAttention{svc}).Produce(context.Background(), now); err == nil || len(items) != 0 {
+			t.Fatalf("%s: attention items=%v err=%v", name, items, err)
+		}
+	}
+	writeBackup(t, svc, pad(backupStatusMaxSize))
+	if st, err := svc.ReadBackupStatus(now); err != nil || st.Result != BackupResultOK {
+		t.Fatalf("at-limit control: %#v %v", st, err)
+	}
+	// Unrelated metadata is ignored; an explicit failed run stays Failed.
+	writeBackup(t, svc, backupJSON(past, "failed", false))
+	if st, err := svc.ReadBackupStatus(now); err != nil || st.Result != BackupResultFailed {
+		t.Fatalf("explicit failed: %#v %v", st, err)
+	}
+}
+
+func TestReadBackupStatusNonRegular(t *testing.T) {
+	svc, _ := attentionService(t)
+	pinUTC(t, svc, "2026-11-05T18:00:00Z")
+	now := svc.Now()
+	dir := t.TempDir()
+	good := filepath.Join(dir, "synthetic_real.json")
+	if err := os.WriteFile(good, []byte(backupJSON(now.Add(-time.Hour).UTC().Format(time.RFC3339), "ok", true)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "pipe.json")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"symlink": link, "fifo": fifo, "directory": dir} {
+		svc.BackupStatusPath = path
+		if _, err := svc.ReadBackupStatus(now); err == nil {
+			t.Fatalf("%s: read succeeded", name)
+		}
+	}
+	svc.BackupStatusPath = good
+	if _, err := svc.ReadBackupStatus(now); err != nil {
+		t.Fatalf("regular file: %v", err)
 	}
 }
