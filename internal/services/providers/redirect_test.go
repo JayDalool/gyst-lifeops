@@ -82,15 +82,18 @@ func TestMalformedOrEmptyLocationIsRefused(t *testing.T) {
 		_, gerr := (GitHub{Client: f.client(), Token: fictionalToken}).Fetch(context.Background(), githubLink)
 		f2 := &redirectFixture{code: 302, location: location}
 		_, serr := (Slack{Client: f2.client(), Token: fictionalToken}).Fetch(context.Background(), slackLink)
-		for _, err := range []error{gerr, serr} {
+		f3 := &redirectFixture{code: 302, location: location}
+		_, jerr := (Jira{Client: f3.client(), Email: "dev@example.test", Token: fictionalToken, BaseURL: "https://team.atlassian.net"}).
+			Fetch(context.Background(), models.ExternalLink{URL: "https://team.atlassian.net/browse/GYST-1", ExternalKey: "GYST-1"})
+		for _, err := range []error{gerr, serr, jerr} {
 			if !errors.Is(err, ErrRedirect) {
 				t.Errorf("location %q: err = %v", location, err)
 			} else if strings.Contains(err.Error(), marker) {
 				t.Errorf("location %q leaked into error", location)
 			}
 		}
-		if len(f.seen) != 1 || len(f2.seen) != 1 {
-			t.Errorf("location %q: %d and %d calls, want 1 each", location, len(f.seen), len(f2.seen))
+		if len(f.seen) != 1 || len(f2.seen) != 1 || len(f3.seen) != 1 {
+			t.Errorf("location %q: %d, %d and %d calls, want 1 each", location, len(f.seen), len(f2.seen), len(f3.seen))
 		}
 	}
 }

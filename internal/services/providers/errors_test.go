@@ -51,6 +51,13 @@ func TestEveryFailureIsFixedText(t *testing.T) {
 		{"decode", replyWith(200, "200 OK", marker+"{"), false, ghMarked, "unreadable answer"},
 		{"slack transport", failWith(errors.New("dial " + marker)), true, slMarked, "request failed"},
 		{"slack non-200", replyWith(500, "500 "+marker, `{"ok":true}`), true, slMarked, "unexpected status 500"},
+		{"github parse failure", failWith(errors.New(marker)), false, models.ExternalLink{URL: "https://github.com/%zz" + marker}, "invalid link"},
+		{"slack decode", replyWith(200, "200 OK", marker+"{"), true, slMarked, "unreadable answer"},
+		{"slack invalid link", failWith(errors.New(marker)), true, models.ExternalLink{URL: "https://x.slack.com/archives/" + marker}, "invalid link"},
+		{"slack invalid timestamp", failWith(errors.New(marker)), true, models.ExternalLink{URL: "https://x.slack.com/archives/C1/p123?" + marker}, "invalid link"},
+		{"slack parse failure", failWith(errors.New(marker)), true, models.ExternalLink{URL: "https://x.slack.com/%zz" + marker}, "invalid link"},
+		{"slack timeout", failWith(timeoutErr{}), true, slMarked, "timed out"},
+		{"slack 3xx", replyWith(302, "302 "+marker, ""), true, slMarked, "redirect not followed"},
 		{"slack ok false", replyWith(200, "200 OK", `{"ok":false,"error":"`+marker+`"}`), true, slMarked, "provider refused"},
 	}
 	for _, tc := range cases {
@@ -159,4 +166,13 @@ func sameHeader(a, b http.Header) bool {
 		}
 	}
 	return true
+}
+
+// newRequest is the last line of defence when a link slips past the provider's
+// own checks: it must fail with fixed text before any header or token exists.
+func TestNewRequestFailureIsInvalidLink(t *testing.T) {
+	req, err := newRequest(context.Background(), "github", "https://api.github.com/"+marker+"\x7f bad")
+	if req != nil || !errors.Is(err, ErrInvalidLink) || err.Error() != "invalid link" || strings.Contains(err.Error(), marker) {
+		t.Fatalf("req=%v err=%v", req, err)
+	}
 }

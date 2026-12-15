@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -123,28 +124,73 @@ func syncRedirectLink(t *testing.T, service *Service, itemID int64, rawURL, prov
 	return stored
 }
 
-func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {
+type syncCase struct {
+	name, url, provider, okBody, wantTitle, wantStatus string
+}
+
+var syncCases = []syncCase{
+	{"github", "https://github.com/acme/app/issues/42", "github", `{"title":"New title","state":"open"}`, "New title", "open"},
+	{"slack", "https://workspace.slack.com/archives/C0123/p1720000000000000", "slack", `{"ok":true,"messages":[{"text":"New text"}]}`, "New text", "synced"},
+	{"jira", "https://team.atlassian.net/browse/GYST-9", "jira", `{"fields":{"summary":"New summary","status":{"name":"Done"}}}`, "New summary", "Done"},
+}
+
+// syncService answers the first request with redirect (when set) and every
+// later request, which only a followed redirect would make, with new values.
+func syncService(t *testing.T, tc syncCase, redirect bool) (*Service, models.ExternalLink, *int) {
+	t.Helper()
 	service, item := externalLinkService(t)
-	service.ProviderCreds = config.Providers{GitHubToken: "tok-fictional-217"}
-	hits := 0
+	service.ProviderCreds = config.Providers{GitHubToken: "tok-fictional-217", SlackToken: "tok-fictional-217",
+		JiraEmail: "dev@example.test", JiraToken: "tok-fictional-217", JiraBaseURL: "https://team.atlassian.net"}
+	hits := new(int)
 	service.ProviderClient = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		hits++
-		h := make(http.Header)
-		h.Set("Location", "https://api.github.com/repos/acme/app/issues/43")
-		return &http.Response{StatusCode: 302, Status: "302 Found", Body: http.NoBody, Header: h, Request: r}, nil
+		*hits++
+		if redirect && *hits == 1 {
+			h := make(http.Header)
+			h.Set("Location", r.URL.String()+"?next=1")
+			return &http.Response{StatusCode: 302, Status: "302 Found", Body: http.NoBody, Header: h, Request: r}, nil
+		}
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(tc.okBody)), Header: make(http.Header), Request: r}, nil
 	})}
-	link := syncRedirectLink(t, service, item.ID, "https://github.com/acme/app/issues/42", "github")
-	err := service.SyncExternalLink(context.Background(), link.ID)
-	if !errors.Is(err, providers.ErrRedirect) || hits != 1 {
-		t.Fatalf("err=%v hits=%d", err, hits)
+	return service, syncRedirectLink(t, service, item.ID, tc.url, tc.provider), hits
+}
+
+func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {
+	for _, tc := range syncCases {
+		t.Run(tc.name, func(t *testing.T) {
+			service, link, hits := syncService(t, tc, true)
+			err := service.SyncExternalLink(context.Background(), link.ID)
+			if !errors.Is(err, providers.ErrRedirect) || *hits != 1 {
+				t.Fatalf("err=%v hits=%d", err, *hits)
+			}
+			after, err := service.Repo.ExternalLinkByID(link.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Title != link.Title || after.StatusText != link.StatusText || after.SyncSource != link.SyncSource ||
+				after.SyncVersion != link.SyncVersion || after.LastSyncedAt != link.LastSyncedAt || after.UpdatedAt != link.UpdatedAt {
+				t.Fatalf("snapshot changed: %+v -> %+v", link, after)
+			}
+		})
 	}
-	after, err := service.Repo.ExternalLinkByID(link.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.Title != link.Title || after.StatusText != link.StatusText || after.SyncSource != link.SyncSource ||
-		after.SyncVersion != link.SyncVersion || after.LastSyncedAt != link.LastSyncedAt || after.UpdatedAt != link.UpdatedAt {
-		t.Fatalf("snapshot changed: %+v -> %+v", link, after)
+}
+
+// A normal sync stores exactly the provider's title and status, as before.
+func TestNormalSyncStoresSnapshot(t *testing.T) {
+	for _, tc := range syncCases {
+		t.Run(tc.name, func(t *testing.T) {
+			service, link, hits := syncService(t, tc, false)
+			if err := service.SyncExternalLink(context.Background(), link.ID); err != nil || *hits != 1 {
+				t.Fatalf("err=%v hits=%d", err, *hits)
+			}
+			after, err := service.Repo.ExternalLinkByID(link.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Title != tc.wantTitle || after.StatusText != tc.wantStatus || after.SyncSource != "api" ||
+				after.SyncVersion != link.SyncVersion+1 || after.LastSyncedAt == "" {
+				t.Fatalf("stored %+v", after)
+			}
+		})
 	}
 }
 
