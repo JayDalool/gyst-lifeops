@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/option"
+
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/spendmeter"
@@ -354,5 +356,37 @@ func TestFixedSpendSentencesAndUnreadableLedger(t *testing.T) {
 		if e.Error() == ErrUnavailable.Error() || e.Error() == ErrCreditExhausted.Error() {
 			t.Fatalf("a spend sentence reads like a provider failure: %v", e)
 		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// GYST-199 review (code p8 #1, security p5 #1): an extra option passed to the
+// internal builder, a later WithHTTPClient or WithMaxRetries, must not replace
+// the meter or the one-send retry policy. The budget is exhausted, so a
+// request that reached either transport would be a send that skipped the meter.
+func TestExtraOptionsCannotReplaceTheMeterOrRetryPolicy(t *testing.T) {
+	fake := &recordingProvider{reply: message("end_turn", `[{"type":"text","text":"ok"}]`)}
+	m, database := wiredMeter(t, fake)
+	at := clock.FormatInstant(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC))
+	if _, err := database.Exec(`INSERT INTO ai_spend_ledger
+		(agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at)
+		VALUES ('seed', 'seed', 'anthropic', 'claude-sonnet-5', 'normal', 'reserved', ?, '2026-12-13', 1, ?)`,
+		spendmeter.HardCapMicro, at); err != nil {
+		t.Fatal(err)
+	}
+	var stray atomic.Int64
+	strayClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		stray.Add(1)
+		return nil, errors.New("stray transport reached")
+	})}
+	a := newAnthropic("test-only-key", "", m, option.WithHTTPClient(strayClient), option.WithMaxRetries(5))
+	if _, err := a.Respond(context.Background(), coachRequest()); err == nil {
+		t.Fatal("a request at the hard cap succeeded")
+	}
+	if stray.Load() != 0 || fake.calls.Load() != 0 {
+		t.Fatalf("sends: stray client %d, provider %d, want 0 and 0", stray.Load(), fake.calls.Load())
 	}
 }

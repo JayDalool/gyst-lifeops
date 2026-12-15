@@ -77,12 +77,23 @@ func newAnthropic(apiKey, model string, meter http.RoundTripper, extra ...option
 	if model == "" {
 		model = DefaultAnthropicModel
 	}
-	opts := append([]option.RequestOption{
+	// The protected options go LAST so no extra option can replace them
+	// (GYST-199 review): a later WithHTTPClient would drop the meter, a later
+	// WithMaxRetries would allow a second send under one reservation.
+	opts := []option.RequestOption{
 		// The library's own environment reads (ANTHROPIC_AUTH_TOKEN, profile
 		// files, ANTHROPIC_CUSTOM_HEADERS) must not add a token or headers to
 		// requests that carry meal photos (#245 security review). The key is
 		// always the explicit one below.
 		option.WithoutEnvironmentDefaults(),
+		// Pinned so an environment variable (ANTHROPIC_BASE_URL) can't redirect
+		// health data and the key elsewhere. Tests override it explicitly.
+		option.WithBaseURL(anthropicBaseURL),
+		option.WithAPIKey(apiKey),
+		option.WithRequestTimeout(60 * time.Second),
+	}
+	opts = append(opts, extra...)
+	opts = append(opts,
 		// A redirect would replay the photo and the x-api-key header to another
 		// host, which pinning the first URL does not prevent (docs/RULES.md
 		// §1.6). The 3xx comes back as an ordinary error instead.
@@ -90,16 +101,11 @@ func newAnthropic(apiKey, model string, meter http.RoundTripper, extra ...option
 			Transport:     meter,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}),
-		// Pinned so an environment variable (ANTHROPIC_BASE_URL) can't redirect
-		// health data and the key elsewhere. Tests override it explicitly.
-		option.WithBaseURL(anthropicBaseURL),
-		option.WithAPIKey(apiKey),
-		option.WithRequestTimeout(60 * time.Second),
 		// One send per ledger reservation (GYST-199): the SDK never retries, so a
 		// busy answer is shown to Jay, who asks again himself.
 		option.WithMaxRetries(0),
 		option.WithMiddleware(noRetryOnCredit),
-	}, extra...)
+	)
 	return &Anthropic{model: model, client: anthropic.NewClient(opts...)}
 }
 
