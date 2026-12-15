@@ -22,6 +22,8 @@ var (
 	githubNumber = regexp.MustCompile(`^[0-9]{1,10}$`)
 )
 
+// Only /issues/N and /pull/N links sync; trailing parts such as /pull/12/files
+// are ignored, as before. Number 0 is refused.
 func validGitHubName(s string) bool { return githubName.MatchString(s) && s != "." && s != ".." }
 
 func (p GitHub) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapshot, error) {
@@ -30,7 +32,8 @@ func (p GitHub) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapsh
 		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 4 || !validGitHubName(parts[0]) || !validGitHubName(parts[1]) || !githubNumber.MatchString(parts[3]) {
+	if len(parts) < 4 || !validGitHubName(parts[0]) || !validGitHubName(parts[1]) ||
+		(parts[2] != "issues" && parts[2] != "pull") || !githubNumber.MatchString(parts[3]) || strings.Trim(parts[3], "0") == "" {
 		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
 	}
 	endpoint := (&url.URL{Scheme: "https", Host: "api.github.com", Path: "/repos/" + parts[0] + "/" + parts[1] + "/issues/" + parts[3]}).String()

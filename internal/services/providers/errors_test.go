@@ -107,6 +107,7 @@ func TestGitHubOddLinksSendNothing(t *testing.T) {
 	for _, raw := range []string{
 		"https://github.com/./app/issues/1", "https://github.com/acme/../issues/1", "https://github.com/../../issues/1",
 		"https://github.com/acme/app/issues/12345678901", "https://github.com/acme/app/issues/x",
+		"https://github.com/acme/app/commits/42", "https://github.com/acme/app/issues/0", "https://github.com/acme/app/pull/000",
 		"https://github.com/ac%2Fme/app/issues/1", "https://github.com/acme/app/issues/1%0a",
 	} {
 		calls := 0
@@ -174,5 +175,19 @@ func TestNewRequestFailureIsInvalidLink(t *testing.T) {
 	req, err := newRequest(context.Background(), "github", "https://api.github.com/"+marker+"\x7f bad")
 	if req != nil || !errors.Is(err, ErrInvalidLink) || err.Error() != "invalid link" || strings.Contains(err.Error(), marker) {
 		t.Fatalf("req=%v err=%v", req, err)
+	}
+}
+
+// A normal pull request link with a trailing part syncs exactly as before.
+func TestGitHubPullLinkWithTrailingPartSyncs(t *testing.T) {
+	calls, got := 0, ""
+	c := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		got = r.URL.String()
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(`{"title":"T","state":"open","pull_request":{}}`)), Header: make(http.Header)}, nil
+	})}
+	snap, err := (GitHub{Client: c}).Fetch(context.Background(), models.ExternalLink{URL: "https://github.com/acme/app/pull/12/files"})
+	if err != nil || calls != 1 || got != "https://api.github.com/repos/acme/app/issues/12" || snap.StatusText != "pull request · open" {
+		t.Fatalf("snap=%+v err=%v calls=%d url=%s", snap, err, calls, got)
 	}
 }
