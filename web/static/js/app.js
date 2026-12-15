@@ -106,12 +106,21 @@
 	  function release() {
 		try { var raw = window.localStorage.getItem(LOCK_KEY); if (raw && raw.indexOf(tabId + ":") === 0) window.localStorage.removeItem(LOCK_KEY); } catch (e) { /* see acquire() */ }
 	  }
+	  var REFUSED = "Another tab is changing alerts. Try again in a moment.";
 	  function locked(run) {
-		if (!acquire()) return Promise.resolve(result("notconfirmed", "Another tab is changing alerts. Try again in a moment."));
+		// Web Locks give real exclusion for as long as run() takes, however slow the network. The lease below is only the
+		// fallback for browsers without them; if its lease expires mid-action, the 'off' marker plus a kept
+		// subscription shows Not confirmed in every tab until cleanup is confirmed.
+		if (navigator.locks && navigator.locks.request) {
+		  return navigator.locks.request("gyst-push-device", { ifAvailable: true }, function (lock) {
+			return lock ? run() : result("notconfirmed", REFUSED);
+		  });
+		}
+		if (!acquire()) return Promise.resolve(result("notconfirmed", REFUSED));
 		return run().then(function (r) { release(); return r; }, function (e) { release(); throw e; });
 	  }
 	  var CLEANUP_FAILED = "GYST stopped sending, but this browser kept its subscription and could not remove it. Reload to try again.";
-	  var STOPPED = "GYST stopped sending to this device. The browser kept an old subscription; it is removed next time you open GYST.";
+	  var STOPPED = "GYST stopped sending to this device, but this browser kept its subscription. Reload to remove it; until then alerts are not confirmed off.";
 
 	  // passive: only look (storage events and re-renders), never unsubscribe or touch the marker.
 	  function state(passive) {
@@ -133,7 +142,8 @@
 			  }, function () { return result("notconfirmed", CLEANUP_FAILED); });
 			}
 		  }
-		  if (marker === "off") return result("off");
+		  // 'off' with the browser subscription still here: cleanup is not confirmed, so never Off.
+		  if (marker === "off") return result("notconfirmed", CLEANUP_FAILED);
 		  if (marker === "pending") return result("notconfirmed");
 		  return result("on");
 		}).catch(function () { return result("notconfirmed"); });
@@ -145,7 +155,7 @@
 		  return subscription().then(function (sub) {
 			if (!sub) { clearIf("off"); return result("off"); }
 			// A failed DELETE keeps the state it started from: an earlier unconfirmed turn-on stays Not confirmed.
-			var uncertain = read() === "pending";
+			var uncertain = read() === "pending" || read() === "off";
 			function failed(note) { return uncertain ? result("notconfirmed", note) : result("on", note); }
 			return fetch("/api/push/subscribe", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).then(function (response) {
 			  if (response.status === 401) return failed(uncertain ? "Sign in again, then turn alerts off. They may still be on." : "Sign in again; alerts are still on.");
@@ -154,9 +164,14 @@
 			  write("off");
 			  return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
 				if (done) { clearIf("off"); return result("off"); }
-				return result("off", STOPPED);
-			  }, function () { return result("off", STOPPED); });
-			}, function () { return failed(uncertain ? "Could not turn off. Alerts may still be on." : "Could not turn off; alerts are still on."); });
+				return result("notconfirmed", STOPPED);
+			  }, function () { return result("notconfirmed", STOPPED); });
+			}, function () {
+			  // A lost response may still have committed the DELETE. Say Not confirmed and mark 'off' so every tab does,
+			  // and the next load removes the browser subscription (the sender drops a row whose subscription is gone).
+			  write("off");
+			  return result("notconfirmed", "Could not confirm the change. Alerts may be off or on; reload to check.");
+			});
 		  });
 		}).catch(function () { return result("notconfirmed", "Could not turn off. Alerts may still be on."); });
 	  }
