@@ -134,41 +134,75 @@ var syncCases = []syncCase{
 	{"jira", "https://team.atlassian.net/browse/GYST-9", "jira", `{"fields":{"summary":"New summary","status":{"name":"Done"}}}`, "New summary", "Done"},
 }
 
-// syncService answers the first request with redirect (when set) and every
-// later request, which only a followed redirect would make, with new values.
-func syncService(t *testing.T, tc syncCase, redirect bool) (*Service, models.ExternalLink, *int) {
+// syncService answers every request with the provider's normal values until
+// redirectNow is set; from then on each request is answered with a redirect to
+// a target whose answer carries different values. Only a followed redirect
+// reaches that target, so targetHits must stay zero.
+type syncRig struct {
+	service      *Service
+	link         models.ExternalLink
+	originHits   int
+	targetHits   int
+	redirectNow  bool
+	targetPrefix string
+}
+
+func syncService(t *testing.T, tc syncCase) *syncRig {
 	t.Helper()
 	service, item := externalLinkService(t)
 	service.ProviderCreds = config.Providers{GitHubToken: "tok-fictional-217", SlackToken: "tok-fictional-217",
 		JiraEmail: "dev@example.test", JiraToken: "tok-fictional-217", JiraBaseURL: "https://team.atlassian.net"}
-	hits := new(int)
+	rig := &syncRig{service: service, targetPrefix: "target.example"}
+	differing := strings.NewReplacer("New", "Other", "Done", "Closed")
 	service.ProviderClient = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		*hits++
-		if redirect && *hits == 1 {
+		if r.URL.Host == rig.targetPrefix {
+			rig.targetHits++
+			return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(differing.Replace(tc.okBody))), Header: make(http.Header), Request: r}, nil
+		}
+		rig.originHits++
+		if rig.redirectNow {
 			h := make(http.Header)
-			h.Set("Location", r.URL.String()+"?next=1")
+			h.Set("Location", "https://"+rig.targetPrefix+"/next")
 			return &http.Response{StatusCode: 302, Status: "302 Found", Body: http.NoBody, Header: h, Request: r}, nil
 		}
 		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(tc.okBody)), Header: make(http.Header), Request: r}, nil
 	})}
-	return service, syncRedirectLink(t, service, item.ID, tc.url, tc.provider), hits
+	rig.link = syncRedirectLink(t, service, item.ID, tc.url, tc.provider)
+	return rig
 }
 
+// c2/c5: after a successful sync, a redirect changes nothing, even when the
+// redirect target would have answered with different values.
 func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {
 	for _, tc := range syncCases {
 		t.Run(tc.name, func(t *testing.T) {
-			service, link, hits := syncService(t, tc, true)
-			err := service.SyncExternalLink(context.Background(), link.ID)
-			if !errors.Is(err, providers.ErrRedirect) || *hits != 1 {
-				t.Fatalf("err=%v hits=%d", err, *hits)
+			rig := syncService(t, tc)
+			if err := rig.service.SyncExternalLink(context.Background(), rig.link.ID); err != nil || rig.originHits != 1 {
+				t.Fatalf("seed sync: err=%v hits=%d", err, rig.originHits)
 			}
-			after, err := service.Repo.ExternalLinkByID(link.ID)
+			seeded, err := rig.service.Repo.ExternalLinkByID(rig.link.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if after.Title != link.Title || after.StatusText != link.StatusText || after.SyncSource != link.SyncSource ||
-				after.SyncVersion != link.SyncVersion || after.LastSyncedAt != link.LastSyncedAt || after.UpdatedAt != link.UpdatedAt {
-				t.Fatalf("snapshot changed: %+v -> %+v", link, after)
+			if seeded.Title != tc.wantTitle || seeded.StatusText != tc.wantStatus || seeded.SyncSource != "api" ||
+				seeded.SyncVersion != rig.link.SyncVersion+1 || seeded.LastSyncedAt == "" {
+				t.Fatalf("seeded %+v", seeded)
+			}
+			rig.redirectNow = true
+			err = rig.service.SyncExternalLink(context.Background(), rig.link.ID)
+			var fe *providers.FetchError
+			if !errors.Is(err, providers.ErrRedirect) || !errors.As(err, &fe) || err.Error() != "redirect not followed" {
+				t.Fatalf("err = %v", err)
+			}
+			if rig.originHits != 2 || rig.targetHits != 0 {
+				t.Fatalf("origin=%d target=%d, want 2 and 0", rig.originHits, rig.targetHits)
+			}
+			after, err := rig.service.Repo.ExternalLinkByID(rig.link.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprintf("%+v", after) != fmt.Sprintf("%+v", seeded) {
+				t.Fatalf("snapshot changed:\n%+v\n%+v", seeded, after)
 			}
 		})
 	}
@@ -178,11 +212,12 @@ func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {
 func TestNormalSyncStoresSnapshot(t *testing.T) {
 	for _, tc := range syncCases {
 		t.Run(tc.name, func(t *testing.T) {
-			service, link, hits := syncService(t, tc, false)
-			if err := service.SyncExternalLink(context.Background(), link.ID); err != nil || *hits != 1 {
-				t.Fatalf("err=%v hits=%d", err, *hits)
+			rig := syncService(t, tc)
+			link := rig.link
+			if err := rig.service.SyncExternalLink(context.Background(), link.ID); err != nil || rig.originHits != 1 {
+				t.Fatalf("err=%v hits=%d", err, rig.originHits)
 			}
-			after, err := service.Repo.ExternalLinkByID(link.ID)
+			after, err := rig.service.Repo.ExternalLinkByID(link.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

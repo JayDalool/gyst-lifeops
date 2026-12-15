@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -105,12 +106,17 @@ func TestCallerClientUnchanged(t *testing.T) {
 		c := f.client()
 		c.CheckRedirect = check
 		transport := c.Transport
+		before := reflect.ValueOf(c.CheckRedirect).Pointer()
 		fetchBoth(c)
 		if fmt.Sprintf("%p", c.Transport) != fmt.Sprintf("%p", transport) || fmt.Sprintf("%T", c.Transport) != fmt.Sprintf("%T", transport) {
 			t.Errorf("%s: caller Transport changed", name)
 		}
 		if (c.CheckRedirect == nil) != (check == nil) {
 			t.Errorf("%s: caller CheckRedirect changed", name)
+		}
+		// A replaced function is still non-nil, so compare the function itself.
+		if c.CheckRedirect != nil && reflect.ValueOf(c.CheckRedirect).Pointer() != before {
+			t.Errorf("%s: caller CheckRedirect replaced", name)
 		}
 	}
 }

@@ -22,9 +22,17 @@ func bypasses(name, src string) []string {
 		return []string{"parse: " + err.Error()}
 	}
 	var found []string
+	// Local name of net/http, so an aliased import cannot hide a bypass.
+	httpName := ""
 	for _, imp := range file.Imports {
-		if imp.Path.Value == `"net"` {
+		switch imp.Path.Value {
+		case `"net"`:
 			found = append(found, "imports net")
+		case `"net/http"`:
+			httpName = "http"
+			if imp.Name != nil {
+				httpName = imp.Name.Name
+			}
 		}
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -34,12 +42,12 @@ func bypasses(name, src string) []string {
 				found = append(found, "calls "+sel.Sel.Name)
 			}
 		case *ast.SelectorExpr:
-			if id, ok := v.X.(*ast.Ident); ok && id.Name == "http" && (v.Sel.Name == "DefaultClient" || v.Sel.Name == "DefaultTransport") {
+			if id, ok := v.X.(*ast.Ident); ok && id.Name == httpName && (v.Sel.Name == "DefaultClient" || v.Sel.Name == "DefaultTransport") {
 				found = append(found, "uses http."+v.Sel.Name)
 			}
 		case *ast.CompositeLit:
 			if sel, ok := v.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Client" {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "http" {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == httpName {
 					found = append(found, "builds http.Client")
 				}
 			}
@@ -74,5 +82,11 @@ import ("net"; "net/http")
 func x() { http.DefaultClient.Do(nil); _ = http.Client{}; _, _ = http.Get("x"); _ = net.IP{}; _ = http.DefaultTransport }`
 	if found := bypasses("planted.go", planted); len(found) < 5 {
 		t.Fatalf("planted bypass found only %v", found)
+	}
+	const aliased = `package providers
+import (nethttp "net/http"; _ "net")
+func x() { _ = nethttp.Client{}; _ = nethttp.DefaultClient; _ = nethttp.DefaultTransport }`
+	if found := bypasses("aliased.go", aliased); len(found) < 4 {
+		t.Fatalf("aliased bypass found only %v", found)
 	}
 }

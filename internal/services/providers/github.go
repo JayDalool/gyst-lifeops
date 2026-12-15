@@ -24,16 +24,31 @@ var (
 
 func validGitHubName(s string) bool { return githubName.MatchString(s) && s != "." && s != ".." }
 
-// Only /issues/N and /pull/N links sync; trailing parts such as /pull/12/files
-// are ignored, as before. Number 0 is refused.
+// GYST-217: only /issues/N and /pull/N (plus the PR pages files, commits and
+// checks) sync. Any other third segment, extra tail or number 0 would store an
+// unrelated issue, so it is refused before a request exists. Query and fragment
+// are not part of the path and are ignored, as before.
+func supportedGitHubPath(parts []string) bool {
+	if len(parts) < 4 || (parts[2] != "issues" && parts[2] != "pull") {
+		return false
+	}
+	switch len(parts) {
+	case 4:
+		return true
+	case 5:
+		return parts[2] == "pull" && (parts[4] == "files" || parts[4] == "commits" || parts[4] == "checks")
+	}
+	return false
+}
+
 func (p GitHub) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapshot, error) {
 	u, err := url.Parse(link.URL)
 	if err != nil {
 		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 4 || !validGitHubName(parts[0]) || !validGitHubName(parts[1]) ||
-		(parts[2] != "issues" && parts[2] != "pull") || !githubNumber.MatchString(parts[3]) || strings.Trim(parts[3], "0") == "" {
+	if !supportedGitHubPath(parts) || !validGitHubName(parts[0]) || !validGitHubName(parts[1]) ||
+		!githubNumber.MatchString(parts[3]) || strings.Trim(parts[3], "0") == "" {
 		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
 	}
 	endpoint := (&url.URL{Scheme: "https", Host: "api.github.com", Path: "/repos/" + parts[0] + "/" + parts[1] + "/issues/" + parts[3]}).String()

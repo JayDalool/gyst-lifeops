@@ -107,7 +107,9 @@ func TestGitHubOddLinksSendNothing(t *testing.T) {
 	for _, raw := range []string{
 		"https://github.com/./app/issues/1", "https://github.com/acme/../issues/1", "https://github.com/../../issues/1",
 		"https://github.com/acme/app/issues/12345678901", "https://github.com/acme/app/issues/x",
-		"https://github.com/acme/app/commits/42", "https://github.com/acme/app/issues/0", "https://github.com/acme/app/pull/000",
+		"https://github.com/acme/app/commits/42", "https://github.com/acme/app/issues/1/extra", "https://github.com/acme/app/issues/1/files",
+		"https://github.com/acme/app/pull/1/unknown", "https://github.com/acme/app/pull/1/files/x", "https://github.com/acme/app/pulls/1",
+		"https://github.com/acme/app/issues", "https://github.com/acme/app/pull//1", "https://github.com/acme/app/issues/0", "https://github.com/acme/app/pull/000",
 		"https://github.com/ac%2Fme/app/issues/1", "https://github.com/acme/app/issues/1%0a",
 	} {
 		calls := 0
@@ -139,9 +141,12 @@ func TestNormalRequestsUnchanged(t *testing.T) {
 	if g.method != "GET" || g.url != "https://api.github.com/repos/acme/app/issues/42" || !sameHeader(g.header, want) {
 		t.Fatalf("github with token: %+v", g)
 	}
-	_, _ = (GitHub{Client: capture(`{}`, 200, &g)}).Fetch(context.Background(), githubLink)
+	g = got{}
+	if _, err := (GitHub{Client: capture(`{}`, 200, &g)}).Fetch(context.Background(), githubLink); err != nil {
+		t.Fatalf("github without token: err=%v", err)
+	}
 	delete(want, "Authorization")
-	if !sameHeader(g.header, want) {
+	if g.method != "GET" || g.url != "https://api.github.com/repos/acme/app/issues/42" || !sameHeader(g.header, want) {
 		t.Fatalf("github without token: %+v", g.header)
 	}
 	snap, err = (Slack{Client: capture(`{"ok":true,"messages":[{"text":"hi"}]}`, 200, &g), Token: fictionalToken}).Fetch(context.Background(), slackLink)
@@ -179,15 +184,24 @@ func TestNewRequestFailureIsInvalidLink(t *testing.T) {
 }
 
 // A normal pull request link with a trailing part syncs exactly as before.
-func TestGitHubPullLinkWithTrailingPartSyncs(t *testing.T) {
-	calls, got := 0, ""
-	c := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls++
-		got = r.URL.String()
-		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(`{"title":"T","state":"open","pull_request":{}}`)), Header: make(http.Header)}, nil
-	})}
-	snap, err := (GitHub{Client: c}).Fetch(context.Background(), models.ExternalLink{URL: "https://github.com/acme/app/pull/12/files"})
-	if err != nil || calls != 1 || got != "https://api.github.com/repos/acme/app/issues/12" || snap.StatusText != "pull request · open" {
-		t.Fatalf("snap=%+v err=%v calls=%d url=%s", snap, err, calls, got)
+func TestGitHubSupportedLinksSync(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://github.com/acme/app/pull/12/files":                 "https://api.github.com/repos/acme/app/issues/12",
+		"https://github.com/acme/app/pull/12/commits":               "https://api.github.com/repos/acme/app/issues/12",
+		"https://github.com/acme/app/pull/12/checks/":               "https://api.github.com/repos/acme/app/issues/12",
+		"https://github.com/acme/app/pull/12?diff=split#discussion": "https://api.github.com/repos/acme/app/issues/12",
+		"https://github.com/acme/app/issues/7#issuecomment-1":       "https://api.github.com/repos/acme/app/issues/7",
+		"https://github.com/acme/app/issues/7/":                     "https://api.github.com/repos/acme/app/issues/7",
+	} {
+		calls, got := 0, ""
+		c := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			got = r.URL.String()
+			return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(`{"title":"T","state":"open"}`)), Header: make(http.Header)}, nil
+		})}
+		snap, err := (GitHub{Client: c}).Fetch(context.Background(), models.ExternalLink{URL: raw})
+		if err != nil || calls != 1 || got != want || snap.Title != "T" {
+			t.Errorf("%q: snap=%+v err=%v calls=%d url=%s", raw, snap, err, calls, got)
+		}
 	}
 }
