@@ -1,3 +1,21 @@
+{{/* GYST-185: one Off for every GYST alert on this device. Hooks are data- attributes, no ids, so the
+     partial can be rendered in a second section later without a repeated id. */}}
+{{define "settings.device-alerts"}}
+<div class="setting setting-wrap mt-16" data-device-alerts>
+  <div>
+    <b>Alerts on this device</b>
+    <p>Off stops every GYST alert on this device: prayer times and reminders. Your other devices keep theirs.</p>
+    <p class="meta">This also stops task reminders on this device.</p>
+    <p class="meta" role="status" data-device-alerts-status>Checking alerts on this device...</p>
+    <p class="meta" role="status" data-device-alerts-note hidden></p>
+  </div>
+  <div class="prayer-alert-actions">
+    <button class="btn sm danger" type="button" data-device-alerts-off hidden>Turn off on this device</button>
+    <button class="btn sm" type="button" data-device-alerts-on hidden>Turn on</button>
+  </div>
+</div>
+{{end}}
+
 {{define "content"}}
 <div class="page-head">
   <div>
@@ -45,6 +63,7 @@
     </div>
     <button class="btn" type="submit">Save prayer settings</button>
   </form>
+  {{template "settings.device-alerts" .}}
 </section>
 
 <section class="card mt-24 settings-card">

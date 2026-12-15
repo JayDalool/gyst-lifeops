@@ -48,21 +48,162 @@
 	  return Uint8Array.from(raw, function (character) { return character.charCodeAt(0); });
 	}
 
+	// Resolves {ok, endpoint}: GYST-185 needs the endpoint to confirm this browser's own subscription is the one the server stored.
 	function enableWebPush() {
-	  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return Promise.resolve(false);
+	  var failed = { ok: false, endpoint: null };
+	  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return Promise.resolve(failed);
 	  return navigator.serviceWorker.ready.then(function (registration) {
 		return fetch("/api/push/vapid-key", { headers: { Accept: "application/json" } }).then(function (response) {
 		  if (!response.ok) return null;
 		  return response.json();
 		}).then(function (config) {
-		  if (!config) return false;
+		  if (!config) return failed;
 		  return registration.pushManager.getSubscription().then(function (existing) {
 			return existing || registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(config.publicKey) });
 		  }).then(function (subscription) {
-			return fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subscription) });
-		  }).then(function (response) { return response.ok; });
+			return fetch("/api/push/subscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subscription) }).then(function (response) {
+			  return { ok: response.ok, endpoint: subscription.endpoint };
+			});
+		  });
 		});
-	  }).catch(function () { return false; });
+	  }).catch(function () { return failed; });
+	}
+
+	// GYST-185: one Off / On for every GYST alert on this device. The server already deletes a row by endpoint;
+	// this is the browser half. The marker holds only 'off' (GYST deleted its row) or 'pending' (an on() has not
+	// confirmed), never data, so a reload or a second tab cannot show a false On. Only on() writes or clears
+	// 'pending'; state() and off() clear only 'off'.
+	var DEVICE_KEY = "gyst-push-device";
+	var deviceAlerts = (function () {
+	  var TEXT = {
+		unsupported: "Alerts are not available in this browser.",
+		blocked: "Blocked in this browser's site settings. Allow notifications for GYST, then turn alerts on.",
+		off: "Alerts are off on this device.",
+		on: "On in this browser. If alerts stop arriving, turn this off and on again.",
+		notconfirmed: "Not confirmed. Reload to check."
+	  };
+	  function read() { try { return window.localStorage.getItem(DEVICE_KEY); } catch (e) { return null; } }
+	  function write(value) { try { window.localStorage.setItem(DEVICE_KEY, value); } catch (e) { /* storage unavailable: a partial Off or failed On is said once */ } }
+	  function clearIf(value) { try { if (window.localStorage.getItem(DEVICE_KEY) === value) window.localStorage.removeItem(DEVICE_KEY); } catch (e) { /* see write() */ } }
+	  function result(status, note) { return { status: status, text: TEXT[status], note: note || "" }; }
+	  function supported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+	  function subscription() {
+		return navigator.serviceWorker.ready.then(function (registration) { return registration.pushManager.getSubscription(); });
+	  }
+	  var STOPPED = "GYST stopped sending to this device. The browser kept an old subscription; it is removed next time you open GYST.";
+
+	  // passive: only look (storage events and re-renders), never unsubscribe or touch the marker.
+	  function state(passive) {
+		if (!supported()) return Promise.resolve(result("unsupported"));
+		if (Notification.permission === "denied") return Promise.resolve(result("blocked"));
+		return subscription().then(function (sub) {
+		  if (!sub) {
+			if (!passive) clearIf("off");
+			return result("off");
+		  }
+		  var marker = read();
+		  if (marker === "off" && !passive) {
+			// Re-read just before acting: another tab's on() may have written 'pending' since.
+			marker = read();
+			if (marker === "off") {
+			  return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
+				if (done) clearIf("off");
+				return result("off");
+			  }, function () { return result("off"); });
+			}
+		  }
+		  if (marker === "off") return result("off");
+		  if (marker === "pending") return result("notconfirmed");
+		  return result("on");
+		}).catch(function () { return result("notconfirmed"); });
+	  }
+
+	  function off() {
+		if (!supported()) return Promise.resolve(result("unsupported"));
+		return subscription().then(function (sub) {
+		  if (!sub) { clearIf("off"); return result("off"); }
+		  return fetch("/api/push/subscribe", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).then(function (response) {
+			if (response.status === 401) return result("on", "Sign in again; alerts are still on.");
+			if (!response.ok) return result("on", "Could not turn off; alerts are still on.");
+			// The row is gone: write 'off' before the browser step so a failed unsubscribe cannot show On.
+			write("off");
+			return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
+			  if (done) { clearIf("off"); return result("off"); }
+			  return result("off", STOPPED);
+			}, function () { return result("off", STOPPED); });
+		  }, function () { return result("on", "Could not turn off; alerts are still on."); });
+		}).catch(function () { return result("on", "Could not turn off; alerts are still on."); });
+	  }
+
+	  function on() {
+		if (!supported()) return Promise.resolve(result("unsupported"));
+		if (Notification.permission === "denied") return Promise.resolve(result("blocked"));
+		var asked = Notification.permission === "default" ? Notification.requestPermission() : Promise.resolve(Notification.permission);
+		return asked.then(function (permission) {
+		  if (permission === "denied") return result("blocked");
+		  if (permission !== "granted") return result("off");
+		  write("pending");
+		  return enableWebPush().then(function (pushed) {
+			if (!pushed.ok) {
+			  // 'off' here means another tab's Off landed during this on(): keep it, the next load unsubscribes.
+			  if (read() !== "off") write("pending");
+			  return result("notconfirmed", "Could not turn on; try again.");
+			}
+			return subscription().then(function (sub) {
+			  if (read() === "off") return result("notconfirmed", "Not confirmed: another tab changed alerts at the same time. Reload to check.");
+			  if (sub && sub.endpoint === pushed.endpoint) { clearIf("pending"); return result("on"); }
+			  write("pending");
+			  return result("notconfirmed");
+			});
+		  });
+		}).catch(function () {
+		  if (read() !== "off") write("pending");
+		  return result("notconfirmed", "Could not turn on; try again.");
+		});
+	  }
+	  return { state: state, on: on, off: off };
+	})();
+	window.GYSTDeviceAlerts = deviceAlerts;
+
+	// Today's sheet and the Settings rows both listen here, so one tap updates every row.
+	var deviceListeners = [];
+	var deviceBusy = false;
+	function publishDevice(result) { deviceListeners.forEach(function (listener) { listener(result); }); }
+	function refreshDevice(passive) { return deviceAlerts.state(passive).then(publishDevice); }
+
+	function initDeviceAlerts() {
+	  var rows = Array.prototype.slice.call(document.querySelectorAll("[data-device-alerts]"));
+	  rows.forEach(function (row) {
+		var status = row.querySelector("[data-device-alerts-status]");
+		var note = row.querySelector("[data-device-alerts-note]");
+		var offButton = row.querySelector("[data-device-alerts-off]");
+		var onButton = row.querySelector("[data-device-alerts-on]");
+		function act(run) {
+		  if (deviceBusy) return;
+		  deviceBusy = true;
+		  deviceListeners.forEach(function (listener) { listener(null); });
+		  run().then(function (result) { deviceBusy = false; publishDevice(result); });
+		}
+		if (offButton) offButton.addEventListener("click", function () { act(deviceAlerts.off); });
+		if (onButton) onButton.addEventListener("click", function () { act(deviceAlerts.on); });
+		deviceListeners.push(function (result) {
+		  if (!result) {
+			if (offButton) offButton.disabled = true;
+			if (onButton) onButton.disabled = true;
+			return;
+		  }
+		  if (status) status.textContent = result.text;
+		  if (note) { note.textContent = result.note; note.hidden = !result.note; }
+		  if (offButton) { offButton.hidden = result.status !== "on" && result.status !== "notconfirmed"; offButton.disabled = false; }
+		  if (onButton) { onButton.hidden = result.status !== "off" && result.status !== "notconfirmed"; onButton.disabled = false; }
+		});
+	  });
+	  if (!deviceListeners.length) return;
+	  refreshDevice(false);
+	  // Another tab changed the marker: re-render only, never unsubscribe or fetch from here.
+	  window.addEventListener("storage", function (event) {
+		if (event.key === DEVICE_KEY || event.key === null) refreshDevice(true);
+	  });
 	}
 
   /* Smooth curve through points (Catmull-Rom -> cubic beziers) */
@@ -264,22 +405,27 @@
 		  playAlert();
 		});
 	  }
+	  var soundOnly = false;
+	  // In-page sound and notifications follow this device's state: only On (or, after a tap, Blocked or
+	  // Unsupported, sound only) plays; Off stops them (GYST-185 c6).
+	  deviceListeners.push(function (result) {
+		if (!result) { enable.disabled = true; return; }
+		alertsEnabled = result.status === "on" || (soundOnly && (result.status === "blocked" || result.status === "unsupported"));
+		enable.disabled = result.status === "on";
+		enable.textContent = result.status === "on" ? "Prayer alerts enabled" : "Enable prayer alerts and Athan";
+		alertState.textContent = result.note || (result.status === "on" ? "Alerts are enabled, including closed-browser prayer notifications." : soundOnly && alertsEnabled ? "Sound is enabled while this page is open; browser notifications are unavailable." : result.text);
+	  });
 	  enable.addEventListener("click", function () {
 		playAlert();
 		if (audio && audio.getAttribute("src")) {
 		  audio.muted = true;
 		  audio.play().then(function () { audio.pause(); audio.currentTime = 0; audio.muted = false; }).catch(function () { audio.muted = false; });
 		}
-		var permission = "Notification" in window ? Notification.requestPermission() : Promise.resolve("unsupported");
-		permission.then(function (result) {
-		  alertsEnabled = true;
-		  var push = result === "granted" ? enableWebPush() : Promise.resolve(false);
-		  push.then(function (pushEnabled) {
-			alertState.textContent = result === "granted" ? (pushEnabled ? "Alerts are enabled, including closed-browser prayer notifications." : "Alerts and sound are enabled while this page is open.") : "Sound is enabled while this page is open; browser notifications are unavailable.";
-		  });
-		  enable.textContent = "Prayer alerts enabled";
-		  enable.disabled = true;
-		});
+		if (deviceBusy) return;
+		deviceBusy = true;
+		soundOnly = true;
+		publishDevice(null);
+		deviceAlerts.on().then(function (result) { deviceBusy = false; publishDevice(result); });
 	  });
 	  test.addEventListener("click", playAlert);
       function tick() {
@@ -468,6 +614,7 @@
     document.querySelectorAll("[data-map-v2]").forEach(function (m) { initMap(m); });
     initDayReload();
     initMisc();
+    initDeviceAlerts();
     initShellClearance();
     initCheckOff();
     initOfflineBanner();

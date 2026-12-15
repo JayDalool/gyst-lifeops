@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -175,5 +176,34 @@ func TestPrayerSettingsCrossSitePostIsRejected(t *testing.T) {
 				t.Fatalf("cross-site POST saved latitude %q", stored)
 			}
 		})
+	}
+}
+
+// GYST-185: the Off control lives in Settings > Prayer times. The partial must
+// sit inside section#prayer, carry the agreed copy, and add no repeated id.
+func TestSettingsPrayerSectionHasDeviceAlertsControl(t *testing.T) {
+	h := authHandler(t)
+	page := getSettings(t, h, signIn(t, h))
+
+	start := strings.Index(page, `id="prayer"`)
+	if start < 0 {
+		t.Fatal("no section#prayer on /settings")
+	}
+	end := strings.Index(page[start:], "</section>")
+	section := page[start : start+end]
+	if !strings.Contains(section, "data-device-alerts") {
+		t.Fatal("data-device-alerts is not inside section#prayer")
+	}
+	for _, want := range []string{"Alerts on this device", "every GYST alert on this device", "Your other devices keep theirs.", "This also stops task reminders on this device.", "data-device-alerts-off"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("prayer section lacks %q", want)
+		}
+	}
+	seen := map[string]bool{}
+	for _, match := range regexp.MustCompile(`\sid="([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		if seen[match[1]] {
+			t.Errorf("id %q appears more than once on /settings", match[1])
+		}
+		seen[match[1]] = true
 	}
 }

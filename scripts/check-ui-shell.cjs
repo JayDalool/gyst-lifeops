@@ -765,6 +765,198 @@ function dayReloadChecks() {
     assert.equal(p.resume('2026-11-02T07:00:00Z'), 1, 'fallback did not reload on the browser\'s next day');
   }
 }
+
+// GYST-185: Off / On for every GYST alert on this device. Tabs are separate contexts that share one
+// localStorage and one pushManager, like two tabs of a browser. Endpoints are fictional (push.example).
+async function deviceAlertChecks() {
+  const code = fs.readFileSync('web/static/js/app.js', 'utf8');
+  const flush = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
+  function el() {
+    return {hidden: false, disabled: false, textContent: '', dataset: {}, listeners: {}, children: {},
+      addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }, fire(t, ev) { (this.listeners[t] || []).forEach(f => f(ev || {})); },
+      querySelector(sel) { return this.children[sel] || null; }};
+  }
+  function row() {
+    const r = el();
+    r.children['[data-device-alerts-status]'] = el(); r.children['[data-device-alerts-note]'] = el();
+    r.children['[data-device-alerts-off]'] = el(); r.children['[data-device-alerts-on]'] = el();
+    return r;
+  }
+  const status = r => r.children['[data-device-alerts-status]'].textContent;
+  const note = r => r.children['[data-device-alerts-note]'].textContent;
+  const offBtn = r => r.children['[data-device-alerts-off]'];
+  const onBtn = r => r.children['[data-device-alerts-on]'];
+  function world(opts = {}) {
+    const w = {sub: null, calls: [], marker: undefined, permission: opts.permission || 'granted', unsubscribeResult: true, unsubscribeCount: 0,
+      deleteReply: () => ({ok: true, status: 204}), postReply: () => ({ok: true, status: 201}), vapidOk: true, requestCount: 0, holdPost: null, storageThrows: !!opts.storageThrows, tabs: []};
+    w.store = {
+      getItem(k) { if (w.storageThrows) throw new Error('storage unavailable'); return w.marker === undefined || k !== 'gyst-push-device' ? null : w.marker; },
+      setItem(k, v) { if (w.storageThrows) throw new Error('storage unavailable'); w.marker = String(v); },
+      removeItem(k) { if (w.storageThrows) throw new Error('storage unavailable'); w.marker = undefined; },
+    };
+    w.mkSub = endpoint => ({endpoint, toJSON() { return {endpoint, keys: {p256dh: 'k', auth: 'a'}}; },
+      unsubscribe: async () => { w.unsubscribeCount++; if (w.unsubscribeResult === 'throw') throw new Error('x'); if (w.unsubscribeResult) w.sub = null; return w.unsubscribeResult; }});
+    w.pushManager = {getSubscription: async () => w.sub, subscribe: async () => { w.sub = w.mkSub('https://push.example/device-a'); return w.sub; }};
+    w.fetch = async (url, init = {}) => {
+      const method = init.method || 'GET'; w.calls.push([method, url, init.body]);
+      if (url === '/api/push/vapid-key') return w.vapidOk ? {ok: true, status: 200, json: async () => ({publicKey: 'AAAA'})} : {ok: false, status: 404};
+      if (method === 'DELETE') { const r = w.deleteReply(); if (r === 'throw') throw new Error('network'); return r; }
+      if (method === 'POST') { if (w.holdPost) await w.holdPost; const r = w.postReply(); if (r === 'throw') throw new Error('network'); return r; }
+      throw new Error('unexpected ' + method + ' ' + url);
+    };
+    w.tab = (rowCount = 1, today = null) => {
+      const rows = Array.from({length: rowCount}, row), winEvents = {};
+      const notifications = [];
+      function Notification() { notifications.push([...arguments]); }
+      Object.defineProperty(Notification, 'permission', {get: () => w.permission});
+      Notification.requestPermission = async () => { w.requestCount++; w.permission = 'granted'; return 'granted'; };
+      const sandbox = {
+        document: {readyState: 'complete', visibilityState: 'visible', querySelector: sel => sel === '[data-prayer-audio]' && today ? today.audio : null, querySelectorAll: sel => sel === '[data-device-alerts]' ? rows : sel === '[data-next-prayer]' && today ? [today.hero] : sel === '[data-prayer-at]' && today ? [today.item] : [], addEventListener() {}},
+        navigator: {serviceWorker: {ready: Promise.resolve({pushManager: w.pushManager})}, onLine: true},
+        PushManager: function () {}, Notification, localStorage: w.store, fetch: w.fetch, JSON, Promise, Date, URL, Uint8Array, atob, setTimeout, clearTimeout, setInterval() {}, clearInterval() {},
+        history: {state: null, replaceState() {}}, location: {href: 'https://gyst.test/settings', reload() {}},
+        addEventListener: (n, f) => { winEvents[n] = f; },
+      };
+      sandbox.window = sandbox; sandbox.sessionStorage = {getItem: () => null, setItem() {}};
+      if (today) { sandbox.Date = today.Date; sandbox.setInterval = (f) => { today.tick = f; }; }
+      // window.localStorage must be the shared store; a throwing store has to be survivable at init.
+      vm.runInNewContext(code, sandbox);
+      const tab = {rows, notifications, sandbox, winEvents, api: sandbox.GYSTDeviceAlerts, storage: () => winEvents.storage({key: 'gyst-push-device'})};
+      w.tabs.push(tab);
+      return tab;
+    };
+    return w;
+  }
+  const deletes = w => w.calls.filter(c => c[0] === 'DELETE');
+
+  // c1: one DELETE with this browser's endpoint only; the server row goes first, then the browser unsubscribes.
+  let w = world(); w.sub = w.mkSub('https://push.example/device-a');
+  let t = w.tab(); await flush();
+  assert.equal(status(t.rows[0]), 'On in this browser. If alerts stop arriving, turn this off and on again.', 'subscription and no marker shows On');
+  offBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(deletes(w).length, 1, 'off sends exactly one DELETE');
+  assert.equal(deletes(w)[0][1], '/api/push/subscribe'); assert.equal(deletes(w)[0][2], JSON.stringify({endpoint: 'https://push.example/device-a'}));
+  assert.equal(w.unsubscribeCount, 1); assert.equal(w.marker, undefined, 'a clean Off leaves no marker');
+  assert.match(status(t.rows[0]), /off on this device/);
+
+  // c2: a refused or failed DELETE leaves alerts On and changes nothing.
+  for (const [label, reply] of [['500', () => ({ok: false, status: 500})], ['network', () => 'throw']]) {
+    w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.deleteReply = reply; t = w.tab(); await flush();
+    offBtn(t.rows[0]).fire('click'); await flush();
+    assert.equal(w.unsubscribeCount, 0, label + ': no unsubscribe'); assert.equal(w.marker, undefined, label + ': no marker');
+    assert.equal(note(t.rows[0]), 'Could not turn off; alerts are still on.'); assert.equal(offBtn(t.rows[0]).hidden, false, label + ': still On, Off offered');
+  }
+  // c4: signed out (401) never shows Off.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.deleteReply = () => ({ok: false, status: 401}); t = w.tab(); await flush();
+  offBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(note(t.rows[0]), 'Sign in again; alerts are still on.'); assert.equal(w.unsubscribeCount, 0); assert.equal(w.marker, undefined);
+  assert.equal(offBtn(t.rows[0]).hidden, false);
+
+  // c2 partial Off: the row is gone but the browser kept its subscription. 'off' survives, a reload unsubscribes.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.unsubscribeResult = false; t = w.tab(); await flush();
+  offBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(w.marker, 'off'); assert.match(note(t.rows[0]), /GYST stopped sending to this device/); assert.match(status(t.rows[0]), /off on this device/);
+  w.unsubscribeResult = true; const before = w.unsubscribeCount;
+  t = w.tab(); await flush();
+  assert.equal(w.unsubscribeCount, before + 1, 'reload after a partial Off unsubscribes again'); assert.equal(w.marker, undefined); assert.match(status(t.rows[0]), /off on this device/);
+  // A throwing unsubscribe is the same partial Off.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.unsubscribeResult = 'throw'; t = w.tab(); await flush();
+  offBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(w.marker, 'off'); assert.match(status(t.rows[0]), /off on this device/);
+
+  // c3: permission already granted, no subscription: on() subscribes and POSTs, never asks again, clears the marker.
+  w = world(); w.marker = 'off'; t = w.tab(); await flush();
+  assert.equal(w.marker, undefined, 'no subscription: a stale off is cleared'); assert.equal(onBtn(t.rows[0]).hidden, false);
+  onBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(w.requestCount, 0, 'never requestPermission when already granted');
+  assert.equal(w.calls.filter(c => c[0] === 'POST').length, 1); assert.equal(w.marker, undefined); assert.match(status(t.rows[0]), /^On in this browser/);
+  // On after a partial Off: the kept subscription is reused.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = 'off'; w.unsubscribeResult = false;
+  t = w.tab(); await flush(); // load tries to unsubscribe, fails, stays off
+  onBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(w.marker, undefined); assert.match(status(t.rows[0]), /^On in this browser/);
+  // G3 and reload: a POST that fails is Not confirmed, 'pending' stays, a reload never shows On and never unsubscribes.
+  w = world(); w.postReply = () => ({ok: false, status: 500}); t = w.tab(); await flush();
+  onBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(w.marker, 'pending'); assert.equal(note(t.rows[0]), 'Could not turn on; try again.'); assert.match(status(t.rows[0]), /^Not confirmed/);
+  t = w.tab(); await flush(); const subs = w.unsubscribeCount;
+  assert.match(status(t.rows[0]), /^Not confirmed/); assert.equal(w.unsubscribeCount, subs); assert.equal(w.marker, 'pending');
+  // vapid key 404: nothing subscribes, Not confirmed.
+  w = world(); w.vapidOk = false; t = w.tab(); await flush(); onBtn(t.rows[0]).fire('click'); await flush();
+  assert.match(status(t.rows[0]), /^Not confirmed/); assert.equal(w.sub, null);
+  // default permission asks once.
+  w = world({permission: 'default'}); t = w.tab(); await flush(); onBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(w.requestCount, 1); assert.match(status(t.rows[0]), /^On in this browser/);
+  // denied: Blocked, no buttons.
+  w = world({permission: 'denied'}); t = w.tab(); await flush();
+  assert.match(status(t.rows[0]), /Blocked/); assert.equal(offBtn(t.rows[0]).hidden, true); assert.equal(onBtn(t.rows[0]).hidden, true);
+
+  // G1: only on() clears 'pending'. Tab B loads and re-renders while A's on() is mid-flight.
+  w = world(); let release; w.holdPost = new Promise(r => { release = r; });
+  const A = w.tab(); await flush(); onBtn(A.rows[0]).fire('click'); await flush();
+  assert.equal(w.marker, 'pending');
+  const B = w.tab(); await flush(); B.storage(); await flush();
+  assert.match(status(B.rows[0]), /^Not confirmed/); assert.equal(w.unsubscribeCount, 0, 'B never unsubscribes under A\'s pending'); assert.equal(deletes(w).length, 0);
+  release(); await flush();
+  assert.match(status(A.rows[0]), /^On in this browser/); assert.equal(w.marker, undefined, 'A clears its own pending');
+  B.storage(); await flush(); assert.match(status(B.rows[0]), /^On in this browser/, 'B re-renders On from the marker, no side effects');
+
+  // G4: A's on() POST is held, B turns Off. A must not claim On; the 'off' marker stays, the next load removes the browser subscription.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = undefined;
+  w.holdPost = new Promise(r => { release = r; });
+  const A4 = w.tab(); await flush(); w.unsubscribeResult = 'throw';
+  const B4 = w.tab(); await flush();
+  onBtn(A4.rows[0]).hidden = false; A4.api.on(); await flush();
+  assert.equal(w.marker, 'pending');
+  offBtn(B4.rows[0]).fire('click'); await flush();
+  assert.equal(w.marker, 'off', 'B wrote off at the 204'); assert.match(status(B4.rows[0]), /off on this device/);
+  w.holdPost = null; release(); await flush();
+  assert.equal(w.marker, 'off', 'A keeps off'); 
+  w.unsubscribeResult = true; const u4 = w.unsubscribeCount;
+  const C4 = w.tab(); await flush();
+  assert.equal(w.unsubscribeCount, u4 + 1, 'fresh load unsubscribes'); assert.equal(w.marker, undefined); assert.match(status(C4.rows[0]), /off on this device/);
+
+  // Two rows stay in sync, a failed DELETE shows the same text on both.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); t = w.tab(2); await flush();
+  w.deleteReply = () => ({ok: false, status: 500}); offBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(note(t.rows[0]), note(t.rows[1])); assert.equal(offBtn(t.rows[1]).disabled, false);
+  w.deleteReply = () => ({ok: true, status: 204}); offBtn(t.rows[1]).fire('click'); await flush();
+  assert.match(status(t.rows[0]), /off on this device/); assert.match(status(t.rows[1]), /off on this device/); assert.equal(onBtn(t.rows[0]).hidden, false);
+  onBtn(t.rows[0]).fire('click'); await flush();
+  assert.match(status(t.rows[1]), /^On in this browser/);
+
+  // Storage that throws: Off and On finish and init does not throw.
+  w = world({storageThrows: true}); w.sub = w.mkSub('https://push.example/device-a'); t = w.tab(); await flush();
+  offBtn(t.rows[0]).fire('click'); await flush(); assert.match(status(t.rows[0]), /off on this device/);
+  onBtn(t.rows[0]).fire('click'); await flush(); assert.match(status(t.rows[0]), /^On in this browser/);
+
+
+  // c6: with the device Off nothing plays or notifies at a prayer instant; after on() it does; an 'off' storage event stops it.
+  function todayParts() {
+    const clock = {now: Date.parse('2027-03-01T12:00:00Z') - 5000};
+    class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(clock.now); } static now() { return clock.now; } }
+    const hero = el(), item = el(), audio = el(); let plays = 0;
+    item.dataset = {prayerAt: '2027-03-01T12:00:00Z', prayerName: 'Dhuhr'};
+    hero.dataset.nextPrayer = '2027-03-01T12:00:00Z';
+    hero.children = {'[data-prayer-countdown]': el(), '[data-prayer-enable]': el(), '[data-prayer-test]': el(), '[data-prayer-alert-state]': el()};
+    audio.getAttribute = () => 'athan.mp3'; audio.play = () => { plays++; return Promise.resolve(); }; audio.pause = () => {};
+    return {clock, Date: FakeDate, hero, item, audio, plays: () => plays, tick: null};
+  }
+  async function atInstant(today) { today.clock.now = Date.parse('2027-03-01T12:00:00Z') + 200; today.tick(); await flush(); }
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = 'off'; w.unsubscribeResult = false;
+  let td = todayParts(); t = w.tab(1, td); await flush();
+  assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /off on this device/);
+  await atInstant(td); assert.equal(td.plays(), 0, 'Off: no sound'); assert.equal(t.notifications.length, 0, 'Off: no notification');
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); td = todayParts(); t = w.tab(1, td); await flush();
+  assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /^Alerts are enabled/);
+  w.marker = 'off'; t.storage(); await flush();
+  await atInstant(td); assert.equal(td.plays(), 0, 'an off storage event stops the sound'); assert.equal(t.notifications.length, 0);
+  w = world(); td = todayParts(); t = w.tab(1, td); await flush(); td.hero.children['[data-prayer-enable]'].fire('click'); await flush();
+  const p0 = td.plays(); await atInstant(td); assert.ok(td.plays() > p0, 'after on() it plays at the prayer instant'); assert.equal(t.notifications.length, 1);
+
+  // Regression: no device-alerts rows and no next-prayer hero: init still wires everything else and adds no listener.
+  w = world(); t = w.tab(0); await flush(); assert.equal(t.winEvents.storage, undefined);
+}
 // GYST-188 (a4, Jay's answer 30): the offline page is a plain page with Try again, built while the network is down, so it
 // carries its own style and icon and nothing that runs or loads: no script, no src, no outside reference, one empty href.
 function offlinePage(html) {
@@ -832,4 +1024,4 @@ function signinChecks() {
   assert.deepEqual([Object.keys(none.formEvents), Object.keys(none.winEvents)], [[], []], 'no button: no listeners');
   masked(none);
 }
-(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter and day reload passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();await deviceAlertChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter, day reload and device alerts passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
