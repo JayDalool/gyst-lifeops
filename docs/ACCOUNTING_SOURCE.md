@@ -6,7 +6,7 @@ Ticket GYST-205 (Issue #332). Docs only: no code, no migration, no connection to
 
 - Written from code and public documentation only. Nothing was read from either app's data, and no login was used.
 - MyFamilyExpenses (MFE) code checked at commit `ccbbd9e` (commit date 2026-11-23); note checked 2026-12-13.
-- The MFE files below were read with `git show ccbbd9e:<path>`. The line numbers and the Odoo documentation links were not all re-checked for this note.
+- The MFE files below were read with `git show ccbbd9e:<path>`; the line numbers were checked against that commit. The Odoo documentation links were not re-checked.
 
 ## Decision
 
@@ -15,8 +15,8 @@ Answer 411: "Family expenses: MyFamilyExpenses; business books (Odoo) later, aft
 ## MyFamilyExpenses
 
 - Data held: per-receipt expenses, categories, workspaces (households) with member roles, and an audit log. Models: `Membership`, `Category`, `Expense`, `AuditLog` in `prisma/schema.prisma` (lines 102, 166, 184, 244 at `ccbbd9e`); roles in the `HouseholdRole` enum (line 18).
-- Export or API: two report export routes, `app/api/reports/export/route.ts` and `app/api/reports/[householdId]/export/route.ts`, both call `downloadReport` in `lib/reporting/report-download.ts`. Formats: PDF, CSV, XLSX, and ZIP (the ZIP holds every receipt file, built in `lib/reporting/export-package.ts`). The format is chosen with a `format` query value (`report-download.ts` lines 89-96).
-- Access model: the caller must be signed in (401 otherwise) and a member of the workspace (404 otherwise). `canViewReports` (`lib/auth/permissions.ts` line 39) gates the export (`report-download.ts` line 81, 403 otherwise). The Accountant role is read and export only (`permissions.ts` lines 4-6). Each export writes an audit entry, action `reports.export` (`report-download.ts` line 122).
+- Export or API: two report export routes, `app/api/reports/export/route.ts` and `app/api/reports/[householdId]/export/route.ts`, both call `downloadReport` in `lib/reporting/report-download.ts`. Formats: PDF, CSV, XLSX, and ZIP (`EXPORTS` and format check at `report-download.ts` lines 21-38 and 88-99). The ZIP holds the receipt files that are available for the filtered report, not every receipt: an expense whose file cannot be read stays in the index, marked missing, and is listed in the README (`planAccountantPackage`, `lib/reporting/export-package.ts` lines 67-90 and 115-119). The format is chosen with a `format` query value.
+- Access model: the caller must be signed in and a member of the workspace. Without a workspace ID in the route, a missing session or membership gives 401; with one, a failed membership lookup gives 404 (`report-download.ts` lines 56-86). `canViewReports` (`lib/auth/permissions.ts` line 39) gates the export (`report-download.ts` line 81, 403 otherwise). The Accountant role is read and export only (`permissions.ts` lines 4-6 and 24-29). Both export paths attempt to log `reports.export` (`report-download.ts` lines 118-124, 137 and 164). The log write catches its own failure and returns false (`lib/audit.ts` lines 15-39), and the export callers ignore that result, so a failed log write does not stop the export.
 
 ## The accountant
 
@@ -46,6 +46,6 @@ Later, a risky ticket syncs an allow-listed set of fields into GYST's SQLite. Th
 
 ## What the later ticket must do
 
-1. Check the routes that may write, not read here, for the Accountant role first: `POST app/api/expenses/category-suggestion/route.ts`, `DELETE app/api/household/invites/[id]/route.ts`, and `POST app/api/households/route.ts` (line 37). The later ticket must list the rest of the routes it checks. `app/api/reports/summary/route.ts` is a GET already gated by `canViewReports`, so it is not one of these.
+1. Complete a role-access review of the remaining MFE routes for the Accountant role, and list which routes it covers. This note covers only the two export routes.
 2. Decide the field allow-list.
 3. Odoo gets its own ticket, after its own check.
