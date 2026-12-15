@@ -55,6 +55,12 @@
 .gyst-list > li + li { border-top: 1px solid var(--gyst-border); }
 .gyst-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 12px 16px; color: var(--gyst-text); text-decoration: none; }
 a.gyst-row:hover { background: var(--gyst-blue-soft); }
+/* GYST-232: the list clips overflow and has rounded corners, so the default outside ring was cut off
+   on edge rows. Draw it inside the row; the first and last row take the list's inner radius only while
+   focused, so rest and hover look as before. /goals is outside .gyst-scope, so colour and width are set here too. */
+.gyst-list > li > a.gyst-row:focus-visible { outline: 2px solid var(--gyst-blue); outline-offset: -2px; }
+.gyst-list > li:first-child > a.gyst-row:focus-visible { border-top-left-radius: calc(var(--gyst-radius-md) - 1px); border-top-right-radius: calc(var(--gyst-radius-md) - 1px); }
+.gyst-list > li:last-child > a.gyst-row:focus-visible { border-bottom-left-radius: calc(var(--gyst-radius-md) - 1px); border-bottom-right-radius: calc(var(--gyst-radius-md) - 1px); }
 .gyst-row-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .gyst-row-copy > span { display: block; }
 .gyst-row-meta { font-size: .875rem; color: var(--gyst-text-secondary); }
