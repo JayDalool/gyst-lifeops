@@ -79,7 +79,8 @@ func New(cfg Config) (*App, error) {
 	spendClock.Loc = location
 	spendLedger := spendmeter.NewLedger(database, spendClock)
 	if err := spendLedger.ExpireStale(context.Background()); err != nil {
-		log.Printf("spend ledger: expire stale reservations at startup failed: %v", err)
+		// Fixed text only: the driver error can name tables and files.
+		log.Printf("spend ledger: expire stale reservations at startup failed")
 	}
 	spendMeter := &spendmeter.Meter{Ledger: spendLedger}
 

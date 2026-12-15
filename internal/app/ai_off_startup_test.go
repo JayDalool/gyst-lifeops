@@ -2,12 +2,14 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -61,6 +63,43 @@ func TestAppStartsWhateverTheSpendLedgerHolds(t *testing.T) {
 			exec(t, database, `CREATE TABLE ai_spend_ledger (id INTEGER)`)
 			return func() {}
 		}},
+		// Rows that the table's own checks would refuse: dates that do not parse,
+		// a state that does not exist, an amount that is text. Startup only
+		// expires stale reservations and must not stop on them.
+		{"ledger rows damaged", func(t *testing.T, path string) func() {
+			database, err := db.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+			exec(t, database, `DROP TABLE ai_spend_ledger`)
+			exec(t, database, `CREATE TABLE ai_spend_ledger (id INTEGER PRIMARY KEY, agent TEXT, task TEXT, provider TEXT, model TEXT, class TEXT, state TEXT, reserved_micro, settled_micro, created_at TEXT, settled_at TEXT, effective_at TEXT)`)
+			exec(t, database, `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, created_at) VALUES ('a','t','x','m','normal','reserved','lots','not a date')`)
+			exec(t, database, `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, created_at) VALUES ('a','t','x','m','normal','weird',NULL,NULL)`)
+			return func() {}
+		}},
+		// Another writer holds the database for a moment, as a reservation does.
+		// Startup waits for it, then goes on.
+		{"ledger locked for a moment", func(t *testing.T, path string) func() {
+			database, err := db.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, err := database.Conn(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				conn.ExecContext(context.Background(), "ROLLBACK")
+				conn.Close()
+				database.Close()
+			}()
+			return func() {}
+		}},
 	}
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
@@ -87,8 +126,14 @@ func TestAppStartsWhateverTheSpendLedgerHolds(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET /healthz = %d, want 200", rec.Code)
 			}
-			if sc.name != "ledger above 30 USD" && !strings.Contains(logs.String(), "spend ledger: expire stale reservations at startup failed") {
+			if (sc.name == "ledger table missing" || sc.name == "ledger table damaged") && !strings.Contains(logs.String(), "spend ledger: expire stale reservations at startup failed") {
 				t.Fatalf("startup expiry failure was not logged: %s", logs.String())
+			}
+			// The log line is fixed text: no driver error, table or column name.
+			for _, leak := range []string{"no such table", "no such column", "ai_spend_ledger", "SQL logic"} {
+				if strings.Contains(logs.String(), leak) {
+					t.Fatalf("the log shows %q: %s", leak, logs.String())
+				}
 			}
 			if strings.Contains(logs.String(), "claude") || strings.Contains(logs.String(), "api_key") {
 				t.Fatalf("log names provider detail: %s", logs.String())
