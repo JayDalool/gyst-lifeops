@@ -81,6 +81,8 @@ func TestFoodCategorySpotChecks(t *testing.T) {
 		"fdc:Finfish and Shellfish Products":        CategoryFish,
 		"cnf:19":                                    CategorySweet,
 		"fndds:Yogurt, Greek":                       CategoryDairy,
+		"fndds:Baby food: fruit":                    CategoryOther, // baby foods are other, not fruit
+		"fndds:Baby food: vegetables":               CategoryOther,
 		"fndds:Pizza":                               CategoryOther,
 		"fdc:Fruits and Fruit Juices":               CategoryFruit,
 		"fndds:Apple juice":                         CategoryDrink, // WWEIA juice rows are drinks
