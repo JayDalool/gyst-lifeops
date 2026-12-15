@@ -789,19 +789,22 @@ async function deviceAlertChecks() {
   function world(opts = {}) {
     const w = {sub: null, calls: [], marker: undefined, permission: opts.permission || 'granted', unsubscribeResult: true, unsubscribeCount: 0,
       deleteReply: () => ({ok: true, status: 204}), postReply: () => ({ok: true, status: 201}), vapidOk: true, requestCount: 0, holdPost: null, storageThrows: !!opts.storageThrows, tabs: []};
+    w.items = {}; w.hooks = [];
+    Object.defineProperty(w, 'marker', {get: () => w.items['gyst-push-device'], set: v => { if (v === undefined) delete w.items['gyst-push-device']; else w.items['gyst-push-device'] = String(v); }});
     w.store = {
-      getItem(k) { if (w.storageThrows) throw new Error('storage unavailable'); return w.marker === undefined || k !== 'gyst-push-device' ? null : w.marker; },
-      setItem(k, v) { if (w.storageThrows) throw new Error('storage unavailable'); w.marker = String(v); },
-      removeItem(k) { if (w.storageThrows) throw new Error('storage unavailable'); w.marker = undefined; },
+      getItem(k) { if (w.storageThrows) throw new Error('storage unavailable'); const v = w.items[k] === undefined ? null : w.items[k]; if (k === 'gyst-push-device' && v === 'off' && w.hooks.length) w.hooks.shift()(); return v; },
+      setItem(k, v) { if (w.storageThrows) throw new Error('storage unavailable'); w.items[k] = String(v); },
+      removeItem(k) { if (w.storageThrows) throw new Error('storage unavailable'); delete w.items[k]; },
     };
+    w.rows = new Set(); // the server's push_subscriptions, by endpoint
     w.mkSub = endpoint => ({endpoint, toJSON() { return {endpoint, keys: {p256dh: 'k', auth: 'a'}}; },
       unsubscribe: async () => { w.unsubscribeCount++; if (w.unsubscribeResult === 'throw') throw new Error('x'); if (w.unsubscribeResult) w.sub = null; return w.unsubscribeResult; }});
-    w.pushManager = {getSubscription: async () => w.sub, subscribe: async () => { w.sub = w.mkSub('https://push.example/device-a'); return w.sub; }};
+    w.pushManager = {getSubscription: async () => w.sub, subscribe: async () => { if (w.holdSubscribe) { await w.holdSubscribe; if (w.subscribeFails) throw new Error('subscribe failed'); } w.sub = w.mkSub('https://push.example/device-a'); return w.sub; }};
     w.fetch = async (url, init = {}) => {
       const method = init.method || 'GET'; w.calls.push([method, url, init.body]);
       if (url === '/api/push/vapid-key') return w.vapidOk ? {ok: true, status: 200, json: async () => ({publicKey: 'AAAA'})} : {ok: false, status: 404};
-      if (method === 'DELETE') { const r = w.deleteReply(); if (r === 'throw') throw new Error('network'); return r; }
-      if (method === 'POST') { if (w.holdPost) await w.holdPost; const r = w.postReply(); if (r === 'throw') throw new Error('network'); return r; }
+      if (method === 'DELETE') { const r = w.deleteReply(); if (r === 'throw') throw new Error('network'); if (r.ok) w.rows.delete(JSON.parse(init.body).endpoint); return r; }
+      if (method === 'POST') { if (w.holdPost) await w.holdPost; const r = w.postReply(); if (r === 'throw') throw new Error('network'); if (r.ok) w.rows.add(JSON.parse(init.body).endpoint); return r; }
       throw new Error('unexpected ' + method + ' ' + url);
     };
     w.tab = (rowCount = 1, today = null) => {
@@ -813,10 +816,11 @@ async function deviceAlertChecks() {
       const sandbox = {
         document: {readyState: 'complete', visibilityState: 'visible', querySelector: sel => sel === '[data-prayer-audio]' && today ? today.audio : null, querySelectorAll: sel => sel === '[data-device-alerts]' ? rows : sel === '[data-next-prayer]' && today ? [today.hero] : sel === '[data-prayer-at]' && today ? [today.item] : [], addEventListener() {}},
         navigator: {serviceWorker: {ready: Promise.resolve({pushManager: w.pushManager})}, onLine: true},
-        PushManager: function () {}, Notification, localStorage: w.store, fetch: w.fetch, JSON, Promise, Date, URL, Uint8Array, atob, setTimeout, clearTimeout, setInterval() {}, clearInterval() {},
+        PushManager: (today && today.noPush) ? undefined : function () {}, Notification, localStorage: w.store, fetch: w.fetch, JSON, Promise, Date, URL, Uint8Array, atob, setTimeout, clearTimeout, setInterval() {}, clearInterval() {},
         history: {state: null, replaceState() {}}, location: {href: 'https://gyst.test/settings', reload() {}},
         addEventListener: (n, f) => { winEvents[n] = f; },
       };
+      if (sandbox.PushManager === undefined) delete sandbox.PushManager;
       sandbox.window = sandbox; sandbox.sessionStorage = {getItem: () => null, setItem() {}};
       if (today) { sandbox.Date = today.Date; sandbox.setInterval = (f) => { today.tick = f; }; }
       // window.localStorage must be the shared store; a throwing store has to be survivable at init.
@@ -901,20 +905,60 @@ async function deviceAlertChecks() {
   assert.match(status(A.rows[0]), /^On in this browser/); assert.equal(w.marker, undefined, 'A clears its own pending');
   B.storage(); await flush(); assert.match(status(B.rows[0]), /^On in this browser/, 'B re-renders On from the marker, no side effects');
 
-  // G4: A's on() POST is held, B turns Off. A must not claim On; the 'off' marker stays, the next load removes the browser subscription.
-  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = undefined;
-  w.holdPost = new Promise(r => { release = r; });
-  const A4 = w.tab(); await flush(); w.unsubscribeResult = 'throw';
-  const B4 = w.tab(); await flush();
-  onBtn(A4.rows[0]).hidden = false; A4.api.on(); await flush();
+  // c2 / G4 (review round 1): A turns On while B turns Off. The lock refuses B, so delivery never goes live under an Off.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.holdPost = new Promise(r => { release = r; });
+  const A4 = w.tab(); await flush(); const B4 = w.tab(); await flush();
+  w.marker = undefined; onBtn(A4.rows[0]).fire('click'); await flush();
   assert.equal(w.marker, 'pending');
   offBtn(B4.rows[0]).fire('click'); await flush();
-  assert.equal(w.marker, 'off', 'B wrote off at the 204'); assert.match(status(B4.rows[0]), /off on this device/);
+  assert.equal(deletes(w).length, 0, 'B is refused while A is mid-action'); assert.match(status(B4.rows[0]), /^Not confirmed/); assert.match(note(B4.rows[0]), /Another tab is changing alerts/);
   w.holdPost = null; release(); await flush();
-  assert.equal(w.marker, 'off', 'A keeps off'); 
-  w.unsubscribeResult = true; const u4 = w.unsubscribeCount;
-  const C4 = w.tab(); await flush();
-  assert.equal(w.unsubscribeCount, u4 + 1, 'fresh load unsubscribes'); assert.equal(w.marker, undefined); assert.match(status(C4.rows[0]), /off on this device/);
+  assert.match(status(A4.rows[0]), /^On in this browser/); assert.ok(w.rows.has('https://push.example/device-a'));
+  B4.storage(); await flush(); assert.match(status(B4.rows[0]), /^On in this browser/, 'B follows the final state');
+  offBtn(B4.rows[0]).fire('click'); await flush();
+  assert.equal(w.rows.size, 0, 'B can turn Off once A is done'); assert.equal(w.sub, null);
+
+  // Reconcile when the lock was bypassed (no storage lock, or a race): A's POST lands after B's DELETE and 'off'.
+  // A deletes the row it re-created and drops the subscription; failing either, it says Not confirmed, never On, and a reload never says Off.
+  for (const [label, unsub] of [['cleanup works', true], ['unsubscribe fails', false]]) {
+    w = world(); w.holdPost = new Promise(r => { release = r; }); const A5 = w.tab(); await flush();
+    onBtn(A5.rows[0]).fire('click'); await flush();
+    delete w.items['gyst-push-lock']; w.marker = 'off'; w.unsubscribeResult = unsub; w.holdPost = null; release(); await flush();
+    if (unsub) { assert.equal(w.rows.size, 0, label + ': row removed'); assert.equal(w.sub, null); assert.match(status(A5.rows[0]), /off on this device/); assert.equal(w.marker, undefined); }
+    else {
+      assert.equal(w.rows.size, 0, label + ': row removed'); assert.match(status(A5.rows[0]), /^Not confirmed/); assert.equal(w.marker, 'off');
+      const again = w.tab(); await flush(); assert.match(status(again.rows[0]), /^Not confirmed/, 'reload with failed cleanup is never Off'); assert.match(note(again.rows[0]), /could not remove/);
+    }
+  }
+  // Cleanup DELETE fails too: Not confirmed with the warning kept.
+  w = world(); w.holdPost = new Promise(r => { release = r; }); const A6 = w.tab(); await flush();
+  onBtn(A6.rows[0]).fire('click'); await flush();
+  delete w.items['gyst-push-lock']; w.marker = 'off'; w.deleteReply = () => ({ok: false, status: 500}); w.holdPost = null; release(); await flush();
+  assert.match(status(A6.rows[0]), /^Not confirmed/); assert.match(note(A6.rows[0]), /may still arrive/); assert.equal(w.marker, 'off');
+
+  // c4: a failed DELETE keeps an uncertain state uncertain. A turn-on whose POST failed or whose reply was lost, then DELETE 401.
+  for (const [label, reply] of [['POST 500', () => ({ok: false, status: 500})], ['lost POST response', () => 'throw']]) {
+    w = world(); w.postReply = reply; t = w.tab(); await flush();
+    onBtn(t.rows[0]).fire('click'); await flush();
+    assert.equal(w.marker, 'pending', label); assert.ok(w.sub, label + ': browser subscription remains');
+    w.deleteReply = () => ({ok: false, status: 401}); offBtn(t.rows[0]).fire('click'); await flush();
+    assert.match(status(t.rows[0]), /^Not confirmed/, label + ': never On'); assert.match(note(t.rows[0]), /Sign in again/); assert.equal(w.marker, 'pending'); assert.equal(w.unsubscribeCount, 0);
+    w.deleteReply = () => ({ok: false, status: 500}); offBtn(t.rows[0]).fire('click'); await flush();
+    assert.match(status(t.rows[0]), /^Not confirmed/); assert.match(note(t.rows[0]), /may still be on/);
+  }
+
+  // G1 held-subscribe failure: A's browser subscribe is held and then fails. B loads and re-renders meanwhile: no unsubscribe, no DELETE.
+  w = world(); w.holdSubscribe = new Promise(r => { release = r; }); w.subscribeFails = true;
+  const A7 = w.tab(); await flush(); onBtn(A7.rows[0]).fire('click'); await flush();
+  const B7 = w.tab(); await flush(); B7.storage(); await flush(); offBtn(B7.rows[0]).fire('click'); await flush();
+  assert.equal(w.unsubscribeCount, 0); assert.equal(deletes(w).length, 0); assert.match(status(B7.rows[0]), /^Not confirmed/);
+  release(); await flush();
+  assert.match(status(A7.rows[0]), /^Not confirmed/); assert.equal(w.marker, 'pending'); const C7 = w.tab(); await flush(); assert.match(status(C7.rows[0]), /off on this device/, 'no browser subscription means nothing can be delivered');
+
+  // G2 opposing load: A loads with 'off' and a kept subscription; another tab writes 'pending' between A's two reads. A must not unsubscribe.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = 'off'; w.hooks.push(() => { w.marker = 'pending'; });
+  t = w.tab(); await flush();
+  assert.equal(w.unsubscribeCount, 0, 'pending written before the re-read stops the unsubscribe'); assert.match(status(t.rows[0]), /^Not confirmed/); assert.equal(w.marker, 'pending');
 
   // Two rows stay in sync, a failed DELETE shows the same text on both.
   w = world(); w.sub = w.mkSub('https://push.example/device-a'); t = w.tab(2); await flush();
@@ -945,7 +989,7 @@ async function deviceAlertChecks() {
   async function atInstant(today) { today.clock.now = Date.parse('2027-03-01T12:00:00Z') + 200; today.tick(); await flush(); }
   w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = 'off'; w.unsubscribeResult = false;
   let td = todayParts(); t = w.tab(1, td); await flush();
-  assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /off on this device/);
+  assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /could not remove/);
   await atInstant(td); assert.equal(td.plays(), 0, 'Off: no sound'); assert.equal(t.notifications.length, 0, 'Off: no notification');
   w = world(); w.sub = w.mkSub('https://push.example/device-a'); td = todayParts(); t = w.tab(1, td); await flush();
   assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /^Alerts are enabled/);
@@ -953,6 +997,11 @@ async function deviceAlertChecks() {
   await atInstant(td); assert.equal(td.plays(), 0, 'an off storage event stops the sound'); assert.equal(t.notifications.length, 0);
   w = world(); td = todayParts(); t = w.tab(1, td); await flush(); td.hero.children['[data-prayer-enable]'].fire('click'); await flush();
   const p0 = td.plays(); await atInstant(td); assert.ok(td.plays() > p0, 'after on() it plays at the prayer instant'); assert.equal(t.notifications.length, 1);
+
+  // c6 (review round 1): sound-only after a tap (push unsupported) plays, but never raises a Notification even if permission reads granted.
+  w = world(); td = todayParts(); td.noPush = true; t = w.tab(1, td); await flush(); td.hero.children['[data-prayer-enable]'].fire('click'); await flush();
+  const q0 = td.plays(); await atInstant(td);
+  assert.ok(td.plays() > q0, 'sound-only still plays'); assert.equal(t.notifications.length, 0, 'sound-only creates no Notification');
 
   // Regression: no device-alerts rows and no next-prayer hero: init still wires everything else and adds no listener.
   w = world(); t = w.tab(0); await flush(); assert.equal(t.winEvents.storage, undefined);

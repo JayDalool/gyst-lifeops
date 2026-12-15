@@ -90,6 +90,27 @@
 	  function subscription() {
 		return navigator.serviceWorker.ready.then(function (registration) { return registration.pushManager.getSubscription(); });
 	  }
+	  // GYST-185 review c2: opposing actions in two tabs (A On while B Off) could leave delivery live while B said Off.
+	  // One short-lived lock in localStorage serializes them; the refused tab says Not confirmed. localStorage has no
+	  // compare-and-swap, so write-then-read narrows the window; the reconcile step in on() covers what is left.
+	  var LOCK_KEY = "gyst-push-lock", LOCK_MS = 15000;
+	  var tabId = Math.random().toString(36).slice(2);
+	  function acquire() {
+		try {
+		  var raw = window.localStorage.getItem(LOCK_KEY);
+		  if (raw) { var parts = raw.split(":"); if (parts[0] !== tabId && Date.now() - Number(parts[1]) < LOCK_MS) return false; }
+		  window.localStorage.setItem(LOCK_KEY, tabId + ":" + Date.now());
+		  return (window.localStorage.getItem(LOCK_KEY) || "").indexOf(tabId + ":") === 0;
+		} catch (e) { return true; /* storage unavailable: no lock, said as a limit */ }
+	  }
+	  function release() {
+		try { var raw = window.localStorage.getItem(LOCK_KEY); if (raw && raw.indexOf(tabId + ":") === 0) window.localStorage.removeItem(LOCK_KEY); } catch (e) { /* see acquire() */ }
+	  }
+	  function locked(run) {
+		if (!acquire()) return Promise.resolve(result("notconfirmed", "Another tab is changing alerts. Try again in a moment."));
+		return run().then(function (r) { release(); return r; }, function (e) { release(); throw e; });
+	  }
+	  var CLEANUP_FAILED = "GYST stopped sending, but this browser kept its subscription and could not remove it. Reload to try again.";
 	  var STOPPED = "GYST stopped sending to this device. The browser kept an old subscription; it is removed next time you open GYST.";
 
 	  // passive: only look (storage events and re-renders), never unsubscribe or touch the marker.
@@ -107,9 +128,9 @@
 			marker = read();
 			if (marker === "off") {
 			  return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
-				if (done) clearIf("off");
-				return result("off");
-			  }, function () { return result("off"); });
+				if (done) { clearIf("off"); return result("off"); }
+				return result("notconfirmed", CLEANUP_FAILED);
+			  }, function () { return result("notconfirmed", CLEANUP_FAILED); });
 			}
 		  }
 		  if (marker === "off") return result("off");
@@ -120,19 +141,24 @@
 
 	  function off() {
 		if (!supported()) return Promise.resolve(result("unsupported"));
-		return subscription().then(function (sub) {
-		  if (!sub) { clearIf("off"); return result("off"); }
-		  return fetch("/api/push/subscribe", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).then(function (response) {
-			if (response.status === 401) return result("on", "Sign in again; alerts are still on.");
-			if (!response.ok) return result("on", "Could not turn off; alerts are still on.");
-			// The row is gone: write 'off' before the browser step so a failed unsubscribe cannot show On.
-			write("off");
-			return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
-			  if (done) { clearIf("off"); return result("off"); }
-			  return result("off", STOPPED);
-			}, function () { return result("off", STOPPED); });
-		  }, function () { return result("on", "Could not turn off; alerts are still on."); });
-		}).catch(function () { return result("on", "Could not turn off; alerts are still on."); });
+		return locked(function () {
+		  return subscription().then(function (sub) {
+			if (!sub) { clearIf("off"); return result("off"); }
+			// A failed DELETE keeps the state it started from: an earlier unconfirmed turn-on stays Not confirmed.
+			var uncertain = read() === "pending";
+			function failed(note) { return uncertain ? result("notconfirmed", note) : result("on", note); }
+			return fetch("/api/push/subscribe", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).then(function (response) {
+			  if (response.status === 401) return failed(uncertain ? "Sign in again, then turn alerts off. They may still be on." : "Sign in again; alerts are still on.");
+			  if (!response.ok) return failed(uncertain ? "Could not turn off. Alerts may still be on." : "Could not turn off; alerts are still on.");
+			  // The row is gone: write 'off' before the browser step so a failed unsubscribe cannot show On.
+			  write("off");
+			  return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
+				if (done) { clearIf("off"); return result("off"); }
+				return result("off", STOPPED);
+			  }, function () { return result("off", STOPPED); });
+			}, function () { return failed(uncertain ? "Could not turn off. Alerts may still be on." : "Could not turn off; alerts are still on."); });
+		  });
+		}).catch(function () { return result("notconfirmed", "Could not turn off. Alerts may still be on."); });
 	  }
 
 	  function on() {
@@ -142,24 +168,39 @@
 		return asked.then(function (permission) {
 		  if (permission === "denied") return result("blocked");
 		  if (permission !== "granted") return result("off");
-		  write("pending");
-		  return enableWebPush().then(function (pushed) {
-			if (!pushed.ok) {
-			  // 'off' here means another tab's Off landed during this on(): keep it, the next load unsubscribes.
-			  if (read() !== "off") write("pending");
-			  return result("notconfirmed", "Could not turn on; try again.");
-			}
-			return subscription().then(function (sub) {
-			  if (read() === "off") return result("notconfirmed", "Not confirmed: another tab changed alerts at the same time. Reload to check.");
-			  if (sub && sub.endpoint === pushed.endpoint) { clearIf("pending"); return result("on"); }
-			  write("pending");
-			  return result("notconfirmed");
+		  return locked(function () {
+			write("pending");
+			return enableWebPush().then(function (pushed) {
+			  if (!pushed.ok) {
+				// 'off' here means another tab's Off landed during this on(): keep it, the next load unsubscribes.
+				if (read() !== "off") write("pending");
+				return result("notconfirmed", "Could not turn on; try again.");
+			  }
+			  return subscription().then(function (sub) {
+				if (read() === "off") return undo(sub, pushed.endpoint);
+				if (sub && sub.endpoint === pushed.endpoint) { clearIf("pending"); return result("on"); }
+				write("pending");
+				return result("notconfirmed");
+			  });
 			});
 		  });
 		}).catch(function () {
 		  if (read() !== "off") write("pending");
 		  return result("notconfirmed", "Could not turn on; try again.");
 		});
+	  }
+	  // Another tab's Off landed while this on() ran, so this POST may have re-created the row after that DELETE.
+	  // Reconcile: delete it again and drop the browser subscription; anything short of both stays Not confirmed.
+	  function undo(sub, endpoint) {
+		var unsure = result("notconfirmed", "Another tab turned alerts off while this tab turned them on, and cleanup did not finish. Alerts may still arrive. Reload to retry.");
+		return fetch("/api/push/subscribe", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: endpoint }) }).then(function (response) {
+		  if (!response.ok || !sub) return unsure;
+		  return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
+			if (!done) return unsure;
+			clearIf("off");
+			return result("off", "Another tab turned alerts off, so this tab's turn-on was undone.");
+		  }, function () { return unsure; });
+		}, function () { return unsure; });
 	  }
 	  return { state: state, on: on, off: off };
 	})();
@@ -401,15 +442,18 @@
 		  var key = item.dataset.prayerAt + ":" + item.dataset.prayerName;
 		  if (now < at || now - at > 1500 || sessionStorage.getItem("lifeops-prayer-" + key)) return;
 		  sessionStorage.setItem("lifeops-prayer-" + key, "sent");
-		  if ("Notification" in window && Notification.permission === "granted") new Notification(item.dataset.prayerName + " prayer", { body: "It is time for " + item.dataset.prayerName + "." });
+		  if (notifyAllowed && "Notification" in window && Notification.permission === "granted") new Notification(item.dataset.prayerName + " prayer", { body: "It is time for " + item.dataset.prayerName + "." });
 		  playAlert();
 		});
 	  }
 	  var soundOnly = false;
+	  var notifyAllowed = false;
 	  // In-page sound and notifications follow this device's state: only On (or, after a tap, Blocked or
 	  // Unsupported, sound only) plays; Off stops them (GYST-185 c6).
 	  deviceListeners.push(function (result) {
 		if (!result) { enable.disabled = true; return; }
+		// Sound-only enablement (Blocked, Unsupported) must never raise a Notification, even if the permission reads granted.
+		notifyAllowed = result.status === "on";
 		alertsEnabled = result.status === "on" || (soundOnly && (result.status === "blocked" || result.status === "unsupported"));
 		enable.disabled = result.status === "on";
 		enable.textContent = result.status === "on" ? "Prayer alerts enabled" : "Enable prayer alerts and Athan";
