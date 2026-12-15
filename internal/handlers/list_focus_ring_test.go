@@ -61,10 +61,10 @@ func lfFind(rules []lfRule, sel string) (map[string]string, bool) {
 }
 
 const (
-	selRing  = ".gyst-list > li > a.gyst-row:focus-visible"
-	selFirst = ".gyst-list > li:first-child > a.gyst-row:focus-visible"
-	selLast  = ".gyst-list > li:last-child > a.gyst-row:focus-visible"
-	lfCSSPath  = "../../web/static/css/ui-components.css"
+	selRing   = ".gyst-list > li > a.gyst-row:focus-visible"
+	selFirst  = ".gyst-list > li:first-child > a.gyst-row:focus-visible"
+	selLast   = ".gyst-list > li:last-child > a.gyst-row:focus-visible"
+	lfCSSPath = "../../web/static/css/ui-components.css"
 )
 
 func TestListRowFocusRingInside(t *testing.T) {
@@ -166,26 +166,52 @@ func lfRatio(a, b float64) float64 {
 }
 
 // The ring is --gyst-blue (= --vn-accent-text). It must keep 3:1 (WCAG 1.4.11) against the row at rest
-// (--vn-surface) and on hover or selection (--vn-accent-soft), for every Look, theme and accent choice.
+// (--vn-surface) and on hover or selection (--vn-accent-soft), for every Look, accent and mode
+// (light, explicit dark, system dark). Every combination is checked; none is skipped as a duplicate,
+// so a block that drifts from its explicit-dark twin or a missing accent fails here.
 func TestListRowRingContrast(t *testing.T) {
+	// The rendered colours are the ones measured only while these aliases hold.
+	var aliases map[string]string
+	for _, r := range lfParse(t, "../../web/static/css/ui-tokens.css") {
+		if _, ok := r.decls["--gyst-blue"]; ok {
+			aliases = r.decls
+		}
+	}
+	for k, v := range map[string]string{"--gyst-blue": "var(--vn-accent-text)", "--gyst-blue-soft": "var(--vn-accent-soft)", "--gyst-surface": "var(--vn-surface)"} {
+		if aliases[k] != v {
+			t.Fatalf("token alias %s = %q, want %q", k, aliases[k], v)
+		}
+	}
+	comp := lfParse(t, lfCSSPath)
+	if hv, _ := lfFind(comp, "a.gyst-row:hover"); hv["background"] != "var(--gyst-blue-soft)" {
+		t.Fatalf("hover background = %q", hv["background"])
+	}
+	if lst, _ := lfFind(comp, ".gyst-list"); lst["background"] != "var(--gyst-surface)" {
+		t.Fatalf("list background = %q", lst["background"])
+	}
+
 	rules := lfParse(t, "../../web/static/css/ui-accents.css")
 	hexRe := regexp.MustCompile(`--vn-(surface|accent-text|accent-soft):\s*(#[0-9A-Fa-f]{6})`)
-	type vals struct{ surface, text, soft string }
-	read := func(r lfRule) (v vals) {
+	val := func(r lfRule, name string) string {
 		for _, m := range hexRe.FindAllStringSubmatch(r.declText(), -1) {
-			switch m[1] {
-			case "surface":
-				v.surface = m[2]
-			case "accent-text":
-				v.text = m[2]
-			case "accent-soft":
-				v.soft = m[2]
+			if m[1] == name {
+				return m[2]
 			}
 		}
-		return
+		return ""
 	}
-	isDark := func(sel string) bool { return strings.Contains(sel, `data-gyst-theme="dark"`) }
-	looks := []string{"", `data-look="aurora"`, `data-look="sunrise"`, `data-look="lagoon"`}
+	mode := func(sel string) string {
+		switch {
+		case strings.Contains(sel, ":not("):
+			return "system-dark"
+		case strings.Contains(sel, `data-gyst-theme="dark"`):
+			return "dark"
+		}
+		return "light"
+	}
+	accents := []string{"iris", "blue", "teal", "volt", "orchid", "ember", "graphite"}
+	looks := []string{"", "aurora", "sunrise", "lagoon"}
+	modes := []string{"light", "dark", "system-dark"}
 	pairs, min := 0, 99.0
 	check := func(who, fg, bg string) {
 		pairs++
@@ -197,40 +223,49 @@ func TestListRowRingContrast(t *testing.T) {
 			t.Errorf("%s: ring %s on %s is %.2f:1, need 3:1", who, fg, bg, r)
 		}
 	}
+	pick := func(match func(string) bool, m string) (lfRule, bool) {
+		var found lfRule
+		ok := false
+		for _, r := range rules {
+			if mode(r.sel) == m && match(r.sel) {
+				found, ok = r, true
+			}
+		}
+		return found, ok
+	}
 	for _, look := range looks {
-		for _, dark := range []bool{false, true} {
-			var base vals
-			for _, r := range rules {
-				if strings.Contains(r.sel, ":not(") || strings.Contains(r.sel, "data-accent") || isDark(r.sel) != dark {
-					continue
+		for _, m := range modes {
+			base, ok := pick(func(sel string) bool {
+				if strings.Contains(sel, "data-accent") {
+					return false
 				}
-				if (look == "" && strings.Contains(r.sel, "data-look")) || (look != "" && !strings.Contains(r.sel, look)) {
-					continue
+				if look == "" {
+					return !strings.Contains(sel, "data-look")
 				}
-				if v := read(r); v.surface != "" {
-					base = v
-				}
+				return strings.Contains(sel, `data-look="`+look+`"`)
+			}, m)
+			if !ok || val(base, "surface") == "" {
+				t.Fatalf("no surface tokens for look %q mode %s", look, m)
 			}
-			if base.surface == "" {
-				t.Fatalf("no tokens for look %q dark=%v", look, dark)
-			}
-			check("look "+look, base.text, base.surface)
-			check("look "+look+" hover", base.text, base.soft)
-			for _, r := range rules {
-				if !strings.Contains(r.sel, "data-accent") || strings.Contains(r.sel, ":not(") || isDark(r.sel) != dark {
-					continue
+			surface, text, soft := val(base, "surface"), val(base, "accent-text"), val(base, "accent-soft")
+			check("look "+look+" "+m, text, surface)
+			check("look "+look+" "+m+" hover", text, soft)
+			for _, acc := range accents {
+				r, ok := pick(func(sel string) bool { return strings.Contains(sel, `data-accent="`+acc+`"`) }, m)
+				if !ok || val(r, "accent-text") == "" || val(r, "accent-soft") == "" {
+					t.Fatalf("accent %s has no %s block", acc, m)
 				}
-				v := read(r)
-				if v.text == "" {
-					continue
+				if val(r, "surface") != "" {
+					t.Errorf("accent %s %s overrides the surface; the measured background would be wrong", acc, m)
 				}
-				check(r.sel, v.text, base.surface)
-				check(r.sel+" hover", v.text, v.soft)
+				check(look+" "+acc+" "+m, val(r, "accent-text"), surface)
+				check(look+" "+acc+" "+m+" hover", val(r, "accent-text"), val(r, "accent-soft"))
 			}
 		}
 	}
-	if pairs < 64 {
-		t.Fatalf("only %d pairs checked; the accent blocks were not parsed", pairs)
+	// 4 looks x 7 accents x 3 modes, each against rest and hover, plus each look's own accent.
+	if want := 4*7*3*2 + 4*3*2; pairs != want {
+		t.Fatalf("checked %d pairs, want %d", pairs, want)
 	}
 	t.Logf("%d pairs, minimum %.2f:1", pairs, min)
 }
@@ -246,13 +281,24 @@ func (r lfRule) declText() string {
 // Every template that renders list rows is named here, so a new page cannot join the list unchecked.
 // The two pages built on divs have no link row, so the focus rule does not apply to them.
 func TestListPagesInventory(t *testing.T) {
-	linkRow := regexp.MustCompile(`<li>\s*(\{\{if \.URL\}\})?<a class="gyst-row"|\{\{template "gyst\.row"`)
-	usesList := map[string]bool{"goals_list.html": true, "apps.html": true, "archive.html": true, "monthly.html": true, "ui_gallery.html": true}
-	divOnly := map[string]bool{"analytics.html": true, "reminders.html": true}
+	usesList := []string{"goals_list.html", "apps.html", "archive.html", "monthly.html", "ui_gallery.html"}
+	divOnly := []string{"analytics.html", "reminders.html"}
+	known := map[string]string{}
+	for _, n := range usesList {
+		known[n] = "link"
+	}
+	for _, n := range divOnly {
+		known[n] = "div"
+	}
+	linkRow := func(s string) bool {
+		return strings.Contains(s, `<li><a class="gyst-row"`) || strings.Contains(s, `<a class="gyst-row"`) ||
+			strings.Contains(s, `{{template "gyst.row"`) || strings.Contains(s, `{{template "goal.row"`)
+	}
 	files, err := filepath.Glob("../../web/templates/*.html")
 	if err != nil || len(files) == 0 {
 		t.Fatal("no templates", err)
 	}
+	seen := map[string]bool{}
 	for _, f := range files {
 		name := filepath.Base(f)
 		raw, err := os.ReadFile(f)
@@ -260,20 +306,41 @@ func TestListPagesInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := string(raw)
-		hasLink := linkRow.MatchString(s) || strings.Contains(s, `<li><a class="gyst-row"`) || strings.Contains(s, `{{template "gyst.row"`) || strings.Contains(s, `{{template "goal.row"`)
+		mentions := strings.Contains(s, "gyst-list") || strings.Contains(s, `class="gyst-row"`) || strings.Contains(s, `{{template "gyst.row"`)
+		kind, listed := known[name]
 		switch {
-		case usesList[name]:
-			if !hasLink {
+		case listed:
+			seen[name] = true
+			if kind == "link" && !linkRow(s) {
 				t.Errorf("%s no longer renders link rows; update the inventory", name)
 			}
-		case divOnly[name]:
-			if !strings.Contains(s, `<div class="gyst-row"`) || strings.Contains(s, `<a class="gyst-row"`) {
+			if kind == "div" && (!strings.Contains(s, `<div class="gyst-row"`) || strings.Contains(s, `<a class="gyst-row"`)) {
 				t.Errorf("%s should hold only div rows; check it against the focus ring", name)
 			}
 		case name == "ui_components.html":
 			// Defines the gyst.row template that ui_gallery uses; not a page.
-		case strings.Contains(s, "gyst-list") && hasLink:
-			t.Errorf("%s renders list link rows but is not in the GYST-232 inventory", name)
+		case name == "project_detail.html":
+			// One standalone a.gyst-row outside any .gyst-list; the list rule does not match it.
+			if strings.Contains(s, "gyst-list") {
+				t.Errorf("%s now has a gyst-list; add it to the inventory", name)
+			}
+		case mentions:
+			t.Errorf("%s renders list rows but is not in the GYST-232 inventory", name)
+		}
+	}
+	if len(seen) != 7 {
+		t.Errorf("inventory covers %d templates, want exactly 7 (%d link pages, %d div pages)", len(seen), len(usesList), len(divOnly))
+	}
+	// Galaxy and its scripts must not render list rows, so the Galaxy page is unchanged by the ring.
+	galaxy := []string{"../../web/templates/galaxy.html"}
+	js, _ := filepath.Glob("../../web/static/js/*.js")
+	for _, f := range append(galaxy, js...) {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "gyst-list") || strings.Contains(string(raw), "gyst-row") {
+			t.Errorf("%s mentions gyst-list or gyst-row; check it against the focus ring", f)
 		}
 	}
 }
