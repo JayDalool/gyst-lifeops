@@ -70,9 +70,10 @@
 	}
 
 	// GYST-185: one Off / On for every GYST alert on this device. The server already deletes a row by endpoint;
-	// this is the browser half. The marker holds only 'off' (GYST deleted its row) or 'pending' (an on() has not
-	// confirmed), never data, so a reload or a second tab cannot show a false On. Only on() writes or clears
-	// 'pending'; state() and off() clear only 'off'.
+	// this is the browser half. The marker holds only 'off' (an off() sent, or may have sent, the DELETE; the browser
+	// subscription still has to go) or 'pending' (an on() has not confirmed), never data. With a subscription still
+	// present either value reads Not confirmed, so a reload or a second tab cannot show a false On or a false Off.
+	// Only on() writes or clears 'pending'; state() and off() clear only 'off'.
 	var DEVICE_KEY = "gyst-push-device";
 	var deviceAlerts = (function () {
 	  var TEXT = {
@@ -119,8 +120,9 @@
 		if (!acquire()) return Promise.resolve(result("notconfirmed", REFUSED));
 		return run().then(function (r) { release(); return r; }, function (e) { release(); throw e; });
 	  }
-	  var CLEANUP_FAILED = "GYST stopped sending, but this browser kept its subscription and could not remove it. Reload to try again.";
-	  var STOPPED = "GYST stopped sending to this device, but this browser kept its subscription. Reload to remove it; until then alerts are not confirmed off.";
+	  // Used wherever delivery is uncertain: never claims sending stopped, because a surviving row or subscription can still deliver.
+	  var CLEANUP_FAILED = "Alerts may still arrive. Reload to retry cleanup.";
+	  var STOPPED = CLEANUP_FAILED;
 
 	  // passive: only look (storage events and re-renders), never unsubscribe or touch the marker.
 	  function state(passive) {

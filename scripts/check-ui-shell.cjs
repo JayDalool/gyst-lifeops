@@ -856,7 +856,7 @@ async function deviceAlertChecks() {
     t = w.tab(); const t2 = w.tab(); await flush();
     offBtn(t.rows[0]).fire('click'); await flush();
     assert.match(status(t.rows[0]), /^Not confirmed/, label); assert.match(note(t.rows[0]), /Could not confirm/); assert.equal(w.unsubscribeCount, 0);
-    t2.storage(); await flush(); assert.match(status(t2.rows[0]), /^Not confirmed/, label + ': the other tab too');
+    t2.storage(); await flush(); assert.match(status(t2.rows[0]), /^Not confirmed/, label + ': the other tab too'); assert.match(note(t2.rows[0]), /Alerts may still arrive/); assert.doesNotMatch(note(t2.rows[0]), /stopped sending/);
     assert.equal(w.rows.size, reply() === 'commitThrow' ? 0 : 1, label + ': server membership as modelled');
   }
   // c4: signed out (401) never shows Off.
@@ -868,7 +868,7 @@ async function deviceAlertChecks() {
   // c2 partial Off: the row is gone but the browser kept its subscription. 'off' survives, a reload unsubscribes.
   w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.unsubscribeResult = false; t = w.tab(); await flush();
   offBtn(t.rows[0]).fire('click'); await flush();
-  assert.equal(w.marker, 'off'); assert.match(note(t.rows[0]), /GYST stopped sending to this device/); assert.match(status(t.rows[0]), /^Not confirmed/, 'failed cleanup is never Off');
+  assert.equal(w.marker, 'off'); assert.match(note(t.rows[0]), /Alerts may still arrive/); assert.doesNotMatch(note(t.rows[0]), /stopped sending/); assert.match(status(t.rows[0]), /^Not confirmed/, 'failed cleanup is never Off');
   // Retrying Off and getting 401 keeps Not confirmed (round 2 c4), it never turns into On.
   w.deleteReply = () => ({ok: false, status: 401}); offBtn(t.rows[0]).fire('click'); await flush();
   assert.match(status(t.rows[0]), /^Not confirmed/); assert.match(note(t.rows[0]), /Sign in again/); w.deleteReply = () => ({ok: true, status: 204});
@@ -927,6 +927,7 @@ async function deviceAlertChecks() {
   w.holdPost = null; release(); await flush();
   assert.match(status(A4.rows[0]), /^On in this browser/); assert.ok(w.rows.has('https://push.example/device-a'));
   B4.storage(); await flush(); assert.match(status(B4.rows[0]), /^On in this browser/, 'B follows the final state');
+  assert.equal(offBtn(B4.rows[0]).hidden, false, 'B shows Off before it is clicked');
   offBtn(B4.rows[0]).fire('click'); await flush();
   assert.equal(w.rows.size, 0, 'B can turn Off once A is done'); assert.equal(w.sub, null);
 
@@ -939,7 +940,7 @@ async function deviceAlertChecks() {
     if (unsub) { assert.equal(w.rows.size, 0, label + ': row removed'); assert.equal(w.sub, null); assert.match(status(A5.rows[0]), /off on this device/); assert.equal(w.marker, undefined); }
     else {
       assert.equal(w.rows.size, 0, label + ': row removed'); assert.match(status(A5.rows[0]), /^Not confirmed/); assert.equal(w.marker, 'off');
-      const again = w.tab(); await flush(); assert.match(status(again.rows[0]), /^Not confirmed/, 'reload with failed cleanup is never Off'); assert.match(note(again.rows[0]), /could not remove/);
+      const again = w.tab(); await flush(); assert.match(status(again.rows[0]), /^Not confirmed/, 'reload with failed cleanup is never Off'); assert.match(note(again.rows[0]), /Alerts may still arrive/); assert.doesNotMatch(note(again.rows[0]), /stopped sending/);
     }
   }
   // Cleanup DELETE fails too: Not confirmed with the warning kept.
@@ -977,14 +978,16 @@ async function deviceAlertChecks() {
   w = world(); w.holdPost = new Promise(r => { release = r; }); w.clockNow = Date.parse('2027-03-01T10:00:00Z');
   const A8 = w.tab(); const B8 = w.tab(); await flush();
   onBtn(A8.rows[0]).fire('click'); await flush(); assert.equal(w.marker, 'pending');
+  B8.storage(); await flush(); assert.equal(offBtn(B8.rows[0]).hidden, false, 'B got the pending event and shows Off before it is clicked');
   w.clockNow += 20000; w.unsubscribeResult = false; w.deleteReply = () => ({ok: true, status: 204});
   offBtn(B8.rows[0]).fire('click'); await flush();
-  assert.match(status(B8.rows[0]), /^Not confirmed/, 'B never says Off after a failed unsubscribe'); assert.equal(w.marker, 'off');
+  assert.match(status(B8.rows[0]), /^Not confirmed/, 'B never says Off after a failed unsubscribe'); assert.match(note(B8.rows[0]), /Alerts may still arrive/); assert.doesNotMatch(note(B8.rows[0]), /stopped sending/); assert.equal(w.marker, 'off');
   w.deleteReply = () => ({ok: false, status: 500}); w.holdPost = null; release(); await flush();
   assert.ok(w.rows.has('https://push.example/device-a') && w.sub, 'the row and the subscription survive');
   A8.storage(); B8.storage(); await flush();
   assert.match(status(A8.rows[0]), /^Not confirmed/); assert.match(status(B8.rows[0]), /^Not confirmed/);
-  const C8 = w.tab(); await flush(); assert.match(status(C8.rows[0]), /^Not confirmed/, 'a fresh load while cleanup keeps failing is not Off');
+  for (const r of [A8, B8]) { assert.match(note(r.rows[0]), /may still arrive/); assert.doesNotMatch(note(r.rows[0]), /stopped sending/); }
+  const C8 = w.tab(); await flush(); assert.match(status(C8.rows[0]), /^Not confirmed/, 'a fresh load while cleanup keeps failing is not Off'); assert.match(note(C8.rows[0]), /Alerts may still arrive/); assert.doesNotMatch(note(C8.rows[0]), /stopped sending/);
   w.unsubscribeResult = true; w.deleteReply = () => ({ok: true, status: 204}); const D8 = w.tab(); await flush();
   assert.match(status(D8.rows[0]), /off on this device/); assert.equal(w.sub, null, 'cleanup finally removes the subscription');
   // With Web Locks the lease does not matter: B is refused however long A takes.
@@ -1025,7 +1028,7 @@ async function deviceAlertChecks() {
   async function atInstant(today) { today.clock.now = Date.parse('2027-03-01T12:00:00Z') + 200; today.tick(); await flush(); }
   w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = 'off'; w.unsubscribeResult = false;
   let td = todayParts(); t = w.tab(1, td); await flush();
-  assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /could not remove/);
+  assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /Alerts may still arrive/);
   await atInstant(td); assert.equal(td.plays(), 0, 'Off: no sound'); assert.equal(t.notifications.length, 0, 'Off: no notification');
   w = world(); w.sub = w.mkSub('https://push.example/device-a'); td = todayParts(); t = w.tab(1, td); await flush();
   assert.match(td.hero.children['[data-prayer-alert-state]'].textContent, /^Alerts are enabled/);
