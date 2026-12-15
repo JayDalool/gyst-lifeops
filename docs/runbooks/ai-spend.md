@@ -26,7 +26,7 @@ is rejected:
    Opus id is a choice and not a surprise. Each has a price row, or AI for it is
    refused.
 4. The reset offsets are known: the Console resets 00:00 UTC on the 1st, GYST's
-   month follows the app timezone (currently UTC-5 in winter), so for a few hours
+   month follows the app timezone (GYST_TIMEZONE), so for a few hours
    the two months differ. Spend near the turn of the month is counted by GYST in
    the old month while the Console already counts it in the new one.
 
