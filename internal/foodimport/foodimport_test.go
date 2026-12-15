@@ -613,3 +613,104 @@ func TestUndecodableFoodWithAnIdIsNotArchived(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+func groupRows(t *testing.T, d *sql.DB) map[string]string {
+	t.Helper()
+	rows, err := d.Query(`SELECT provider || '/' || provider_id, food_group FROM nutrition_food_groups`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, g string
+		if err := rows.Scan(&k, &g); err != nil {
+			t.Fatal(err)
+		}
+		out[k] = g
+	}
+	return out
+}
+
+// GYST-243: each food's published group is stored beside the row. FNDDS groups
+// by the wweiaFoodCategory description, never by its numeric code, which is a
+// different number for every food.
+func TestImportStoresFoodGroups(t *testing.T) {
+	repo, d := testRepo(t, true)
+	mustRun(t, repo, srSrc, fdcZip(t, "SRLegacyFoods",
+		fdcFoodJSON(11, "Test candy", "Sweets", nut{1008, 400}),
+		fdcFoodJSON(12, "Test plain", "", nut{1008, 1}), // no group: no row
+	), true, at1)
+	survey := fdcFoodJSON(21, "Test yogurt", "", nut{1008, 60})
+	survey["wweiaFoodCategory"] = map[string]any{"wweiaFoodCategoryCode": 8801, "wweiaFoodCategoryDescription": "Yogurt, Greek"}
+	mustRun(t, repo, surveySrc, fdcZip(t, "SurveyFoods", survey), true, at1)
+	mustRun(t, repo, cnfSrc, cnfZip(t, []cnfRow{{"7001", "Test Maple Toast", "20", "5"}}, []cnfAmt{{"7001", "208", "250.5"}}), true, at1)
+	got := groupRows(t, d)
+	want := map[string]string{"usda_fdc/11": "fdc:Sweets", "usda_fdc/21": "fndds:Yogurt, Greek", "cnf/7001": "cnf:5"}
+	if len(got) != len(want) {
+		t.Fatalf("groups %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
+// GYST-243: a food imported before this ticket has no group row and its
+// nutrition_foods row is unchanged, so a re-run must still fill the group, and
+// must not mint a version.
+func TestRerunFillsGroupsWithoutNewVersions(t *testing.T) {
+	repo, d := testRepo(t, true)
+	file := fdcZip(t, "SRLegacyFoods", fdcFoodJSON(11, "Test candy", "Sweets", nut{1008, 400}))
+	mustRun(t, repo, srSrc, file, true, at1)
+	if _, err := d.Exec(`DELETE FROM nutrition_food_groups`); err != nil {
+		t.Fatal(err)
+	}
+	res := mustRun(t, repo, srSrc, file, true, at2)
+	if res.Unchanged != 1 || res.Inserted != 0 || res.Versioned != 0 {
+		t.Fatalf("%+v", res)
+	}
+	if rowCount(t, d, `1 = 1`) != 1 {
+		t.Fatal("a re-run added a version")
+	}
+	if got := groupRows(t, d); got["usda_fdc/11"] != "fdc:Sweets" {
+		t.Fatalf("group not refilled: %v", got)
+	}
+	// A changed published group is updated in place.
+	moved := fdcZip(t, "SRLegacyFoods", fdcFoodJSON(11, "Test candy", "Beverages", nut{1008, 400}))
+	mustRun(t, repo, srSrc, moved, true, at2)
+	if got := groupRows(t, d); got["usda_fdc/11"] != "fdc:Beverages" || rowCount(t, d, `1 = 1`) != 1 {
+		t.Fatalf("group not updated: %v", got)
+	}
+}
+
+func TestDryRunWritesNoGroup(t *testing.T) {
+	repo, d := testRepo(t, true)
+	mustRun(t, repo, srSrc, fdcZip(t, "SRLegacyFoods", fdcFoodJSON(11, "Test candy", "Sweets", nut{1008, 400})), false, at1)
+	if got := groupRows(t, d); len(got) != 0 {
+		t.Fatalf("a dry run wrote groups: %v", got)
+	}
+}
+
+func TestOverlongGroupIsNotStored(t *testing.T) {
+	repo, d := testRepo(t, true)
+	mustRun(t, repo, srSrc, fdcZip(t, "SRLegacyFoods", fdcFoodJSON(11, "Test candy", strings.Repeat("x", 130), nut{1008, 400})), true, at1)
+	if got := groupRows(t, d); len(got) != 0 {
+		t.Fatalf("stored %v", got)
+	}
+	if rowCount(t, d, `1 = 1`) != 1 {
+		t.Fatal("the food itself was not imported")
+	}
+}
+
+func TestApplyRefusesWithoutGroupsMigration(t *testing.T) {
+	repo, d := testRepo(t, true)
+	if _, err := d.Exec(`DELETE FROM schema_migrations WHERE filename = ?`, RequiredGroupsMigration); err != nil {
+		t.Fatal(err)
+	}
+	_, err := run(t, repo, foundationSrc, fdcZip(t, "FoundationFoods", fdcFoodJSON(1, "Test", "", nut{1008, 1})), true, at1)
+	if !errors.Is(err, ErrMigrationMissing) {
+		t.Fatalf("%v", err)
+	}
+}

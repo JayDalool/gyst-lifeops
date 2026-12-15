@@ -103,6 +103,10 @@ type NutritionFood struct {
 	CreatedAt      string `json:"created_at"`
 	SupersededAt   string `json:"superseded_at"`
 	ArchivedAt     string `json:"archived_at"`
+	// FoodGroup is the group the dataset published the food under ("fdc:Sweets",
+	// "cnf:19"). The importer sets it; it is stored in nutrition_food_groups,
+	// beside the row, not in it (GYST-243), so it never makes a new version.
+	FoodGroup string `json:"-"`
 }
 
 // DiaryItem is one logged food with its snapshot nutrients.
