@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -362,6 +363,18 @@ func (s *Service) Ask(parent context.Context, in Input) (Result, error) {
 	defer s.unregister(t)
 	ctx = context.WithValue(ctx, turnKey{}, t)
 
+	// Clear can finish after step 5 read the history and before this turn was
+	// registered, when cancelAll could not see it (GYST-256 review). The turn is
+	// registered now, so any later Clear stops it; read the rows again and send
+	// nothing if they are not the ones the history was built from.
+	if again, err := s.Store.ListAssistantTurns(HistoryRows + 1); err != nil {
+		_ = s.Store.DeleteUnansweredAssistantQuestion(qid)
+		return Result{}, ErrUnavailable
+	} else if !sameTurns(rows, again, qid) {
+		_ = s.Store.DeleteUnansweredAssistantQuestion(qid)
+		return Result{QuestionID: qid}, nil // Clear won: nothing is sent, saved or shown
+	}
+
 	reply, rerr := in.Provider.Respond(ctx, healthcoach.Request{
 		System:  Rules + "\n\nDay brief (JSON): " + string(brief),
 		History: kept,
@@ -464,6 +477,22 @@ func uniqueNames(in []string) []string {
 		}
 	}
 	return out
+}
+
+// sameTurns reports whether the second read, one row longer and taken after this
+// turn's own question was stored, holds the same rows as the first once that
+// question is left out.
+func sameTurns(first, second []repository.AssistantTurn, own int64) bool {
+	rest := make([]repository.AssistantTurn, 0, len(second))
+	for _, r := range second {
+		if r.ID != own {
+			rest = append(rest, r)
+		}
+	}
+	if len(rest) > len(first) {
+		rest = rest[len(rest)-len(first):]
+	}
+	return reflect.DeepEqual(first, rest)
 }
 
 // pastMessages turns the last stored rows into history: whole question and reply

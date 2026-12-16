@@ -11,6 +11,7 @@ import (
 
 	"lifeops-tracker/internal/assistant"
 	"lifeops-tracker/internal/healthcoach"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/secretary"
 	"lifeops-tracker/internal/secretary/secretarytest"
 	"lifeops-tracker/internal/spendmeter"
@@ -418,7 +419,8 @@ func TestClearAndOffWinTheBoundary(t *testing.T) {
 			rows, reqs := r.ledger(), r.net.count()
 			<-done
 			hevy.Release()
-			if r.net.count() != reqs || r.ledger() != rows || reqs != 1 {
+			// Exactly one request and one ledger row at the stop, none added after.
+			if r.net.count() != reqs || r.ledger() != rows || reqs != 1 || rows != 1 {
 				t.Fatalf("after stop: requests %d (was %d) ledger %d (was %d), want exactly 1 request", r.net.count(), reqs, r.ledger(), rows)
 			}
 			tc.want(t, r)
@@ -446,21 +448,68 @@ func TestLateReplyAfterClearNotSaved(t *testing.T) {
 	if err := other.Clear(); err != nil {
 		t.Fatal(err)
 	}
+	// The new question exists before the old reply is released, so a late reply
+	// that attached to it by mistake would be saved and seen below.
+	freshID, err := r.env.Svc.Repo.AddAssistantQuestion("fresh", r.env.Svc.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if r.net.count() != 1 || r.turns() != 0 {
-		t.Fatalf("requests %d turns %d, want 1 and 0", r.net.count(), r.turns())
+	if r.net.count() != 1 || r.turns() != 1 {
+		t.Fatalf("requests %d turns %d, want 1 and 1 (only the fresh question)", r.net.count(), r.turns())
 	}
 	r.net.mu.Lock()
 	r.net.hold = nil
 	r.net.mu.Unlock()
+	if n := r.count(`SELECT COUNT(*) FROM assistant_turns WHERE role = 'assistant' AND question_id = ?`, freshID); n != 0 {
+		t.Fatal("the late reply was attached to the question made after Clear")
+	}
 	if _, err := r.ask("second"); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.count(`SELECT COUNT(*) FROM assistant_turns WHERE text = 'late answer' AND question_id = 1`); n != 0 {
 		t.Fatal("the late reply was attached to a new question")
+	}
+}
+
+// clearingStore runs a hook once, right after the first history read: Clear
+// finishing between that read and the turn's registration (GYST-256 review).
+type clearingStore struct {
+	*repository.Repository
+	once sync.Once
+	hook func()
+}
+
+func (c *clearingStore) ListAssistantTurns(n int) ([]repository.AssistantTurn, error) {
+	rows, err := c.Repository.ListAssistantTurns(n)
+	c.once.Do(c.hook)
+	return rows, err
+}
+
+// Finding 1: a Clear that ends after the history was read and before the turn
+// registered must not let the deleted history be sent.
+func TestClearBetweenHistoryReadAndRegistrationSendsNothing(t *testing.T) {
+	r := newRig(t, text("never sent"))
+	r.on()
+	r.seedPair("old fictional question", "old fictional answer")
+	store := &clearingStore{Repository: r.env.Svc.Repo}
+	store.hook = func() {
+		if err := r.svc.Clear(); err != nil {
+			t.Error(err)
+		}
+	}
+	svc := assistant.New(store, func() time.Time { return r.env.Svc.Now() })
+	if _, err := svc.Ask(context.Background(), assistant.Input{Question: "a new question", Provider: r.prov, Catalogue: r.catalogue()}); err != nil {
+		t.Fatalf("err = %v, want a quiet stop", err)
+	}
+	if r.net.count() != 0 || r.ledger() != 0 {
+		t.Fatalf("requests %d, ledger rows %d; want 0 and 0", r.net.count(), r.ledger())
+	}
+	if strings.Contains(r.net.rawAll(), "old fictional") || r.turns() != 0 {
+		t.Fatalf("deleted history was sent or a row is left (turns %d)", r.turns())
 	}
 }
 

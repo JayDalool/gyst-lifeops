@@ -34,6 +34,39 @@ func TestContentCheckBeforeReuse(t *testing.T) {
 	}
 }
 
+// Finding 2: the check runs on the decoded strings of what is replayed, not on
+// raw JSON, and on blocks the earlier checks skipped. A newline the model wrote
+// in a tool input is a backslash-n in the raw bytes, so a raw check cannot see a
+// value that spans lines; a thinking block is replayed but was never checked.
+func TestContentCheckSeesDecodedAndOtherReplayedFields(t *testing.T) {
+	for name, content := range map[string]string{
+		"decoded tool input": `[{"type":"tool_use","id":"tu_1","name":"get_today","input":{"note":"line one\nHIT two"}}]`,
+		"thinking block":     `[{"type":"thinking","thinking":"HIT inside","signature":"sig"},{"type":"tool_use","id":"tu_1","name":"get_today","input":{}}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, f := newFake(t,
+				jsonReply(200, message("tool_use", content)),
+				jsonReply(200, message("end_turn", `[{"type":"text","text":"never"}]`)),
+			)
+			a.WithContentCheck(func(s string) error {
+				if strings.Contains(s, "one\nHIT") || s == "HIT inside" {
+					return errTestHit
+				}
+				return nil
+			})
+			ran := false
+			tools := []Tool{{Name: "get_today", Description: "d", Run: func(context.Context, json.RawMessage) (string, error) { ran = true; return "{}", nil }}}
+			_, err := a.Respond(context.Background(), Request{System: "s", History: []Message{{Role: "user", Text: "q"}}, Tools: tools})
+			if !errors.Is(err, errTestHit) {
+				t.Fatalf("err = %v, want the check's error", err)
+			}
+			if len(f.requests) != 1 || ran {
+				t.Fatalf("requests %d, tool ran %v; want 1 and false", len(f.requests), ran)
+			}
+		})
+	}
+}
+
 // The joined reply is checked too: each block alone passes.
 func TestContentCheckSeesJoinedReply(t *testing.T) {
 	a, _ := newFake(t, jsonReply(200, message("end_turn", `[{"type":"text","text":"half one "},{"type":"text","text":"half two"}]`)))

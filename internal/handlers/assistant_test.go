@@ -500,6 +500,31 @@ func TestAssistantGuardRefusalLeavesNoTrace(t *testing.T) {
 	}
 }
 
+// Finding 4: a question with a card number is never put back in the form, on any
+// early failure.
+func TestAssistantEarlyFailuresNeverEchoUncheckedQuestion(t *testing.T) {
+	bad := "remember " + secCard
+	tooLong := bad + " " + strings.Repeat("a", assistant.MaxQuestion)
+	f := newSecFixture(t, secText("x"))
+	// Off.
+	if rec := f.ask(bad); rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "4111") {
+		t.Fatalf("off: code %d or the number echoed", rec.Code)
+	}
+	// Too long.
+	f.on()
+	if rec := f.ask(tooLong); rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "4111") {
+		t.Fatalf("too long: code %d or the number echoed", rec.Code)
+	}
+	// No key.
+	f.h.SecretaryProvider = nil
+	if rec := f.ask(bad); rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "4111") {
+		t.Fatalf("no key: code %d or the number echoed", rec.Code)
+	}
+	if f.net.count() != 0 {
+		t.Fatal("something was sent")
+	}
+}
+
 // "Some items were left out" shows only when items were and the turn was not stopped.
 func TestAssistantLeftOutLine(t *testing.T) {
 	f := newSecFixture(t, secTool("list_tasks"), secText("Two tasks."))

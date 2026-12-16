@@ -82,12 +82,19 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	question := strings.TrimSpace(r.PostFormValue("q"))
+	// GYST-256 review: a question is put back in the form only after the guard
+	// has looked at it, on every path, so no early failure (too long, off, busy)
+	// can echo a typed key, code or card number.
+	shown := ""
+	if secretary.CheckText(question) == nil {
+		shown = question
+	}
 	switch {
 	case question == "":
-		h.renderAssistant(w, r, http.StatusBadRequest, question, "Type a question first")
+		h.renderAssistant(w, r, http.StatusBadRequest, shown, "Type a question first")
 		return
 	case utf8.RuneCountInString(question) > assistant.MaxQuestion:
-		h.renderAssistant(w, r, http.StatusBadRequest, question, "Questions can be at most "+strconv.Itoa(assistant.MaxQuestion)+" characters")
+		h.renderAssistant(w, r, http.StatusBadRequest, shown, "Questions can be at most "+strconv.Itoa(assistant.MaxQuestion)+" characters")
 		return
 	}
 	// Off and not-set-up are answered here without reading any Health data; Ask
@@ -95,10 +102,10 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 	provider := h.secretaryProvider()
 	switch {
 	case !h.secretaryOn():
-		h.renderAssistant(w, r, http.StatusConflict, question, assistant.ErrOff.Error())
+		h.renderAssistant(w, r, http.StatusConflict, shown, assistant.ErrOff.Error())
 		return
 	case provider == nil:
-		h.renderAssistant(w, r, http.StatusServiceUnavailable, question, assistant.ErrNotSetUp.Error())
+		h.renderAssistant(w, r, http.StatusServiceUnavailable, shown, assistant.ErrNotSetUp.Error())
 		return
 	}
 	base, ok := h.healthBase(w)
@@ -131,10 +138,6 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 			slog.String("event", "secretary.failed"),
 			slog.String("category", err.Error()),
 			slog.String("request_id", requestIDFrom(r.Context())))
-		shown := question
-		if errors.Is(err, secretary.ErrOwnWords) {
-			shown = "" // the typed key is never put back on the page
-		}
 		h.renderAssistant(w, r, status, shown, err.Error())
 		return
 	}

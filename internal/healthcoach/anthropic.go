@@ -183,9 +183,18 @@ func (a *Anthropic) Name() string { return "anthropic" }
 // checkReply applies the content check, when one is set, to each text block, to
 // each tool input and to the text blocks joined as Respond will return them: a
 // card number split across two blocks passes each alone and hits joined.
+//
+// GYST-256 review: that is not everything Respond sends back. ToParam replays
+// every block as the provider will see it, so each decoded string of that exact
+// param (a tool input read after JSON unescaping, a thinking block, an id) is
+// checked too, before any tool runs or another request goes out. A block the
+// checks above did not look at therefore cannot be replayed.
 func (a *Anthropic) checkReply(resp *anthropic.BetaMessage) error {
 	if a.contentCheck == nil {
 		return nil
+	}
+	if err := a.checkReplayed(resp.ToParam()); err != nil {
+		return err
 	}
 	var text []string
 	for _, block := range resp.Content {
@@ -202,6 +211,43 @@ func (a *Anthropic) checkReply(resp *anthropic.BetaMessage) error {
 		}
 	}
 	return a.contentCheck(strings.TrimSpace(strings.Join(text, "\n\n")))
+}
+
+// checkReplayed runs the content check on every string in the param that will be
+// sent back, decoded, including object keys.
+func (a *Anthropic) checkReplayed(param anthropic.BetaMessageParam) error {
+	raw, err := json.Marshal(param)
+	if err != nil {
+		return ErrUnavailable
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return ErrUnavailable
+	}
+	var walk func(any) error
+	walk = func(x any) error {
+		switch t := x.(type) {
+		case string:
+			return a.contentCheck(t)
+		case []any:
+			for _, e := range t {
+				if err := walk(e); err != nil {
+					return err
+				}
+			}
+		case map[string]any:
+			for k, e := range t {
+				if err := a.contentCheck(k); err != nil {
+					return err
+				}
+				if err := walk(e); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(v)
 }
 
 func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) {

@@ -26,7 +26,12 @@ func (s *Service) Prune() (int64, error) {
 	if s == nil || s.Store == nil || s.Now == nil {
 		return 0, ErrFailClosed
 	}
-	now, real := s.Now(), clock.System().Now()
+	// GYST-256 review: time.Now carries a monotonic reading, and Sub of two such
+	// times ignores the wall clock, so both intervals below would be monotonic and
+	// the skew always zero. Round(0) strips it from the app clock: that interval is
+	// wall time. The process clock keeps its monotonic reading, which a wall-clock
+	// jump cannot move, so it is the reference the wall interval is compared to.
+	now, real := s.Now().Round(0), clock.System().Now()
 	s.pruneMu.Lock()
 	m := s.pruneMark
 	s.pruneMark.set, s.pruneMark.wall, s.pruneMark.real = true, now, real
