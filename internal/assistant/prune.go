@@ -41,10 +41,11 @@ func (s *Service) Prune() (int64, error) {
 	return s.Store.PruneAssistantTurns(now.Add(-pruneAfter))
 }
 
-// RunPrune looks once a day until ctx ends. Errors are not logged with content:
-// there is none in this table's delete.
+// RunPrune looks once a day until ctx ends. The caller makes the first look
+// (the mark) synchronously before starting it, so this goroutine never reads the
+// service clock while a caller is still setting the service up (GYST-256, -race).
+// Errors are not logged with content: there is none in this table's delete.
 func (s *Service) RunPrune(ctx context.Context) {
-	s.Prune() // sets the first mark
 	t := time.NewTicker(pruneEvery)
 	defer t.Stop()
 	for {

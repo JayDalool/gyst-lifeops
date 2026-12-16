@@ -380,16 +380,16 @@ func TestSingleFlightAndHourlyCap(t *testing.T) {
 func TestClearAndOffWinTheBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		stop func(r *rig) error
+		stop func(r *rig, now time.Time) error
 		want func(t *testing.T, r *rig)
 	}{
-		{"clear", func(r *rig) error { return r.svc.Clear() }, func(t *testing.T, r *rig) {
+		{"clear", func(r *rig, _ time.Time) error { return r.svc.Clear() }, func(t *testing.T, r *rig) {
 			if r.turns() != 0 {
 				t.Fatalf("turns %d after Clear", r.turns())
 			}
 		}},
-		{"off", func(r *rig) error {
-			return r.svc.Stop(func() error { return r.env.Svc.Repo.SetSecretaryEnabled(false, r.env.Svc.Now()) })
+		{"off", func(r *rig, now time.Time) error {
+			return r.svc.Stop(func() error { return r.env.Svc.Repo.SetSecretaryEnabled(false, now) })
 		}, func(t *testing.T, r *rig) {
 			if n := r.count(`SELECT COUNT(*) FROM assistant_turns WHERE text = ?`, assistant.StoppedText); n != 1 {
 				t.Fatalf("off sentence rows = %d", n)
@@ -402,6 +402,8 @@ func TestClearAndOffWinTheBoundary(t *testing.T) {
 			r.env.ConnectHevy(hevy)
 			r.env.SeedHevy(r.env.Svc.Now().Add(-3 * time.Hour))
 			r.on()
+			// Read the pinned clock before the goroutine: its ask moves the clock on.
+			now := r.env.Svc.Now()
 			done := make(chan error, 1)
 			go func() { _, err := r.ask("how is training"); done <- err }()
 			for i := 0; hevy.Fetches() == 0 && i < 500; i++ {
@@ -410,7 +412,7 @@ func TestClearAndOffWinTheBoundary(t *testing.T) {
 			if hevy.Fetches() == 0 {
 				t.Fatal("the tool never started")
 			}
-			if err := tc.stop(r); err != nil {
+			if err := tc.stop(r, now); err != nil {
 				t.Fatal(err)
 			}
 			rows, reqs := r.ledger(), r.net.count()
