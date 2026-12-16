@@ -362,12 +362,27 @@ func (s *Service) Ask(parent context.Context, in Input) (Result, error) {
 	defer cancel(nil)
 	tools := in.Catalogue.Tools()
 
+	// Stop deletes the rows and raises the stop count under s.mu. Taking the same
+	// lock here for the final count check, the question insert and the
+	// registration means a Clear is either wholly before this (the count has moved
+	// and nothing is stored) or wholly after (the turn is registered and stopped,
+	// and its question is deleted). Without it a Clear could delete, this insert
+	// pass the old count, and the later cancel leave the question and a stopped
+	// notice stored (GYST-256 review, cycle 3). Only database calls run under the
+	// lock, never the provider call.
+	s.mu.Lock()
+	if s.stops.Load() != stopsBefore {
+		s.mu.Unlock()
+		return Result{}, nil // Clear won: nothing is stored, sent or shown
+	}
 	qid, err := s.Store.AddAssistantQuestion(question, s.Now())
 	if err != nil {
+		s.mu.Unlock()
 		return Result{}, ErrUnavailable
 	}
 	t := &turn{svc: s, id: qid, cancel: cancel, done: make(chan struct{})}
 	s.register(t)
+	s.mu.Unlock()
 	defer s.unregister(t)
 	ctx = context.WithValue(ctx, turnKey{}, t)
 

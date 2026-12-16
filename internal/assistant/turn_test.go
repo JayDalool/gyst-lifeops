@@ -534,6 +534,70 @@ func TestClearWithEmptyHistoryMidPreparationSendsNothing(t *testing.T) {
 	}
 }
 
+// delayedClearStore pauses Clear between its delete and its stop-count raise,
+// which Stop does under the Secretary lock, and reports when a question insert
+// lands in that gap. Cycle 3 of the GYST-256 review.
+type delayedClearStore struct {
+	*repository.Repository
+	once     sync.Once
+	hook     func()
+	deleted  chan struct{}
+	inserted chan struct{}
+}
+
+func (c *delayedClearStore) ListAssistantTurns(n int) ([]repository.AssistantTurn, error) {
+	rows, err := c.Repository.ListAssistantTurns(n)
+	c.once.Do(c.hook)
+	return rows, err
+}
+
+func (c *delayedClearStore) ClearAssistantTurns() error {
+	err := c.Repository.ClearAssistantTurns()
+	close(c.deleted)
+	// Without the lock the insert lands here and signals; with it the insert
+	// waits for this Clear, so the wait ends by timeout. Then a short pause lets
+	// an unlocked turn pass its own checks before the count is raised.
+	select {
+	case <-c.inserted:
+	case <-time.After(300 * time.Millisecond):
+	}
+	time.Sleep(50 * time.Millisecond)
+	return err
+}
+
+func (c *delayedClearStore) AddAssistantQuestion(q string, at time.Time) (int64, error) {
+	id, err := c.Repository.AddAssistantQuestion(q, at)
+	select {
+	case <-c.inserted:
+	default:
+		close(c.inserted)
+	}
+	return id, err
+}
+
+// Clear deletes, a preparation inserts its question in between, and the Clear
+// then raises the stop count: no question or notice may be stored, nothing sent.
+func TestClearDeleteThenInsertThenCountStoresNothing(t *testing.T) {
+	r := newRig(t, text("never sent"))
+	r.on()
+	store := &delayedClearStore{Repository: r.env.Svc.Repo, deleted: make(chan struct{}), inserted: make(chan struct{})}
+	svc := assistant.New(store, func() time.Time { return r.env.Svc.Now() })
+	cleared := make(chan error, 1)
+	store.hook = func() { // after the history read: start Clear and let it delete first
+		go func() { cleared <- svc.Clear() }()
+		<-store.deleted
+	}
+	if _, err := svc.Ask(context.Background(), assistant.Input{Question: "a fictional question", Provider: r.prov, Catalogue: r.catalogue()}); err != nil {
+		t.Fatalf("err = %v, want a quiet stop", err)
+	}
+	if err := <-cleared; err != nil {
+		t.Fatal(err)
+	}
+	if r.net.count() != 0 || r.ledger() != 0 || r.turns() != 0 {
+		t.Fatalf("requests %d, ledger rows %d, chat rows %d; want 0, 0 and 0", r.net.count(), r.ledger(), r.turns())
+	}
+}
+
 func TestQuestionIDNotReusedAfterClear(t *testing.T) {
 	r := newRig(t, text("ok"))
 	r.on()
