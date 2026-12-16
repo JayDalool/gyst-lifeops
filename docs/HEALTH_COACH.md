@@ -24,7 +24,7 @@ Set these in the server's private `.env`, then recreate the container:
 ```
 HEALTH_AI_PROVIDER=anthropic
 ANTHROPIC_API_KEY=<your key>
-# optional; default claude-opus-5-5
+# optional; default claude-sonnet-5-5 (Opus only when named here or in Settings)
 HEALTH_AI_MODEL=
 ```
 
@@ -33,7 +33,7 @@ For OpenAI instead:
 ```
 HEALTH_AI_PROVIDER=openai
 OPENAI_API_KEY=<your key>
-# optional; default gpt-5.6-sol (GPT-5.6 flagship; gpt-6-astra is the newer, pricier option)
+# optional; default gpt-5.6-sol (GPT-5.6 flagship; gpt-6-astra is the newer, pricier option) (no verified price since 2026-11-30: refused until a dated price is added)
 HEALTH_AI_MODEL=
 ```
 
@@ -110,7 +110,7 @@ the review screen) and nothing is written to the diary.
   implement the optional `FoodPhotoAnalyzer` capability, #243). OpenAI model:
   `gpt-6.1-sol`, or `HEALTH_AI_VISION_MODEL` when set. Anthropic model: the
   photo model saved in Settings (or `HEALTH_AI_VISION_MODEL`), otherwise
-  `claude-opus-5-5`. The variable must also be passed through
+  `claude-sonnet-5-5`. The variable must also be passed through
   `docker-compose.yml` to reach the container. When switching provider, clear
   a photo model saved for the other one.
 - The upload is held in memory only: no temp file, no disk. The type is sniffed

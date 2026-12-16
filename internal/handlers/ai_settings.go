@@ -7,6 +7,7 @@ import (
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // Settings → AI provider (GYST-169, Issue #218). The API key is write-only:
@@ -35,6 +36,8 @@ type aiSettingsData struct {
 type aiForm struct {
 	Provider, ChatModel, PhotoModel string
 	Notice, Error                   string
+	// SpendNotice and SpendError belong to the AI spending card.
+	SpendNotice, SpendError string
 }
 
 // aiNotice maps the ?ai= redirect marker to fixed text; anything else is "".
@@ -55,6 +58,10 @@ func (h *Handler) coach() healthcoach.Provider {
 	if h.Coach != nil || h.AIEnvManaged || h.Service == nil {
 		return h.Coach
 	}
+	meter := h.Meter
+	if meter == nil {
+		meter = spendmeter.Unwired
+	}
 	cfg, ok := h.Service.AIEffective()
 	if !ok {
 		return nil
@@ -67,9 +74,9 @@ func (h *Handler) coach() healthcoach.Provider {
 	var built healthcoach.Provider
 	switch cfg.Provider {
 	case services.AIProviderAnthropic:
-		built = healthcoach.NewAnthropic(cfg.Key, cfg.ChatModel).WithPhotoModel(cfg.PhotoModel)
+		built = healthcoach.NewAnthropic(cfg.Key, cfg.ChatModel, meter).WithPhotoModel(cfg.PhotoModel)
 	case services.AIProviderOpenAI:
-		built = healthcoach.NewOpenAI(cfg.Key, cfg.ChatModel).WithVisionModel(cfg.PhotoModel)
+		built = healthcoach.NewOpenAI(cfg.Key, cfg.ChatModel, meter).WithVisionModel(cfg.PhotoModel)
 	default:
 		return nil
 	}
@@ -97,10 +104,11 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 		view.Provider, view.ChatModel, view.PhotoModel = form.Provider, form.ChatModel, form.PhotoModel
 	}
 	ai := aiSettingsData{EnvManaged: h.AIEnvManaged, AISettingsView: view, Notice: form.Notice, Error: form.Error}
+	spend := h.spendCard(r.Context(), ai, form.SpendNotice, form.SpendError)
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai})
+	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend})
 }
 
 // aiAudit writes one settings.ai_key.* row. It has no detail, and a failure

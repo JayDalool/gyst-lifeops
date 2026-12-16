@@ -26,6 +26,7 @@ import (
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 	"lifeops-tracker/internal/services/providers"
+	"lifeops-tracker/internal/spendmeter"
 	"lifeops-tracker/internal/xp"
 )
 
@@ -60,6 +61,15 @@ type Handler struct {
 	// Coach answers Health questions (Issue #64). Nil means no AI provider is
 	// configured: the Coach page shows that state and the rest of Health works.
 	Coach healthcoach.Provider
+	// Meter is the spend-guarded transport every dynamic AI provider sends
+	// through (GYST-199). Nil means spendmeter.Unwired, which refuses every call.
+	Meter http.RoundTripper
+	// Ledger is the spend ledger the Settings card and the Coach warning read
+	// (GYST-199). Nil hides the card.
+	Ledger *spendmeter.Ledger
+	// AIEnvChatModel and AIEnvPhotoModel are the models the environment names,
+	// so Settings can say when Opus is on and from where.
+	AIEnvChatModel, AIEnvPhotoModel string
 	// AIEnvManaged is true when the server environment configures the AI
 	// provider (HEALTH_AI_PROVIDER or a provider key). The environment then
 	// takes precedence: the Settings form is disabled and saved settings are
@@ -325,6 +335,7 @@ type SettingsData struct {
 	BaseURL       string
 	Prayer        models.PrayerConfig
 	AI            aiSettingsData
+	Spend         spendView
 }
 
 type RoadmapFormData struct {
@@ -2258,6 +2269,12 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.aiSettingsPost(w, r)
 		return
 	}
+	// POST /settings/ai/correct: lower one held AI amount to what the Console
+	// shows (GYST-199). Needs the password again.
+	if len(segments) == 3 && segments[1] == "ai" && segments[2] == "correct" {
+		h.aiSpendCorrectPost(w, r)
+		return
+	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
 	// included. Behind the session guard (not auth-exempt) and the
 	// same-origin guard; GET is 405.
@@ -2292,7 +2309,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.

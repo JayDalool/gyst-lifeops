@@ -13,7 +13,8 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/anthropics/anthropic-sdk-go/shared"
-	"github.com/anthropics/anthropic-sdk-go/shared/constant"
+
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // anthropicBaseURL is unexported and constant in a normal build so an
@@ -22,8 +23,14 @@ import (
 // can change it, and only to a loopback address.
 var anthropicBaseURL = "https://api.anthropic.com/"
 
-// DefaultAnthropicModel is used when HEALTH_AI_MODEL is unset.
-const DefaultAnthropicModel = "claude-opus-5-5"
+// DefaultAnthropicModel is what a blank chat or photo model means. Sonnet 5.5
+// is the everyday model (GYST-199 c6); Opus runs only when Jay names it in
+// Settings or the environment, and never carries a fallback.
+const DefaultAnthropicModel = "claude-sonnet-5-5"
+
+// namedFallbackModel is the only fallback the meter allows, and only for chat on
+// DefaultAnthropicModel. Photos and every other model carry none.
+const namedFallbackModel = "claude-sonnet-5"
 
 // maxSteps bounds the tool loop: a handful of reads, then an answer.
 const maxSteps = 6
@@ -55,36 +62,50 @@ func (a *Anthropic) photoModelName() string {
 }
 
 // NewAnthropic builds the adapter. The key is passed explicitly and kept
-// only inside the SDK client.
-func NewAnthropic(apiKey, model string) *Anthropic {
-	return newAnthropic(apiKey, model)
+// only inside the SDK client. Every send goes through meter (GYST-199): a nil
+// meter fails closed through spendmeter.Unwired.
+func NewAnthropic(apiKey, model string, meter http.RoundTripper) *Anthropic {
+	return newAnthropic(apiKey, model, meter)
 }
 
-// newAnthropic lets tests point the client at a local server.
-func newAnthropic(apiKey, model string, extra ...option.RequestOption) *Anthropic {
+// newAnthropic requires the meter, so no path builds an unmetered client; a nil
+// meter fails closed through spendmeter.Unwired. Tests point it at a local server.
+func newAnthropic(apiKey, model string, meter http.RoundTripper, extra ...option.RequestOption) *Anthropic {
+	if meter == nil {
+		meter = spendmeter.Unwired
+	}
 	if model == "" {
 		model = DefaultAnthropicModel
 	}
-	opts := append([]option.RequestOption{
+	// The protected options go LAST so no extra option can replace them
+	// (GYST-199 review): a later WithHTTPClient would drop the meter, a later
+	// WithMaxRetries would allow a second send under one reservation.
+	opts := []option.RequestOption{
 		// The library's own environment reads (ANTHROPIC_AUTH_TOKEN, profile
 		// files, ANTHROPIC_CUSTOM_HEADERS) must not add a token or headers to
 		// requests that carry meal photos (#245 security review). The key is
 		// always the explicit one below.
 		option.WithoutEnvironmentDefaults(),
-		// A redirect would replay the photo and the x-api-key header to another
-		// host, which pinning the first URL does not prevent (docs/RULES.md
-		// §1.6). The 3xx comes back as an ordinary error instead.
-		option.WithHTTPClient(&http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}),
 		// Pinned so an environment variable (ANTHROPIC_BASE_URL) can't redirect
 		// health data and the key elsewhere. Tests override it explicitly.
 		option.WithBaseURL(anthropicBaseURL),
 		option.WithAPIKey(apiKey),
 		option.WithRequestTimeout(60 * time.Second),
-		option.WithMaxRetries(1),
+	}
+	opts = append(opts, extra...)
+	opts = append(opts,
+		// A redirect would replay the photo and the x-api-key header to another
+		// host, which pinning the first URL does not prevent (docs/RULES.md
+		// §1.6). The 3xx comes back as an ordinary error instead.
+		option.WithHTTPClient(&http.Client{
+			Transport:     meter,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}),
+		// One send per ledger reservation (GYST-199): the SDK never retries, so a
+		// busy answer is shown to Jay, who asks again himself.
+		option.WithMaxRetries(0),
 		option.WithMiddleware(noRetryOnCredit),
-	}, extra...)
+	)
 	return &Anthropic{model: model, client: anthropic.NewClient(opts...)}
 }
 
@@ -92,6 +113,7 @@ func (a *Anthropic) Name() string { return "anthropic" }
 
 func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) {
 	var out Response
+	ctx = spendmeter.WithLabel(ctx, coachLabel)
 	tools := make([]anthropic.BetaToolUnionParam, 0, len(req.Tools))
 	byName := map[string]Tool{}
 	for _, t := range req.Tools {
@@ -116,17 +138,21 @@ func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) 
 		}
 	}
 	for step := 0; step < maxSteps; step++ {
-		resp, err := a.client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
+		params := anthropic.BetaMessageNewParams{
 			Model:        a.model,
 			MaxTokens:    4000,
 			System:       []anthropic.BetaTextBlockParam{{Text: req.System}},
 			Messages:     messages,
 			Tools:        tools,
 			OutputConfig: anthropic.BetaOutputConfigParam{Effort: anthropic.BetaOutputConfigEffortLow},
-			// Refusals are re-served by the API's default fallback route.
-			Fallbacks: anthropic.BetaFallbacksParamUnion{OfDefault: constant.ValueOf[constant.Default]()},
-			Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
-		})
+		}
+		// Refusals on the default model are re-served by one named fallback, priced
+		// by the meter. No other model, and no photo, carries a fallback.
+		if a.model == DefaultAnthropicModel {
+			params.Fallbacks = anthropic.BetaFallbacksParamUnion{OfBetaFallbackArray: []anthropic.BetaFallbackParam{{Model: namedFallbackModel}}}
+			params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
+		}
+		resp, err := a.client.Beta.Messages.New(ctx, params)
 		if err != nil {
 			return Response{}, mapAnthropicError(err)
 		}
@@ -257,6 +283,9 @@ func noRetryOnCredit(req *http.Request, next option.MiddlewareNext) (*http.Respo
 // mapAnthropicError keeps vendor detail (which may echo request content) out
 // of the page and the logs.
 func mapAnthropicError(err error) error {
+	if s := spendRefusal(err); s != nil {
+		return s
+	}
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
 		if known := creditFailure(apiErr.StatusCode, []byte(apiErr.RawJSON())); known != nil {

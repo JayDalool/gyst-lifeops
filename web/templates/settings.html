@@ -178,6 +178,51 @@
   </form>
 </section>
 
+<section class="card mt-16 settings-card" id="ai-spend">
+  <h2 class="section-title">AI spending</h2>
+  {{with .Spend.Notice}}<p class="meta mt-8" role="status">{{.}}</p>{{end}}
+  {{with .Spend.Error}}<p class="warn-note mt-8" role="alert">{{.}}</p>{{end}}
+  {{if .Spend.Show}}
+  {{if .Spend.ReadError}}
+    <p class="warn-note mt-8" role="alert">{{.Spend.ReadText}}</p>
+  {{else}}
+    <p class="mt-8"><b>This month: {{.Spend.Month}}</b>{{if .Spend.CAD}} <span class="meta">({{.Spend.CAD}})</span>{{end}}</p>
+    <p class="meta mt-8">{{.Spend.CADNote}}</p>
+    {{with .Spend.PriceNotice}}<p class="warn-note mt-8" role="status">{{.}}</p>{{end}}
+    <progress class="mt-8" max="30" value="{{.Spend.BarValue}}" aria-label="AI spending this month against the US$20 and US$30 lines">{{.Spend.Month}}</progress>
+    <p class="meta">US$15 warning, US$20 stops questions and photos, US$30 stops all AI.</p>
+    <p class="{{if or (eq .Spend.Level "warning") (eq .Spend.Level "stopped20") (eq .Spend.Level "stopped30")}}warn-note{{else}}meta{{end}} mt-8" data-spend-level="{{.Spend.Level}}" role="status">{{.Spend.LevelText}}</p>
+    {{with .Spend.Room}}<p class="meta mt-8" data-spend-room>{{.}}</p>{{end}}
+    {{if .Spend.InFlight}}<p class="meta mt-8">A request is in flight. Its worst case is counted until the answer arrives.</p>{{end}}
+    {{if .Spend.Paused}}<p class="warn-note mt-8">AI is paused because several answers in a row were unclear. Correct the held amounts below, or wait for the pause to end.</p>{{end}}
+    {{if .Spend.AboveEstimate}}<p class="meta mt-8">One or more answers cost more than the estimate held for them. The real figure is counted.</p>{{end}}
+    <p class="meta mt-8">{{.Spend.Last}}</p>
+  {{end}}
+  {{range .Spend.NoPrice}}<p class="warn-note mt-8">{{.}}</p>{{end}}
+  {{range .Spend.Opus}}<p class="meta mt-8">{{.}}</p>{{end}}
+  {{if .Spend.EnvManaged}}<p class="meta mt-8">The server environment configures the provider. You can still correct held amounts here.</p>{{end}}
+  {{if .Spend.Held}}
+    <h3 class="mt-16">Amounts held</h3>
+    <p class="meta measure mt-8">These answers could not be confirmed, so their worst case still counts. Find each one on its provider's usage page by its time and number: the Anthropic Console for Anthropic rows, the OpenAI usage page for OpenAI rows. Type the amount that page shows. It can only go down.</p>
+    <form class="form-stack mt-16" method="post" action="/settings/ai/correct" autocomplete="off">
+      <label class="field"><span>Held row</span><select name="row" required>
+        {{range .Spend.Held}}<option value="{{.ID}}">#{{.ID}} · {{.Day}} {{.Time}} · {{.Provider}} · {{.Kind}} · {{.Model}} · held {{.Held}}</option>{{end}}
+      </select></label>
+      <label class="field"><span>Amount on the usage page (US$)</span><input name="amount" inputmode="decimal" maxlength="10" pattern="[0-9]{1,3}(\.[0-9]{1,6})?" required placeholder="0.00"></label>
+      <label class="field"><span>What the usage page showed</span><select name="reason" required>
+        <option value="not_billed">Not billed</option>
+        <option value="billed_less">Billed less than held</option>
+      </select></label>
+      <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Correct this row</button>
+    </form>
+  {{else if not .Spend.ReadError}}
+    <p class="meta mt-16">No amounts are held.</p>
+  {{end}}
+  {{end}}
+  <p class="meta mt-16">{{.Spend.Telephone}}</p>
+</section>
+
 <section class="card mt-16 settings-card">
   <h2 class="section-title">Data</h2>
   <div class="setting mt-8">
