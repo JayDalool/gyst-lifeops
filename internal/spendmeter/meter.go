@@ -71,6 +71,8 @@ type Label struct {
 var knownPairs = map[Label]Class{
 	{Agent: "coach", Task: "chat"}:        ClassNormal,
 	{Agent: "camera", Task: "meal_photo"}: ClassNormal,
+	// Secretary v1 chat (GYST-256): one normal-class pair, no urgent one.
+	{Agent: "secretary", Task: "chat"}: ClassNormal,
 }
 
 type labelKey struct{}

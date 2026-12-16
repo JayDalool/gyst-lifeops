@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"lifeops-tracker/internal/assistant"
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
@@ -38,6 +39,8 @@ type aiForm struct {
 	Notice, Error                   string
 	// SpendNotice and SpendError belong to the AI spending card.
 	SpendNotice, SpendError string
+	// SecretaryNotice and SecretaryError belong to the Secretary switch.
+	SecretaryNotice, SecretaryError string
 }
 
 // aiNotice maps the ?ai= redirect marker to fixed text; anything else is "".
@@ -84,6 +87,45 @@ func (h *Handler) coach() healthcoach.Provider {
 	return built
 }
 
+// secretaryProvider resolves the Secretary's provider for this request. The key
+// is the environment's Anthropic key while the environment manages AI (even when
+// an OpenAI key is also set, and whatever HEALTH_AI_PROVIDER says); otherwise the
+// saved key, but only when the saved provider is Anthropic. Anything else is nil:
+// "not set up yet" and no call. The model is fixed, whatever the saved or
+// environment chat model says, and there is no fallback model or beta.
+func (h *Handler) secretaryProvider() assistant.Provider {
+	if h.SecretaryProvider != nil {
+		return h.SecretaryProvider
+	}
+	key := ""
+	if h.AIEnvManaged {
+		key = h.AIEnvAnthropicKey
+	} else if h.Service != nil {
+		if cfg, ok := h.Service.AIEffective(); ok && cfg.Provider == services.AIProviderAnthropic {
+			key = cfg.Key
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	h.secretaryMu.Lock()
+	defer h.secretaryMu.Unlock()
+	if h.secretaryBuilt != nil && h.secretaryKey == key {
+		return h.secretaryBuilt
+	}
+	meter := h.Meter
+	if meter == nil {
+		meter = spendmeter.Unwired
+	}
+	built := healthcoach.NewAnthropic(key, healthcoach.DefaultAnthropicModel, meter).
+		WithSpendLabel(healthcoach.SecretaryLabel).
+		WithoutFallback().
+		WithContentCheck(assistant.ContentCheck).
+		WithSendBoundary(assistant.SendBoundary)
+	h.secretaryKey, h.secretaryBuilt = key, built
+	return built
+}
+
 func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status int, form aiForm) {
 	token, err := h.Service.CalendarToken()
 	if err != nil {
@@ -108,7 +150,12 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend})
+	card, err := h.secretaryCard(form.SecretaryNotice, form.SecretaryError)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card})
 }
 
 // aiAudit writes one settings.ai_key.* row. It has no detail, and a failure

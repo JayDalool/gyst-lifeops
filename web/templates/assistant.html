@@ -1,0 +1,59 @@
+{{define "content"}}
+{{/* Secretary (GYST-256, Issue #349): chat only. Replies are plain text (escaped, line breaks kept).
+     Fixed sentences are the server's, drawn apart from the model's words. No buttons come from model text. */}}
+<link rel="stylesheet" href="/static/css/ui-health-v3.css?v=hv3-13">
+<link rel="stylesheet" href="/static/css/ui-secretary.css?v=sec-1">
+<div class="gyst-scope hv3 hv3-coach sec">
+<header class="hv3-ph">
+  <div class="hv3-ph-copy"><p class="hv3-eyebrow">Ask about your day</p><h1>Secretary</h1><p class="hv3-eyebrow">Reads your tasks, projects, courses, prayer times, health and training</p></div>
+  {{if .Turns}}<form method="post" action="/assistant/clear"><button class="hv3-btn secondary small" type="submit">Clear chat</button></form>{{end}}
+</header>
+{{if and .Error (ne .State "ready")}}<p class="hv3-banner warn" role="alert" id="sec-error-state">{{template "gyst.icon" "circle-alert"}}<span>{{.Error}}</span></p>{{end}}
+{{if eq .State "off"}}
+<section class="hv3-card hv3-empty" aria-labelledby="sec-off" id="sec-state-off">
+  <span class="hv3-tile">{{template "gyst.icon" "info"}}</span>
+  <h2 id="sec-off">The Secretary is off</h2>
+  <p>It stays off until you turn it on in Settings. Nothing is sent to an AI while it is off.</p>
+  <a class="hv3-btn secondary small" href="/settings#secretary">Open Settings</a>
+</section>
+{{else if eq .State "notset"}}
+<section class="hv3-card hv3-empty" aria-labelledby="sec-notset" id="sec-state-notset">
+  <span class="hv3-tile">{{template "gyst.icon" "info"}}</span>
+  <h2 id="sec-notset">The Secretary isn't set up yet</h2>
+  <p>It needs an Anthropic key. Add one under AI provider in Settings. Everything else in GYST works without it.</p>
+  <a class="hv3-btn secondary small" href="/settings#ai">Open Settings</a>
+</section>
+{{else}}
+{{if .SpendWarning}}<p class="hv3-banner warn" role="status" id="sec-spend-warning">{{template "gyst.icon" "circle-alert"}}<span>{{.SpendWarning}}</span></p>{{end}}
+{{if .Error}}<p class="hv3-banner warn" role="alert" id="sec-error">{{template "gyst.icon" "circle-alert"}}<span>{{.Error}}</span></p>{{end}}
+<section class="hv3-thread" aria-label="Conversation">
+  {{if .Turns}}
+  <ol class="hv3-log" role="log" aria-live="polite">
+    {{range $t := .Turns}}
+    <li class="hv3-turn {{$t.Role}}"{{if $t.Last}} id="latest"{{end}}>
+      {{if eq $t.Role "user"}}<p class="hv3-me">{{$t.Text}}</p>
+      {{else}}<div class="hv3-ai"><span class="hv3-av" aria-hidden="true">{{template "gyst.icon" "spark"}}</span><div class="hv3-ai-b">
+        <p class="hv3-reply{{if $t.Notice}} sec-notice{{end}}">{{$t.Text}}</p>
+        {{if $t.Looked}}<p class="sec-looked">{{$t.Looked}}</p>{{end}}
+        {{if $t.LeftOut}}<p class="sec-looked">Some items were left out because they looked like keys or ID numbers.</p>{{end}}
+      </div></div>{{end}}
+    </li>
+    {{end}}
+  </ol>
+  {{else}}
+  <div class="hv3-hello"><h2>What can I look up?</h2><p class="hv3-s">I can read your tasks, projects, courses, prayer times, health and training. I can't change anything.</p></div>
+  <div class="hv3-prompts">
+    {{range .Prompts}}<form method="post" action="/assistant" data-assistant-form><input type="hidden" name="q" value="{{.}}"><button class="hv3-prompt" type="submit">{{.}}</button></form>{{end}}
+  </div>
+  {{end}}
+</section>
+<form class="hv3-composer" method="post" action="/assistant" data-assistant-form>
+  <label class="hv3-sr" for="sec-q">Ask the Secretary</label>
+  <textarea id="sec-q" name="q" rows="2" maxlength="1000" required placeholder="Ask about your day"{{if .Error}} aria-describedby="sec-error"{{end}}>{{.Question}}</textarea>
+  <button class="hv3-btn" type="submit" data-assistant-send>Send</button>
+</form>
+<script defer src="/static/js/assistant.js?v=sec-1"></script>
+<p class="hv3-foot">Read only: it can't change anything. Your question and what it reads are sent to Anthropic to answer; replies can take a few seconds. Chat is kept one year, or until you clear it. General guidance, not medical advice.</p>
+{{end}}
+</div>
+{{end}}

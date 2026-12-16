@@ -116,8 +116,11 @@ func spendProvider(p string) string {
 }
 
 func spendKind(agent string) string {
-	if agent == "camera" {
+	switch agent {
+	case "camera":
 		return "Photo"
+	case "secretary":
+		return "Secretary"
 	}
 	return "Coach"
 }

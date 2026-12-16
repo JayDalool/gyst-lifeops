@@ -1,0 +1,267 @@
+package handlers
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"lifeops-tracker/internal/assistant"
+	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/secretary"
+	"lifeops-tracker/internal/services"
+)
+
+// The Secretary (GYST-256, Issue #349): chat only. GET and POST /assistant and
+// POST /assistant/clear, plus the switch in Settings. The turn itself is in
+// internal/assistant; this file is the page, the provider and the switch.
+
+// secretaryOn reads the switch. A missing row, an error or no store is off.
+func (h *Handler) secretaryOn() bool {
+	if h.Service == nil || h.Service.Repo == nil {
+		return false
+	}
+	on, err := h.Service.Repo.SecretaryEnabled()
+	return err == nil && on
+}
+
+// secretaryReady is the switch on and a key present.
+func (h *Handler) secretaryReady() bool {
+	return h.secretaryOn() && h.secretaryProvider() != nil
+}
+
+type assistantPageData struct {
+	Page string
+	// State is "ready", "off" or "notset".
+	State        string
+	Turns        []assistant.ViewTurn
+	Question     string
+	Error        string
+	SpendWarning string
+	Prompts      []string
+}
+
+var assistantPrompts = []string{
+	"What is due today?",
+	"When is the next prayer?",
+	"Which projects have I neglected?",
+	"How has my training been this week?",
+}
+
+func (h *Handler) renderAssistant(w http.ResponseWriter, r *http.Request, status int, question, errText string) {
+	data := assistantPageData{Page: "assistant", State: "ready", Question: question, Error: errText, Prompts: assistantPrompts}
+	switch {
+	case !h.secretaryOn():
+		data.State = "off"
+	case h.secretaryProvider() == nil:
+		data.State = "notset"
+	}
+	if data.State == "ready" {
+		data.SpendWarning = h.coachSpendWarning(r.Context())
+		turns, err := h.Assistant.View()
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		data.Turns = turns
+	}
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	h.render(w, "assistant.html", data)
+}
+
+func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
+	if !postGuard(w, r, "GET, POST") {
+		return
+	}
+	if r.Method == http.MethodGet {
+		h.renderAssistant(w, r, http.StatusOK, "", "")
+		return
+	}
+	question := strings.TrimSpace(r.PostFormValue("q"))
+	switch {
+	case question == "":
+		h.renderAssistant(w, r, http.StatusBadRequest, question, "Type a question first")
+		return
+	case utf8.RuneCountInString(question) > assistant.MaxQuestion:
+		h.renderAssistant(w, r, http.StatusBadRequest, question, "Questions can be at most "+strconv.Itoa(assistant.MaxQuestion)+" characters")
+		return
+	}
+	// Off and not-set-up are answered here without reading any Health data; Ask
+	// checks both again, first thing.
+	provider := h.secretaryProvider()
+	switch {
+	case !h.secretaryOn():
+		h.renderAssistant(w, r, http.StatusConflict, question, assistant.ErrOff.Error())
+		return
+	case provider == nil:
+		h.renderAssistant(w, r, http.StatusServiceUnavailable, question, assistant.ErrNotSetUp.Error())
+		return
+	}
+	base, ok := h.healthBase(w)
+	if !ok {
+		return
+	}
+	// Only Hevy is wired as a syncer (secretary.New always adds it): calendar and
+	// mail never run during a turn, so the write list stays as c11 says.
+	cat, err := secretary.New(secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}})
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	_, err = h.Assistant.Ask(r.Context(), assistant.Input{Question: question, Provider: provider, Catalogue: cat})
+	if err != nil {
+		status := http.StatusBadGateway
+		switch {
+		case errors.Is(err, secretary.ErrOwnWords), errors.Is(err, secretary.ErrWithheld):
+			status = http.StatusBadRequest
+		case errors.Is(err, assistant.ErrBusy), errors.Is(err, assistant.ErrInFlight), assistant.IsSpendRefusal(err):
+			status = http.StatusTooManyRequests
+		case errors.Is(err, assistant.ErrOff):
+			status = http.StatusConflict
+		case errors.Is(err, assistant.ErrNotSetUp):
+			status = http.StatusServiceUnavailable
+		}
+		// Only the fixed sentence is shown, and only its category is logged: the
+		// question, the rows and the vendor text are never logged.
+		h.log().LogAttrs(r.Context(), slog.LevelWarn, "secretary refused",
+			slog.String("event", "secretary.failed"),
+			slog.String("category", err.Error()),
+			slog.String("request_id", requestIDFrom(r.Context())))
+		shown := question
+		if errors.Is(err, secretary.ErrOwnWords) {
+			shown = "" // the typed key is never put back on the page
+		}
+		h.renderAssistant(w, r, status, shown, err.Error())
+		return
+	}
+	http.Redirect(w, r, "/assistant#latest", http.StatusSeeOther)
+}
+
+func (h *Handler) assistantClear(w http.ResponseWriter, r *http.Request) {
+	if !postGuard(w, r, "POST") {
+		return
+	}
+	if err := h.Assistant.Clear(); err != nil {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+}
+
+// ---- the switch in Settings -------------------------------------------------
+
+// secretaryCard is what settings.html shows for the Secretary switch.
+type secretaryCard struct {
+	On         bool
+	KeyReady   bool
+	Notice     string
+	Error      string
+	EnvManaged bool
+}
+
+const (
+	secretaryMsgOn       = "The Secretary is on."
+	secretaryMsgOff      = "The Secretary is off."
+	secretaryMsgPassword = "Incorrect password. Nothing was changed."
+)
+
+func (h *Handler) secretaryCard(notice, errText string) (secretaryCard, error) {
+	on, err := h.Service.Repo.SecretaryEnabled()
+	if err != nil {
+		return secretaryCard{}, err
+	}
+	return secretaryCard{On: on, KeyReady: h.secretaryProvider() != nil, Notice: notice, Error: errText, EnvManaged: h.AIEnvManaged}, nil
+}
+
+// secretaryAudit writes one settings row for a try at the switch. It has no
+// detail; a failure is logged by action and request id only.
+func (h *Handler) secretaryAudit(r *http.Request, action, outcome string) {
+	ingress, _, _ := loginClient(r)
+	if err := h.Service.RecordAudit(r.Context(), repository.AuditEvent{
+		ActorType: services.AuditActorHuman, ActorRef: services.SessionActorRef(sessionToken(r)),
+		Ingress: ingress, Action: action, TargetRef: "settings:secretary",
+		Outcome: outcome, RequestID: requestIDFrom(r.Context()),
+	}); err != nil {
+		h.log().Error("audit write failed", "action", action, "request_id", requestIDFrom(r.Context()))
+	}
+}
+
+// secretarySwitchPost is POST /settings/secretary. Same guards as /settings/ai:
+// POST only, same origin, the login throttle, the GYST password. Turning on or off
+// writes secretary_switch and one audit row, and nothing else (Jay's Q1 option A:
+// c11 is about what a question changes). Turning off stops any running question
+// before it returns. It works when the environment manages AI.
+func (h *Handler) secretarySwitchPost(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		methodNotAllowed(w)
+		return
+	}
+	if requireSameOrigin(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, aiBodyLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	action := r.PostForm.Get("action")
+	if action != "on" && action != "off" {
+		http.Error(w, "unknown action", http.StatusBadRequest)
+		return
+	}
+	ingress, key, client := loginClient(r)
+	attempt := h.admitLogin(ingress, key, client)
+	if attempt == nil {
+		h.renderSettings(w, r, http.StatusTooManyRequests, aiForm{SecretaryError: throttledMessage})
+		return
+	}
+	defer attempt.Release()
+	if err := h.Auth.VerifyPassword(r.PostForm.Get("password")); err != nil {
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			serverError(w, err)
+			return
+		}
+		attempt.Fail()
+		h.secretaryAudit(r, services.AuditActionReauthFailed, services.AuditOutcomeFailed)
+		h.renderSettings(w, r, http.StatusUnauthorized, aiForm{SecretaryError: secretaryMsgPassword})
+		return
+	}
+	attempt.Succeed()
+
+	now := h.Service.Now()
+	auditAction, marker := services.AuditActionSecretaryOn, "on"
+	write := func() error { return h.Service.Repo.SetSecretaryEnabled(true, now) }
+	if action == "off" {
+		auditAction, marker = services.AuditActionSecretaryOff, "off"
+		write = func() error { return h.Service.Repo.SetSecretaryEnabled(false, now) }
+	}
+	var err error
+	if action == "off" {
+		err = h.Assistant.Stop(write)
+	} else {
+		err = write()
+	}
+	if err != nil {
+		h.secretaryAudit(r, auditAction, services.AuditOutcomeFailed)
+		serverError(w, err)
+		return
+	}
+	h.secretaryAudit(r, auditAction, services.AuditOutcomeSuccess)
+	http.Redirect(w, r, "/settings?secretary="+marker+"#secretary", http.StatusSeeOther)
+}
+
+func secretaryNotice(marker string) string {
+	switch marker {
+	case "on":
+		return secretaryMsgOn
+	case "off":
+		return secretaryMsgOff
+	}
+	return ""
+}

@@ -178,6 +178,20 @@
   </form>
 </section>
 
+<section class="card mt-16 settings-card" id="secretary">
+  <h2 class="section-title">Secretary</h2>
+  <p class="meta measure mt-8">The Secretary answers typed questions from your tasks, projects, courses, prayer times, health and training. It only reads: it can't change anything. Each question sends the question, a short summary of your day and what it looks up to Anthropic. It is off until you turn it on here, and it needs an Anthropic key under AI provider.</p>
+  {{with .Secretary.Notice}}<p class="meta mt-8" role="status">{{.}}</p>{{end}}
+  {{with .Secretary.Error}}<p class="warn-note mt-8" role="alert">{{.}}</p>{{end}}
+  <p class="mt-8" data-secretary-state="{{if .Secretary.On}}on{{else}}off{{end}}"><b>{{if .Secretary.On}}On{{else}}Off{{end}}</b>{{if not .Secretary.KeyReady}} <span class="meta">· no Anthropic key yet</span>{{end}}</p>
+  <form class="form-stack mt-16" method="post" action="/settings/secretary" autocomplete="off">
+    <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required><small>Required to turn the Secretary on or off.</small></label>
+    <div class="form-row">
+      {{if .Secretary.On}}<button class="btn danger" type="submit" name="action" value="off">Turn off</button>{{else}}<button class="btn" type="submit" name="action" value="on">Turn on</button>{{end}}
+    </div>
+  </form>
+</section>
+
 <section class="card mt-16 settings-card" id="ai-spend">
   <h2 class="section-title">AI spending</h2>
   {{with .Spend.Notice}}<p class="meta mt-8" role="status">{{.}}</p>{{end}}

@@ -40,7 +40,58 @@ type Anthropic struct {
 	client     anthropic.Client
 	model      string
 	photoModel string
+
+	// The four options below are for the Secretary only (GYST-256). All are zero
+	// for the Coach and the camera, whose requests stay byte for byte as they were.
+	label        *spendmeter.Label
+	noFallback   bool
+	contentCheck func(string) error
+	boundary     SendBoundary
 }
+
+// SendBoundary runs before every request of a tool loop, innermost before the
+// meter. It returns a release function that runs when the request has ended, or
+// an error that stops the request before it reserves or sends anything.
+type SendBoundary func(ctx context.Context) (release func(), err error)
+
+// SecretaryLabel is the spending label of the Secretary's chat (GYST-256).
+var SecretaryLabel = spendmeter.Label{Agent: "secretary", Task: "chat"}
+
+// WithSpendLabel sets the label the spend ledger records instead of the Coach's.
+func (a *Anthropic) WithSpendLabel(l spendmeter.Label) *Anthropic {
+	a.label = &l
+	return a
+}
+
+// WithoutFallback sends no fallback model and no fallback beta (GYST-256 R4).
+func (a *Anthropic) WithoutFallback() *Anthropic {
+	a.noFallback = true
+	return a
+}
+
+// WithContentCheck makes Respond check every text block, every tool input and the
+// joined reply before any of it is reused, run or returned. A non-nil error from
+// check stops the loop with that error: no tool runs and no further request goes.
+func (a *Anthropic) WithContentCheck(check func(string) error) *Anthropic {
+	a.contentCheck = check
+	return a
+}
+
+// WithSendBoundary installs b ahead of the meter for every request.
+func (a *Anthropic) WithSendBoundary(b SendBoundary) *Anthropic {
+	a.boundary = b
+	return a
+}
+
+// SecretaryReady reports whether every Secretary protection is in place: the
+// Secretary's own label, no fallback, a content check and a send boundary. The
+// turn code refuses a provider for which this is false (fails closed).
+func (a *Anthropic) SecretaryReady() bool {
+	return a.label != nil && *a.label == SecretaryLabel && a.noFallback && a.contentCheck != nil && a.boundary != nil
+}
+
+// Model reports the chat model, so a wiring test can prove it is pinned.
+func (a *Anthropic) Model() string { return a.model }
 
 // WithPhotoModel sets the model used for meal photos; empty keeps the default.
 func (a *Anthropic) WithPhotoModel(model string) *Anthropic {
@@ -77,6 +128,7 @@ func newAnthropic(apiKey, model string, meter http.RoundTripper, extra ...option
 	if model == "" {
 		model = DefaultAnthropicModel
 	}
+	a := &Anthropic{model: model}
 	// The protected options go LAST so no extra option can replace them
 	// (GYST-199 review): a later WithHTTPClient would drop the meter, a later
 	// WithMaxRetries would allow a second send under one reservation.
@@ -105,15 +157,60 @@ func newAnthropic(apiKey, model string, meter http.RoundTripper, extra ...option
 		// busy answer is shown to Jay, who asks again himself.
 		option.WithMaxRetries(0),
 		option.WithMiddleware(noRetryOnCredit),
+		option.WithMiddleware(a.atBoundary),
 	)
-	return &Anthropic{model: model, client: anthropic.NewClient(opts...)}
+	a.client = anthropic.NewClient(opts...)
+	return a
+}
+
+// atBoundary is the Secretary's send boundary (GYST-256). It wraps the meter, so
+// the check and the reservation happen under one hold. With no boundary set (the
+// Coach, the camera) it passes the request straight on.
+func (a *Anthropic) atBoundary(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+	if a.boundary == nil {
+		return next(req)
+	}
+	release, err := a.boundary(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return next(req)
 }
 
 func (a *Anthropic) Name() string { return "anthropic" }
 
+// checkReply applies the content check, when one is set, to each text block, to
+// each tool input and to the text blocks joined as Respond will return them: a
+// card number split across two blocks passes each alone and hits joined.
+func (a *Anthropic) checkReply(resp *anthropic.BetaMessage) error {
+	if a.contentCheck == nil {
+		return nil
+	}
+	var text []string
+	for _, block := range resp.Content {
+		switch b := block.AsAny().(type) {
+		case anthropic.BetaTextBlock:
+			if err := a.contentCheck(b.Text); err != nil {
+				return err
+			}
+			text = append(text, b.Text)
+		case anthropic.BetaToolUseBlock:
+			if err := a.contentCheck(b.JSON.Input.Raw()); err != nil {
+				return err
+			}
+		}
+	}
+	return a.contentCheck(strings.TrimSpace(strings.Join(text, "\n\n")))
+}
+
 func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) {
 	var out Response
-	ctx = spendmeter.WithLabel(ctx, coachLabel)
+	label := coachLabel
+	if a.label != nil {
+		label = *a.label
+	}
+	ctx = spendmeter.WithLabel(ctx, label)
 	tools := make([]anthropic.BetaToolUnionParam, 0, len(req.Tools))
 	byName := map[string]Tool{}
 	for _, t := range req.Tools {
@@ -148,7 +245,7 @@ func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) 
 		}
 		// Refusals on the default model are re-served by one named fallback, priced
 		// by the meter. No other model, and no photo, carries a fallback.
-		if a.model == DefaultAnthropicModel {
+		if a.model == DefaultAnthropicModel && !a.noFallback {
 			params.Fallbacks = anthropic.BetaFallbacksParamUnion{OfBetaFallbackArray: []anthropic.BetaFallbackParam{{Model: namedFallbackModel}}}
 			params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
 		}
@@ -158,6 +255,11 @@ func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) 
 		}
 		if resp.StopReason == anthropic.BetaStopReasonRefusal {
 			return Response{}, ErrDeclined
+		}
+		// The Secretary's content check runs on the reply before any of it is sent
+		// back, run or shown (GYST-256): a hit here costs no further request.
+		if err := a.checkReply(resp); err != nil {
+			return Response{}, err
 		}
 		messages = append(messages, resp.ToParam())
 		var text []string

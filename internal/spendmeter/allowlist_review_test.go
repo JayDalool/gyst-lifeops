@@ -141,3 +141,38 @@ func TestModelIsBoundToItsProviderBeforeReserve(t *testing.T) {
 		t.Fatalf("%d sends, %d rows, want 0 and 0", sent, countRows(t, database, "ai_spend_ledger"))
 	}
 }
+
+// GYST-256: the label list is exactly Coach chat, camera meal photos and the
+// Secretary's chat, all normal class. Any other Secretary pair, and a pair with a
+// Secretary half missing, is refused with nothing sent and no ledger row.
+func TestKnownPairsIncludeSecretaryChatOnly(t *testing.T) {
+	want := map[Label]Class{
+		{Agent: "coach", Task: "chat"}:        ClassNormal,
+		{Agent: "camera", Task: "meal_photo"}: ClassNormal,
+		{Agent: "secretary", Task: "chat"}:    ClassNormal,
+	}
+	if len(knownPairs) != len(want) {
+		t.Fatalf("knownPairs has %d entries, want %d", len(knownPairs), len(want))
+	}
+	for l, c := range want {
+		if knownPairs[l] != c {
+			t.Errorf("%+v: class %q, want %q", l, knownPairs[l], c)
+		}
+	}
+	database, l, _ := newFixture(t)
+	sent := 0
+	m := &Meter{Ledger: l, Next: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		sent++
+		return nil, errors.New("not sent")
+	})}
+	body := smallBody("claude-sonnet-5-5", 10)
+	for _, lb := range []Label{{"secretary", "other"}, {"secretary", ""}, {"other", "chat"}, {"", "chat"}} {
+		req, _ := http.NewRequestWithContext(WithLabel(context.Background(), lb), http.MethodPost, "https://api.anthropic.com/v1/messages?beta=true", bytes.NewReader(body))
+		if _, err := m.RoundTrip(req); !errors.Is(err, ErrNoLabel) {
+			t.Errorf("label %+v: err = %v, want ErrNoLabel", lb, err)
+		}
+	}
+	if sent != 0 || countRows(t, database, "ai_spend_ledger") != 0 {
+		t.Fatalf("%d sends and %d rows after refusals, want 0 and 0", sent, countRows(t, database, "ai_spend_ledger"))
+	}
+}

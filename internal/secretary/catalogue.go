@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"lifeops-tracker/internal/clock"
@@ -208,6 +209,11 @@ type Catalogue struct {
 	deps  Deps
 	fresh *Freshener
 	specs []ToolSpec
+	// skipped counts what this Catalogue left out of its turn (GYST-256): list
+	// rows, Health and Hevy rows, brief prunes and the gate stop. The package-wide
+	// guard counter is a day total for the logs and cannot say what one turn lost.
+	skippedMu sync.Mutex
+	skipped   int
 }
 
 // New builds a Catalogue and checks it against the allowlist.
@@ -285,6 +291,14 @@ func (c *Catalogue) Tools() []healthcoach.Tool {
 		out = append(out, c.gate(s.tool(before)))
 	}
 	return out
+}
+
+// Skipped is how many items this Catalogue left out so far (GYST-256). It does
+// not count history messages CheckRequest drops: those are not this turn's data.
+func (c *Catalogue) Skipped() int {
+	c.skippedMu.Lock()
+	defer c.skippedMu.Unlock()
+	return c.skipped
 }
 
 // Freshness is the turn's freshness checker; BuildDayBrief reads it with Peek.
