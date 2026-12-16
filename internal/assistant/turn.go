@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -80,6 +81,11 @@ type Service struct {
 	// question row and its context, and holds it through the reservation and the
 	// send, so Clear or off either run before the step or after it ends.
 	mu sync.Mutex
+
+	// stops counts finished Stop calls (Clear, off). Ask compares it across its
+	// preparation: with an empty history a Clear leaves two equal reads, so rows
+	// alone cannot show it (GYST-256 review finding 1).
+	stops atomic.Uint64
 
 	regMu sync.Mutex
 	turns map[*turn]struct{}
@@ -232,6 +238,7 @@ func (s *Service) Stop(write func() error) error {
 	s.cancelAll()
 	s.mu.Lock()
 	err := write()
+	s.stops.Add(1) // before the lock opens, so a later Ask start sees it
 	s.mu.Unlock()
 	s.cancelAll()
 	return err
@@ -321,6 +328,7 @@ func (s *Service) Ask(parent context.Context, in Input) (Result, error) {
 	defer s.release()
 
 	// 5. The last 8 stored messages, whole pairs only.
+	stopsBefore := s.stops.Load()
 	rows, err := s.Store.ListAssistantTurns(HistoryRows)
 	if err != nil {
 		return Result{}, ErrUnavailable
@@ -370,7 +378,7 @@ func (s *Service) Ask(parent context.Context, in Input) (Result, error) {
 	if again, err := s.Store.ListAssistantTurns(HistoryRows + 1); err != nil {
 		_ = s.Store.DeleteUnansweredAssistantQuestion(qid)
 		return Result{}, ErrUnavailable
-	} else if !sameTurns(rows, again, qid) {
+	} else if s.stops.Load() != stopsBefore || !sameTurns(rows, again, qid) {
 		_ = s.Store.DeleteUnansweredAssistantQuestion(qid)
 		return Result{QuestionID: qid}, nil // Clear won: nothing is sent, saved or shown
 	}

@@ -513,6 +513,27 @@ func TestClearBetweenHistoryReadAndRegistrationSendsNothing(t *testing.T) {
 	}
 }
 
+// Finding 1, empty history: Clear on the same service ends after the first read
+// and before registration. Both reads are then empty, so only the service's own
+// stop count can tell that a Clear happened in between.
+func TestClearWithEmptyHistoryMidPreparationSendsNothing(t *testing.T) {
+	r := newRig(t, text("never sent"))
+	r.on()
+	store := &clearingStore{Repository: r.env.Svc.Repo}
+	svc := assistant.New(store, func() time.Time { return r.env.Svc.Now() })
+	store.hook = func() {
+		if err := svc.Clear(); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := svc.Ask(context.Background(), assistant.Input{Question: "a fictional question", Provider: r.prov, Catalogue: r.catalogue()}); err != nil {
+		t.Fatalf("err = %v, want a quiet stop", err)
+	}
+	if r.net.count() != 0 || r.ledger() != 0 || r.turns() != 0 {
+		t.Fatalf("requests %d, ledger rows %d, chat rows %d; want 0, 0 and 0", r.net.count(), r.ledger(), r.turns())
+	}
+}
+
 func TestQuestionIDNotReusedAfterClear(t *testing.T) {
 	r := newRig(t, text("ok"))
 	r.on()
