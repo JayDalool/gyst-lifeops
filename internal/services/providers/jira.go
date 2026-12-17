@@ -61,7 +61,7 @@ func (p Jira) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapshot
 	req.Header.Set("Accept", "application/json")
 	client := p.Client
 	if client == nil {
-		client = Client()
+		client = httpClient()
 	}
 	// Never follow redirects: a 3xx is an error and the credential is not replayed.
 	noRedirect := *client

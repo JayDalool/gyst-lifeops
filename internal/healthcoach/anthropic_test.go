@@ -46,7 +46,7 @@ func jsonReply(status int, body string) func(http.ResponseWriter) {
 }
 
 func message(stop string, content string) string {
-	return `{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"` + stop + `","content":` + content + `,"usage":{"input_tokens":1,"output_tokens":1}}`
+	return `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-5","stop_reason":"` + stop + `","content":` + content + `,"usage":{"input_tokens":1,"output_tokens":1}}`
 }
 
 func newFake(t *testing.T, replies ...func(http.ResponseWriter)) (*Anthropic, *fakeAPI) {
@@ -54,7 +54,7 @@ func newFake(t *testing.T, replies ...func(http.ResponseWriter)) (*Anthropic, *f
 	f := &fakeAPI{replies: replies}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	return newAnthropic("test-only-key", "", option.WithBaseURL(srv.URL), option.WithMaxRetries(0)), f
+	return newAnthropic("test-only-key", "", http.DefaultTransport, option.WithBaseURL(srv.URL), option.WithMaxRetries(0)), f
 }
 
 func TestAnthropicToolLoop(t *testing.T) {
@@ -78,7 +78,9 @@ func TestAnthropicToolLoop(t *testing.T) {
 		t.Fatalf("requests %d", len(f.requests))
 	}
 	first, second := f.requests[0], f.requests[1]
-	if first["model"] != DefaultAnthropicModel || first["fallbacks"] != "default" {
+	// The named fallback replaces the old "default" route (GYST-199 P6).
+	fb, _ := first["fallbacks"].([]any)
+	if first["model"] != DefaultAnthropicModel || len(fb) != 1 || fb[0].(map[string]any)["model"] != namedFallbackModel {
 		t.Fatalf("model/fallbacks: %v %v", first["model"], first["fallbacks"])
 	}
 	if oc, _ := first["output_config"].(map[string]any); oc["effort"] != "low" {
@@ -160,7 +162,7 @@ func (c *captureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestAnthropicBaseURLIsPinned(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "http://attacker.invalid")
 	capture := &captureTransport{}
-	a := newAnthropic("test-only-key", "", option.WithMaxRetries(0), option.WithHTTPClient(&http.Client{Transport: capture}))
+	a := newAnthropic("test-only-key", "", capture, option.WithMaxRetries(0))
 	_, _ = a.Respond(context.Background(), Request{System: "s", History: []Message{{Role: "user", Text: "hi"}}})
 	if !strings.HasPrefix(capture.url, "https://api.anthropic.com/") {
 		t.Fatalf("request went to %q", capture.url)
