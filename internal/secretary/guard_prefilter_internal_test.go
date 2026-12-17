@@ -358,10 +358,10 @@ func TestLookAlikesMissInBothPaths(t *testing.T) {
 	for _, c := range []struct {
 		k    *kwSet
 		text string
-	}{{licenceKW, "licen\u017Fe key ABCD"}, {passportKW, "pa\u017F\u017Fport AB123456"}, {ssnKW, "\u017F\u017Fn 123-45-6789"}, {bankKW, "\u212Aank 1234"}} {
+	}{{licenceKW, "licen\u017Fe key ABCD"}, {passportKW, "pa\u017F\u017Fport AB123456"}, {ssnKW, "\u017F\u017Fn 123-45-6789"}, {bankKW, "ban\u212A 1234"}} {
 		p, _ := prepare(c.text)
 		got, want := findKW(c.k, p), findKW(oracleOf(c.k), p)
-		if len(want) == 0 && c.k != bankKW {
+		if len(want) == 0 {
 			t.Errorf("%q: the regexp should match this fold", c.text)
 		}
 		if !sameSpans(got, want) {
@@ -496,7 +496,8 @@ func (e emptyImporter) Import(path string) (*types.Package, error) {
 }
 
 // switchProblems type-checks the package files and lists every package-level
-// variable whose underlying type is a function signature. That catches any
+// variable whose underlying type is a function signature, and any
+// package-level bool (a possible runtime switch). That catches any
 // function-typed var however it is written: a func literal, an alias of a
 // function (a renamed findKW), a method expression with or without
 // parentheses, or a named func type set in init(). A var whose type comes
@@ -543,6 +544,10 @@ func switchProblems(srcs map[string]string) []string {
 					}
 					if _, isFunc := v.Type().Underlying().(*types.Signature); isFunc {
 						out = append(out, fmt.Sprintf("package-level var %s has function type %s", id.Name, v.Type()))
+						continue
+					}
+					if b, isBasic := v.Type().Underlying().(*types.Basic); isBasic && b.Info()&types.IsBoolean != 0 {
+						out = append(out, fmt.Sprintf("package-level bool %s: a flag could switch the prefilter", id.Name))
 						continue
 					}
 					if b, isBasic := v.Type().Underlying().(*types.Basic); isBasic && b.Kind() == types.Invalid && i < len(vs.Values) {
