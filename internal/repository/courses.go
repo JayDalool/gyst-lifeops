@@ -79,6 +79,9 @@ func (r *Repository) CourseByID(id int64) (models.Course, error) {
 }
 
 func (r *Repository) CreateCourse(c *models.Course) error {
+	if err := checkDates(c.TargetDate); err != nil {
+		return err
+	}
 	c.Status = clean(c.Status, "active")
 	if c.ProgressPercent < 0 {
 		c.ProgressPercent = 0
@@ -100,6 +103,9 @@ func (r *Repository) CreateCourse(c *models.Course) error {
 }
 
 func (r *Repository) UpdateCourse(c *models.Course) error {
+	if err := checkDates(c.TargetDate); err != nil {
+		return err
+	}
 	c.Status = clean(c.Status, "active")
 	if c.ProgressPercent < 0 {
 		c.ProgressPercent = 0
@@ -154,6 +160,9 @@ func (r *Repository) LearningBlockByID(id int64) (models.LearningBlock, error) {
 }
 
 func (r *Repository) CreateLearningBlock(b *models.LearningBlock) error {
+	if err := checkDates(b.DueDate); err != nil {
+		return err
+	}
 	b.BlockType = clean(b.BlockType, "lesson")
 	b.Status = clean(b.Status, "pending")
 	b.RepeatType = clean(b.RepeatType, "none")
@@ -208,6 +217,9 @@ func (r *Repository) DeleteLearningBlock(courseID, blockID int64) error {
 // a row, so a repeated Later never duplicates it. This is the only place
 // catch-ups are created.
 func (r *Repository) PostponeLearningBlock(courseID, blockID int64, newDue string) (bool, error) {
+	if err := checkDates(newDue); err != nil {
+		return false, err
+	}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return false, err

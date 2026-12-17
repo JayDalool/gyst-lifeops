@@ -3,6 +3,7 @@ package healthcoach
 import (
 	"context"
 	"encoding/base64"
+	"lifeops-tracker/internal/spendmeter"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -23,6 +24,7 @@ func (a *Anthropic) AnalyzeFoodPhoto(ctx context.Context, jpeg []byte) (FoodPhot
 	if len(jpeg) == 0 || len(jpeg) > maxPhotoBytes {
 		return FoodPhotoResult{}, ErrUnavailable
 	}
+	ctx = spendmeter.WithLabel(ctx, photoLabel)
 	resp, err := a.client.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:     a.photoModelName(),
 		MaxTokens: 4000,

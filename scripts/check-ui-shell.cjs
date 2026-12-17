@@ -780,25 +780,45 @@ function offlinePage(html) {
 // GYST-188 c5 (spec a3 section 7): signin.js shows the show button and flips the field, and does nothing else.
 function signinChecks() {
   const code = fs.readFileSync('web/static/js/signin.js', 'utf8');
-  for (const bad of [/\bfetch\b/, /XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /localStorage|sessionStorage|indexedDB/, /document\.cookie/, /innerHTML|outerHTML|insertAdjacentHTML/, /document\.write/, /\beval\b|\bFunction\s*\(/, /setTimeout|setInterval|requestAnimationFrame/, /import\s*\(|importScripts/, /location\s*[.=]|history\./])
+  for (const bad of [/\bfetch\b/, /XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /localStorage|sessionStorage|indexedDB/, /document\.cookie/, /innerHTML|outerHTML|insertAdjacentHTML/, /document\.write/, /\beval\b|\bFunction\s*\(/, /setTimeout|setInterval|requestAnimationFrame/, /import\s*\(|importScripts/, /location\s*[.=]|history\./, /\bvalue\b/])
     assert(!bad.test(code), 'signin.js must not use ' + bad);
   assert(code.split('\n').length <= 19, 'signin.js stays short enough to read line by line');
   // GYST-188 review finding: a readable password reached the Chromium profile (Sessions files) and Back.
   // So: autocomplete off while shown; masked again on submit and pagehide, before anything is sent or kept.
+  // GYST-215: the typed password is never read, written, copied or left in a global. The stub input counts
+  // every read and write of .value, and the globals are compared before and after every event.
   function run(present) {
+    // Every registered callback is kept: a browser runs all of them, so a second listener must not hide the first.
     const events = {}, clicks = {}, formEvents = {}, winEvents = {};
-    const button = {hidden: true, attrs: {'aria-pressed': 'false'}, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(n, f) { clicks[n] = f; }};
-    const input = {type: 'password', autocomplete: 'current-password', form: {addEventListener: (n, f) => { formEvents[n] = f; }}};
-    vm.runInNewContext(code, {
-      document: {
-        addEventListener: (n, f) => { events[n] = f; },
-        querySelector: sel => { assert.equal(sel, '[data-signin-show]'); return present ? button : null; },
-        getElementById: id => { assert.equal(id, 'password'); return input; },
-      },
-      window: {addEventListener: (n, f) => { winEvents[n] = f; }},
-    });
-    events.DOMContentLoaded();
-    return {button, input, click: () => clicks.click(), submit: () => formEvents.submit(), pagehide: () => winEvents.pagehide(), formEvents, winEvents};
+    const reg = (store, n, f) => { (store[n] = store[n] || []).push(f); };
+    let reads = 0, writes = 0, held = 'fictional-typed-text';
+    const button = {hidden: true, attrs: {'aria-pressed': 'false'}, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(n, f) { reg(clicks, n, f); }};
+    const input = {type: 'password', autocomplete: 'current-password', form: {addEventListener: (n, f) => { reg(formEvents, n, f); }}};
+    Object.defineProperty(input, 'value', {get() { reads++; return held; }, set(v) { writes++; held = v; }});
+    const win = {addEventListener: (n, f) => { reg(winEvents, n, f); }};
+    const doc = {
+      addEventListener: (n, f) => { reg(events, n, f); },
+      querySelector: sel => { assert.equal(sel, '[data-signin-show]'); return present ? button : null; },
+      getElementById: id => { assert.equal(id, 'password'); return input; },
+    };
+    const context = vm.createContext({document: doc, window: win});
+    const keys = () => JSON.stringify([Object.keys(context).sort(), Object.keys(win).sort(), Object.keys(doc).sort()]);
+    const before = keys();
+    vm.runInContext(code, context);
+    // The exact listener set, so a read inside a listener that never fires cannot escape the counters.
+    assert.deepEqual(Object.keys(events), ['DOMContentLoaded'], 'signin.js listens to DOMContentLoaded only');
+    events.DOMContentLoaded.forEach(f => f());
+    const one = store => Object.values(store).every(list => list.length === 1);
+    assert(one(events) && one(clicks) && one(formEvents) && one(winEvents), 'signin.js registers one callback per event');
+    assert.deepEqual([Object.keys(clicks), Object.keys(formEvents), Object.keys(winEvents)], present ? [['click'], ['submit'], ['pagehide']] : [[], [], []], 'the exact set of listeners');
+    const check = () => {
+      assert.equal(keys(), before, 'signin.js left a global or a property behind');
+      assert.equal(reads, 0, 'signin.js read the password value');
+      assert.equal(writes, 0, 'signin.js wrote the password value');
+      assert.equal(held, 'fictional-typed-text');
+    };
+    check();
+    return {button, input, check, click: () => { clicks.click.forEach(f => f()); check(); }, submit: () => { formEvents.submit.forEach(f => f()); check(); }, pagehide: () => { winEvents.pagehide.forEach(f => f()); check(); }, formEvents, winEvents};
   }
   const masked = s => { assert.equal(s.input.type, 'password'); assert.equal(s.input.autocomplete, 'current-password'); assert.equal(s.button.attrs['aria-pressed'], 'false'); };
   const s = run(true);

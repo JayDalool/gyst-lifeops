@@ -19,6 +19,7 @@ import (
 	"lifeops-tracker/internal/providers/hevy"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
+	"lifeops-tracker/internal/spendmeter"
 	"lifeops-tracker/internal/tzdb"
 )
 
@@ -70,6 +71,18 @@ func New(cfg Config) (*App, error) {
 			return nil, err
 		}
 	}
+
+	// The AI spend meter (GYST-199): every AI send reserves and settles one
+	// ledger row here. Stale reservations are expired once at startup; a
+	// failure is logged and never stops the app.
+	spendClock := clock.System()
+	spendClock.Loc = location
+	spendLedger := spendmeter.NewLedger(database, spendClock)
+	if err := spendLedger.ExpireStale(context.Background()); err != nil {
+		// Fixed text only: the driver error can name tables and files.
+		log.Printf("spend ledger: expire stale reservations at startup failed")
+	}
+	spendMeter := &spendmeter.Meter{Ledger: spendLedger}
 
 	repo := repository.New(database)
 	// Group projects that have no roadmap into the dashboard roadmap once, here,
@@ -130,7 +143,18 @@ func New(cfg Config) (*App, error) {
 	webHandler.N8NURL = cfg.N8NURL
 	webHandler.Auth = services.AuthConfig{PasswordHash: cfg.PasswordHash}
 	webHandler.AuthDisabled = cfg.AuthDisabled
-	webHandler.Coach = healthCoachProvider(cfg.HealthAI)
+	webHandler.Meter = spendMeter
+	webHandler.Ledger = spendLedger
+	webHandler.AIEnvChatModel, webHandler.AIEnvPhotoModel = cfg.HealthAI.Model, cfg.HealthAI.VisionModel
+	webHandler.Coach = healthCoachProvider(cfg.HealthAI, spendMeter)
+	// The Secretary's key while the environment manages AI (GYST-256 R5): the
+	// Anthropic key only, never the OpenAI one, whichever provider Coach uses.
+	webHandler.AIEnvAnthropicKey = cfg.HealthAI.AnthropicKey
+	// The 365-day prune of the Secretary's chat (c7).
+	// The first look only sets the mark; it runs here, not in the goroutine, so it
+	// cannot race a caller that swaps the service clock right after New (GYST-256).
+	webHandler.Assistant.Prune()
+	spawn(webHandler.Assistant.RunPrune)
 	// The environment wins over Settings (GYST-169): when it names a provider
 	// or holds a provider key, saved settings are ignored and the form is off.
 	webHandler.AIEnvManaged = cfg.HealthAI.EnvManaged()
@@ -180,7 +204,7 @@ func New(cfg Config) (*App, error) {
 	// favicon are matched above and so stay reachable while signed out.
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
-	return &App{DB: database, Handler: handlers.SecurityHeaders(mux), cancel: cancelPush, service: service, background: &background}, nil
+	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(mux)), cancel: cancelPush, service: service, background: &background}, nil
 }
 
 // HealthAIConfig is the Health Coach part of Config.
@@ -188,18 +212,18 @@ type HealthAIConfig = config.HealthAI
 
 // healthCoachProvider returns nil (Coach disabled) unless a supported provider
 // and its key are both set. Each provider only ever uses its own key.
-func healthCoachProvider(c HealthAIConfig) healthcoach.Provider {
+func healthCoachProvider(c HealthAIConfig, meter http.RoundTripper) healthcoach.Provider {
 	switch strings.ToLower(strings.TrimSpace(c.Provider)) {
 	case "anthropic":
 		if c.AnthropicKey != "" {
 			log.Printf("Health Coach: provider anthropic enabled")
-			return healthcoach.NewAnthropic(c.AnthropicKey, c.Model).WithPhotoModel(c.VisionModel)
+			return healthcoach.NewAnthropic(c.AnthropicKey, c.Model, meter).WithPhotoModel(c.VisionModel)
 		}
 		log.Printf("Health Coach: disabled (ANTHROPIC_API_KEY not set)")
 	case "openai":
 		if c.OpenAIKey != "" {
 			log.Printf("Health Coach: provider openai enabled")
-			return healthcoach.NewOpenAI(c.OpenAIKey, c.Model).WithVisionModel(c.VisionModel)
+			return healthcoach.NewOpenAI(c.OpenAIKey, c.Model, meter).WithVisionModel(c.VisionModel)
 		}
 		log.Printf("Health Coach: disabled (OPENAI_API_KEY not set)")
 	case "":

@@ -15,6 +15,9 @@ const roadmapProjectColumns = `p.id, p.uuid, COALESCE(p.parent_project_id, 0), p
 	p.created_at, p.updated_at, COALESCE(p.archived_at, '')`
 
 func (r *Repository) ImportRoadmapPlan(plan models.RoadmapImportPlan) (int64, error) {
+	if err := checkRoadmapPlanDates(plan); err != nil {
+		return 0, err
+	}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return 0, err
@@ -492,6 +495,9 @@ func (r *Repository) ListRoadmapWeeklyReviews(limit int) ([]models.RoadmapWeekly
 }
 
 func (r *Repository) CreateRoadmapWeeklyReview(review *models.RoadmapWeeklyReview) error {
+	if err := checkRequiredDate(review.WeekStart); err != nil {
+		return err
+	}
 	res, err := r.db.Exec(`INSERT INTO roadmap_weekly_reviews
 		(week_start, finished, blocked, next_steps)
 		VALUES (?, ?, ?, ?)`,

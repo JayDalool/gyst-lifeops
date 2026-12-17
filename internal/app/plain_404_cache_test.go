@@ -49,7 +49,11 @@ func TestPlain404CachePolicyThroughMux(t *testing.T) {
 				}
 				wantStatus, wantBody, wantCache := http.StatusNotFound, route.body, route.cache
 				if method == http.MethodHead && route.getOnly {
-					wantStatus, wantBody, wantCache = http.StatusMethodNotAllowed, "method not allowed\n", ""
+					// GYST-208: the refusal is a private answer too, so it carries no-store.
+					wantStatus, wantBody, wantCache = http.StatusMethodNotAllowed, "method not allowed\n", "no-store"
+					if route.guest {
+						wantCache = "" // the anonymous feed is on the public list and keeps today's header
+					}
 				}
 				wantLength := len(wantBody)
 				if method == http.MethodHead {

@@ -131,6 +131,13 @@ This replaces the live database. The app is down during it. Do not skip steps.
 Stay in one shell for B1 to B7, and write down the `$OLD` line B4 prints (Part C
 needs it if the shell is closed).
 
+**AI spend guard (GYST-199).** The AI spend ledger is in the database, so a restore
+replaces it too: spend and corrections made after the backup are forgotten, and
+GYST may allow that money again up to its line. Turn AI off before B3 (remove the
+key in Settings, or unset it in the environment when that manages it) and leave it
+off until you have read the month's figure in the Anthropic Console (see
+`docs/runbooks/ai-spend.md`). Only the Console limit protects meanwhile.
+
 ```bash
 cd /srv/server/repos/gyst-lifeops
 ```
@@ -260,6 +267,9 @@ Expect `ok`, `0`, `counts identical`. `mktemp -d` makes a private (mode 700)
 directory; the count files hold table names and numbers only. If anything
 differs, go to Part C.
 
+Also check the AI ledger came back with the backup: it should list rows up to
+the backup's date and no later. Do not turn AI on yet (see the note above Part B).
+
 ### B7. Start and verify
 
 ```bash
@@ -325,7 +335,9 @@ OLD=      # example: OLD=data/backups/pre-restore-20260101T000000Z
 )
 ```
 
-`mv` keeps the original owner and mode. Verify as in B7.
+`mv` keeps the original owner and mode. Verify as in B7. The ledger is now the
+one from before the restore, which is newer than the backup: still keep AI off
+until the Console's month figure has been read, then turn it on.
 
 ## Part D. Verification record
 

@@ -1,4 +1,9 @@
 - [ ] GYST-238 · Roadmaps bar reaches Projects and Galaxy, iPhone app · https://github.com/JayDalool/gyst-lifeops/issues/336
+- [ ] GYST-256 · Secretary page and Settings switch: off, on, ask, clear · https://github.com/JayDalool/gyst-lifeops/issues/349
+- [ ] GYST-199 · Settings > AI spending: amounts, bar, correction form, Coach warning · https://github.com/JayDalool/gyst-lifeops/issues/348
+- [ ] GYST-208 · Galaxy on iPhone: sign out, Back, no data shows · https://github.com/JayDalool/gyst-lifeops/issues/327
+- [ ] GYST-208 · Safari and iPhone app: sign out, Back, no page shows · https://github.com/JayDalool/gyst-lifeops/issues/327
+- [ ] GYST-213 · Project and course edit: bad date shows notice, clear saves
 - [ ] GYST-226 · Launcher Complete: names the Now task, confirm, submit works
 - [ ] GYST-247 · New AI wording: Today, Health, Nutrition, review, My foods · https://github.com/JayDalool/gyst-lifeops/pull/315
 - [ ] GYST-211 · Today, Archive, Roadmap times show your local time · https://github.com/JayDalool/gyst-lifeops/pull/298

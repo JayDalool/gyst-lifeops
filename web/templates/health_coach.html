@@ -13,6 +13,7 @@
   <p>The Health Coach needs a server-side AI provider. Everything else in Health works without it.</p>
 </section>
 {{else}}
+{{if .SpendWarning}}<p class="hv3-banner warn" role="status" id="coach-spend-warning">{{template "gyst.icon" "circle-alert"}}<span>{{.SpendWarning}}</span></p>{{end}}
 {{if .Error}}<p class="hv3-banner warn" role="alert" id="coach-error">{{template "gyst.icon" "circle-alert"}}<span>{{.Error}}</span></p>{{end}}
 <section class="hv3-thread" aria-label="Conversation">
   {{if .Turns}}

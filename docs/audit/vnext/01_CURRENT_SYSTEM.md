@@ -284,6 +284,10 @@ pass the same-origin guard (§10). "Page" means an HTML render through `layout.h
 
 `/static/*`, `/manifest.webmanifest`, `/service-worker.js` (`no-cache`), `/favicon.ico`.
 
+### Cache headers on signed-in responses (GYST-208)
+
+Signed-in HTML and other private responses (sign-in exports, plain calendar files) are sent with `Cache-Control: no-store`, so Back and Forward after sign-out show nothing from the browser cache. Only static files, the manifest, the favicon, the service worker file and the anonymous tokenized calendar feed keep today's header. Cached files only; site data is not cleared by this change.
+
 ### Screens
 
 40 templates. `layout.html` is the shell. Partials: `ui_shell`, `ui_icons`,
@@ -431,6 +435,7 @@ Verified facts:
     HTML is cached
   - only `/static/*` GETs enter CacheStorage, and only if not `no-store` and not HTML
   - requests with an `Authorization` header are bypassed
+  - `history-guard.js` (GYST-208) reloads a page restored from the back/forward cache after sign-out
   - handles `push` and `notificationclick`
 - **Push subscribe flow** (`app.js`): SW ready → `GET /api/push/vapid-key` →
   `PushManager.subscribe` → `POST /api/push/subscribe`.
