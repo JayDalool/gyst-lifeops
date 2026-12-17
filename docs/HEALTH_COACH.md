@@ -103,8 +103,19 @@ when it is removed.
 ## Food photo analysis (service only, Issue #217)
 
 `POST /health/nutrition/photo/analyze` (multipart field `photo`, session plus
-same-origin) identifies foods in a meal photo. There is no page yet (#211 adds
-the review screen) and nothing is written to the diary.
+same-origin) identifies foods in a meal photo and writes nothing. The review
+screen shows the result; saving a reviewed meal is described in
+`docs/HEALTH_CORE.md` ("Photo meals").
+
+- `POST /health/nutrition/photo/foods` is the review's catalogue search for Swap
+  and Add. It needs a session; a cross-site request gets 403; the answer is
+  `Cache-Control: no-store`; any method but POST gets 405 with `Allow: POST`.
+  The body is `{"q": "..."}`, at most 1 KiB (413 above that). `q` is lower-cased
+  and its spaces collapsed, then must be 1 to 80 characters (400). It reads up
+  to 20 catalogue foods and returns at most 8, only those that scale per 100 g.
+  No AI is called and nothing is logged or written. It is a POST so the search
+  text never lands in a URL, a proxy log or the browser history. The review
+  script drops an answer that is older than the newest request.
 
 - Provider: OpenAI or Anthropic, whichever is selected in Settings (both
   implement the optional `FoodPhotoAnalyzer` capability, #243). OpenAI model:
