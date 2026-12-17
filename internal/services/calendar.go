@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
 )
 
@@ -83,6 +84,17 @@ func BuildICS(events []CalendarEvent, baseURL string, now time.Time, timezone st
 	for _, e := range events {
 		if e.Date == "" {
 			continue
+		}
+		// An event whose date is not a real day (or, all-day, whose exclusive
+		// end day is not) is left out: it would emit a broken or injected line
+		// (GYST-213). The stored value is untouched.
+		if _, err := clock.ParseLocalDate(e.Date); err != nil {
+			continue
+		}
+		if e.StartTime == "" {
+			if _, err := clock.ParseLocalDate(nextDay(e.Date)); err != nil {
+				continue
+			}
 		}
 		write("BEGIN:VEVENT")
 		write("UID:" + e.UID)

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/services"
 )
@@ -37,6 +38,9 @@ type CourseFormData struct {
 	Action string
 	Course models.Course
 	IsEdit bool
+	// Error is a fixed-text notice: on edit it says a saved date is not a real
+	// date (GYST-213). The stored text is shown escaped by html/template.
+	Error *UIBanner
 }
 
 // courses dispatches everything under /courses, matching the .ics sub-routes
@@ -149,6 +153,9 @@ func (h *Handler) newCourse(w http.ResponseWriter, r *http.Request) {
 			serverError(w, err)
 			return
 		}
+		if !formDatesOK(w, r, "target_date") {
+			return
+		}
 		if err := h.Service.Repo.CreateCourse(&course); err != nil {
 			serverError(w, err)
 			return
@@ -177,11 +184,15 @@ func (h *Handler) editCourse(w http.ResponseWriter, r *http.Request, id int64) {
 			Action: fmt.Sprintf("/courses/%d/edit", id),
 			Course: course,
 			IsEdit: true,
+			Error:  badStoredDateBanner(dateField{"target date", course.TargetDate}),
 		})
 	case http.MethodPost:
 		course, err := courseFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "target_date") {
 			return
 		}
 		course.ID = id
@@ -231,6 +242,9 @@ func (h *Handler) courseBlocks(w http.ResponseWriter, r *http.Request, courseID 
 		block, err := learningBlockFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "due_date") {
 			return
 		}
 		block.CourseID = courseID
@@ -293,9 +307,23 @@ func (h *Handler) courseBlocks(w http.ResponseWriter, r *http.Request, courseID 
 			serverError(w, err)
 			return
 		}
+		// A block that is not pending is a quiet no-op: the redirect shows the
+		// page's true state (GYST-147). Nothing is called, so a bad saved date on
+		// such a block cannot turn it into an error.
+		if block.Status != "pending" {
+			break
+		}
+		if block.DueDate != "" {
+			if _, err := clock.ParseLocalDate(block.DueDate); err != nil {
+				http.Error(w, "This block's saved due date is not a real date, so Later cannot move it. Delete the block and add it again with a date.", http.StatusBadRequest)
+				return
+			}
+		}
 		newDue := h.Service.CatchupDueDate(block.DueDate)
-		// A block that is no longer pending is a quiet no-op: the redirect
-		// shows the page's true state (GYST-147).
+		if _, err := clock.ParseLocalDate(newDue); err != nil {
+			http.Error(w, "due_date cannot move past 9999-12-31", http.StatusBadRequest)
+			return
+		}
 		if _, err := h.Service.Repo.PostponeLearningBlock(courseID, blockID, newDue); err != nil {
 			serverError(w, err)
 			return

@@ -148,7 +148,7 @@ func TestAnalyzeFoodPhotoNoRedirect(t *testing.T) {
 		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 	}))
 	defer first.Close()
-	o := NewOpenAI("test-only-key", "") // the production client
+	o := NewOpenAI("test-only-key", "", nil) // the production client
 	o.baseURL = first.URL + "/v1"
 	if _, err := o.AnalyzeFoodPhoto(context.Background(), fakeJPEG); err == nil {
 		t.Fatal("redirect treated as success")

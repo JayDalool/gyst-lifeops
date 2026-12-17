@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"lifeops-tracker/internal/assistant"
 	"lifeops-tracker/internal/authlimit"
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/healthcoach"
@@ -26,6 +27,7 @@ import (
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 	"lifeops-tracker/internal/services/providers"
+	"lifeops-tracker/internal/spendmeter"
 	"lifeops-tracker/internal/xp"
 )
 
@@ -60,6 +62,15 @@ type Handler struct {
 	// Coach answers Health questions (Issue #64). Nil means no AI provider is
 	// configured: the Coach page shows that state and the rest of Health works.
 	Coach healthcoach.Provider
+	// Meter is the spend-guarded transport every dynamic AI provider sends
+	// through (GYST-199). Nil means spendmeter.Unwired, which refuses every call.
+	Meter http.RoundTripper
+	// Ledger is the spend ledger the Settings card and the Coach warning read
+	// (GYST-199). Nil hides the card.
+	Ledger *spendmeter.Ledger
+	// AIEnvChatModel and AIEnvPhotoModel are the models the environment names,
+	// so Settings can say when Opus is on and from where.
+	AIEnvChatModel, AIEnvPhotoModel string
 	// AIEnvManaged is true when the server environment configures the AI
 	// provider (HEALTH_AI_PROVIDER or a provider key). The environment then
 	// takes precedence: the Settings form is disabled and saved settings are
@@ -76,6 +87,18 @@ type Handler struct {
 	// appRegistry loads the Apps registry (GYST-101). Nil means the embedded
 	// registry; tests inject fixtures.
 	appRegistry func() ([]services.App, error)
+	// Assistant runs the Secretary's questions (GYST-256). New builds it on the
+	// repository, so every Handler has one; app.go runs its prune loop.
+	Assistant *assistant.Service
+	// AIEnvAnthropicKey is ANTHROPIC_API_KEY, used by the Secretary only while the
+	// environment manages AI (R5). Never rendered or logged.
+	AIEnvAnthropicKey string
+	// SecretaryProvider replaces the built provider; tests inject a fake behind
+	// the real meter here, as Coach does.
+	SecretaryProvider assistant.Provider
+	secretaryMu       sync.Mutex
+	secretaryKey      string
+	secretaryBuilt    assistant.Provider
 }
 
 type TodayData struct {
@@ -325,6 +348,8 @@ type SettingsData struct {
 	BaseURL       string
 	Prayer        models.PrayerConfig
 	AI            aiSettingsData
+	Spend         spendView
+	Secretary     secretaryCard
 }
 
 type RoadmapFormData struct {
@@ -341,6 +366,7 @@ func New(service *services.Service, templateDir string) *Handler {
 		TemplateDir:   templateDir,
 		loginLimiter:  authlimit.New(clock.System().Now, authlimit.DefaultPolicy),
 		throttleAudit: newThrottleAuditGate(throttleAuditMaxKeys),
+		Assistant:     assistant.New(service.Repo, func() time.Time { return service.Now() }),
 	}
 }
 
@@ -462,6 +488,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.calendarFeed(w, r, segments)
 	case "archive":
 		h.archive(w, r)
+	case "assistant":
+		if len(segments) == 1 {
+			h.assistantPage(w, r)
+		} else if len(segments) == 2 && segments[1] == "clear" {
+			h.assistantClear(w, r)
+		} else {
+			notFound(w, r)
+		}
 	case "settings":
 		h.settings(w, r, segments)
 	case "trackers":
@@ -1309,6 +1343,9 @@ func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 			serverError(w, err)
 			return
 		}
+		if !formDatesOK(w, r, "start_date", "target_date") {
+			return
+		}
 		if err := h.Service.Repo.CreateProject(&project); err != nil {
 			serverError(w, err)
 			return
@@ -1494,11 +1531,17 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request, id int64) 
 			notFoundOrError(w, err)
 			return
 		}
-		h.renderEditProject(w, id, project, nil, http.StatusOK)
+		h.renderEditProject(w, id, project, badStoredDateBanner(
+			dateField{"start date", project.StartDate},
+			dateField{"target date", project.TargetDate},
+		), http.StatusOK)
 	case http.MethodPost:
 		project, err := projectFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "start_date", "target_date") {
 			return
 		}
 		project.ID = id
@@ -1704,6 +1747,9 @@ func (h *Handler) projectItems(w http.ResponseWriter, r *http.Request, projectID
 		item, err := projectItemFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "due_date") {
 			return
 		}
 		item.ProjectID = projectID
@@ -2246,6 +2292,18 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.aiSettingsPost(w, r)
 		return
 	}
+	// POST /settings/ai/correct: lower one held AI amount to what the Console
+	// shows (GYST-199). Needs the password again.
+	if len(segments) == 3 && segments[1] == "ai" && segments[2] == "correct" {
+		h.aiSpendCorrectPost(w, r)
+		return
+	}
+	// POST /settings/secretary: turn the Secretary on or off (GYST-256). Needs the
+	// password again.
+	if len(segments) == 2 && segments[1] == "secretary" {
+		h.secretarySwitchPost(w, r)
+		return
+	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
 	// included. Behind the session guard (not auth-exempt) and the
 	// same-origin guard; GET is 405.
@@ -2280,7 +2338,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.
@@ -2494,6 +2552,9 @@ func (h *Handler) createRoadmapWeeklyReview(w http.ResponseWriter, r *http.Reque
 	}
 	if err := r.ParseForm(); err != nil {
 		serverError(w, err)
+		return
+	}
+	if !formDatesOK(w, r, "week_start") {
 		return
 	}
 	review := models.RoadmapWeeklyReview{
@@ -3037,6 +3098,42 @@ func parseGoalProgressValue(raw string) (float64, error) {
 
 func invalidDate(w http.ResponseWriter, field string) {
 	http.Error(w, field+" must be a valid YYYY-MM-DD date", http.StatusBadRequest)
+}
+
+// dateField is one stored date shown on an edit form: a label for the notice
+// and the stored text.
+type dateField struct{ Label, Value string }
+
+// badStoredDateBanner builds the warn notice for stored dates that are not real
+// days (GYST-213), or nil when every one is empty or valid. The stored text is
+// only ever placed in the banner message, which html/template escapes.
+func badStoredDateBanner(fields ...dateField) *UIBanner {
+	var parts []string
+	for _, f := range fields {
+		if validDueDate(f.Value) {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("The saved %s (%s) is not a real date. Pick a date, or leave it empty to clear it.", f.Label, f.Value))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return &UIBanner{State: UIState{Kind: "warn", Word: "Check date"}, Message: strings.Join(parts, " ")}
+}
+
+// formDatesOK checks the RAW posted value of each named date field: it must be
+// exactly empty or a real YYYY-MM-DD day. The check reads the value before any
+// TrimSpace, so a padded or whitespace-only value is refused here instead of
+// being trimmed into something that looks valid (GYST-213). The first bad field
+// is answered with 400 naming it, and the caller returns before any write.
+func formDatesOK(w http.ResponseWriter, r *http.Request, fields ...string) bool {
+	for _, field := range fields {
+		if !validDueDate(r.FormValue(field)) {
+			invalidDate(w, field)
+			return false
+		}
+	}
+	return true
 }
 
 // validDueDate reports whether a task due date is empty or a canonical date.

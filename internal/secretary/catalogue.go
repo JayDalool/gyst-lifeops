@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"lifeops-tracker/internal/clock"
@@ -51,10 +52,20 @@ var hevyValidators = map[string]func(json.RawMessage) error{
 func healthBuilder(c *Catalogue) []ToolSpec {
 	specs := healthSpecs(c.deps.Health)
 	for i := range specs {
+		inner := specs[i].Run
 		if !hevyBacked[specs[i].Name] {
+			// Secretary only: a list item that holds a key or ID number is left
+			// out, and a result with no hit is returned as it is (the Coach's
+			// bytes). The wrap is on this copy of the spec, not the Coach's.
+			specs[i].Run = func(ctx context.Context, input json.RawMessage) (any, error) {
+				v, err := inner(ctx, input)
+				if err != nil {
+					return nil, err
+				}
+				return c.hideSensitive(v), nil
+			}
 			continue
 		}
-		inner := specs[i].Run
 		specs[i].Sources = []string{SourceHevy}
 		// Without a Validate, bad input would reach EnsureFresh and could start
 		// a Hevy fetch (GYST-164). These set it on the Catalogue's copy only.
@@ -95,9 +106,16 @@ func (c *Catalogue) hevyAnswer(ctx context.Context, input json.RawMessage, inner
 	if cache.SyncedAt.IsZero() {
 		return map[string]any{"available": false, "reason": "no_hevy_data", "as_of": nil, "stale": true}, nil
 	}
+	// Invalid UTF-8 in a reader's string is marked before marshalling repairs it.
+	v, _ = markInvalid(v)
 	m, err := asObject(v)
 	if err != nil {
 		return nil, errUnavailable
+	}
+	// Hide a hitting list item on the raw text, before cleanNames caps it: a
+	// key that crosses the cap would be cut in two and no longer match.
+	if pm, ok := c.hideSensitiveDoc(m, m).(map[string]any); ok {
+		m = pm
 	}
 	m["as_of"] = cache.SyncedAt.In(svc.Location()).Format(minuteLayout)
 	m["stale"] = svc.Now().Sub(cache.SyncedAt) >= freshLimit[SourceHevy]
@@ -191,6 +209,11 @@ type Catalogue struct {
 	deps  Deps
 	fresh *Freshener
 	specs []ToolSpec
+	// skipped counts what this Catalogue left out of its turn (GYST-256): list
+	// rows, Health and Hevy rows, brief prunes and the gate stop. The package-wide
+	// guard counter is a day total for the logs and cannot say what one turn lost.
+	skippedMu sync.Mutex
+	skipped   int
 }
 
 // New builds a Catalogue and checks it against the allowlist.
@@ -206,6 +229,7 @@ func New(d Deps) (*Catalogue, error) {
 		slots[name] = s
 	}
 	c := &Catalogue{deps: d}
+	rollGuardDay(d.Service.Clock.TodayString())
 	c.fresh = NewFreshener(slots, d.Budget, d.Service.Now)
 	var all []ToolSpec
 	for _, build := range builders {
@@ -264,9 +288,17 @@ func (c *Catalogue) Tools() []healthcoach.Tool {
 	before := func(ctx context.Context, sources []string) { c.fresh.EnsureFresh(ctx, sources...) }
 	out := make([]healthcoach.Tool, 0, len(c.specs))
 	for _, s := range c.specs {
-		out = append(out, s.tool(before))
+		out = append(out, c.gate(s.tool(before)))
 	}
 	return out
+}
+
+// Skipped is how many items this Catalogue left out so far (GYST-256). It does
+// not count history messages CheckRequest drops: those are not this turn's data.
+func (c *Catalogue) Skipped() int {
+	c.skippedMu.Lock()
+	defer c.skippedMu.Unlock()
+	return c.skipped
 }
 
 // Freshness is the turn's freshness checker; BuildDayBrief reads it with Peek.

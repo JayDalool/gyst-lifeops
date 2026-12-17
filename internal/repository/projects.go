@@ -194,6 +194,9 @@ func (r *Repository) ProjectWithProgress(id int64) (models.ProjectWithProgress, 
 }
 
 func (r *Repository) CreateProject(project *models.Project) error {
+	if err := checkDates(project.StartDate, project.TargetDate); err != nil {
+		return err
+	}
 	project.Category = clean(project.Category, "other")
 	project.Status = cleanProjectStatus(project.Status)
 	project.ProjectKind = cleanProjectKind(project.ProjectKind)
@@ -230,6 +233,9 @@ func (r *Repository) UpdateProject(project *models.Project) error {
 }
 
 func (r *Repository) UpdateProjectContext(ctx context.Context, project *models.Project) error {
+	if err := checkDates(project.StartDate, project.TargetDate); err != nil {
+		return err
+	}
 	project.Category = clean(project.Category, "other")
 	project.Status = cleanProjectStatus(project.Status)
 	project.ProjectKind = cleanProjectKind(project.ProjectKind)
@@ -534,6 +540,9 @@ func (r *Repository) ProjectItems(projectID int64) ([]models.ProjectItem, error)
 }
 
 func (r *Repository) CreateProjectItem(item *models.ProjectItem) error {
+	if err := checkDates(item.DueDate); err != nil {
+		return err
+	}
 	item.Priority = clean(item.Priority, "medium")
 	item.Status = clean(item.Status, "pending")
 	item.ProofType = cleanProofType(item.ProofType)
