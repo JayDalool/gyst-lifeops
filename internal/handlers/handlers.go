@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"lifeops-tracker/internal/assistant"
 	"lifeops-tracker/internal/authlimit"
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/healthcoach"
@@ -86,6 +87,18 @@ type Handler struct {
 	// appRegistry loads the Apps registry (GYST-101). Nil means the embedded
 	// registry; tests inject fixtures.
 	appRegistry func() ([]services.App, error)
+	// Assistant runs the Secretary's questions (GYST-256). New builds it on the
+	// repository, so every Handler has one; app.go runs its prune loop.
+	Assistant *assistant.Service
+	// AIEnvAnthropicKey is ANTHROPIC_API_KEY, used by the Secretary only while the
+	// environment manages AI (R5). Never rendered or logged.
+	AIEnvAnthropicKey string
+	// SecretaryProvider replaces the built provider; tests inject a fake behind
+	// the real meter here, as Coach does.
+	SecretaryProvider assistant.Provider
+	secretaryMu       sync.Mutex
+	secretaryKey      string
+	secretaryBuilt    assistant.Provider
 }
 
 type TodayData struct {
@@ -336,6 +349,7 @@ type SettingsData struct {
 	Prayer        models.PrayerConfig
 	AI            aiSettingsData
 	Spend         spendView
+	Secretary     secretaryCard
 }
 
 type RoadmapFormData struct {
@@ -352,6 +366,7 @@ func New(service *services.Service, templateDir string) *Handler {
 		TemplateDir:   templateDir,
 		loginLimiter:  authlimit.New(clock.System().Now, authlimit.DefaultPolicy),
 		throttleAudit: newThrottleAuditGate(throttleAuditMaxKeys),
+		Assistant:     assistant.New(service.Repo, func() time.Time { return service.Now() }),
 	}
 }
 
@@ -473,6 +488,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.calendarFeed(w, r, segments)
 	case "archive":
 		h.archive(w, r)
+	case "assistant":
+		if len(segments) == 1 {
+			h.assistantPage(w, r)
+		} else if len(segments) == 2 && segments[1] == "clear" {
+			h.assistantClear(w, r)
+		} else {
+			notFound(w, r)
+		}
 	case "settings":
 		h.settings(w, r, segments)
 	case "trackers":
@@ -2275,6 +2298,12 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.aiSpendCorrectPost(w, r)
 		return
 	}
+	// POST /settings/secretary: turn the Secretary on or off (GYST-256). Needs the
+	// password again.
+	if len(segments) == 2 && segments[1] == "secretary" {
+		h.secretarySwitchPost(w, r)
+		return
+	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
 	// included. Behind the session guard (not auth-exempt) and the
 	// same-origin guard; GET is 405.
@@ -2309,7 +2338,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.

@@ -147,6 +147,14 @@ func New(cfg Config) (*App, error) {
 	webHandler.Ledger = spendLedger
 	webHandler.AIEnvChatModel, webHandler.AIEnvPhotoModel = cfg.HealthAI.Model, cfg.HealthAI.VisionModel
 	webHandler.Coach = healthCoachProvider(cfg.HealthAI, spendMeter)
+	// The Secretary's key while the environment manages AI (GYST-256 R5): the
+	// Anthropic key only, never the OpenAI one, whichever provider Coach uses.
+	webHandler.AIEnvAnthropicKey = cfg.HealthAI.AnthropicKey
+	// The 365-day prune of the Secretary's chat (c7).
+	// The first look only sets the mark; it runs here, not in the goroutine, so it
+	// cannot race a caller that swaps the service clock right after New (GYST-256).
+	webHandler.Assistant.Prune()
+	spawn(webHandler.Assistant.RunPrune)
 	// The environment wins over Settings (GYST-169): when it names a provider
 	// or holds a provider key, saved settings are ignored and the form is off.
 	webHandler.AIEnvManaged = cfg.HealthAI.EnvManaged()

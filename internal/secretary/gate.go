@@ -592,4 +592,9 @@ func rollDayLocked(day string) {
 	skips.day, skips.n = day, 0
 }
 
-func (c *Catalogue) noteSkips(n int) { noteSkip(c.deps.Service.Clock.TodayString(), n) }
+func (c *Catalogue) noteSkips(n int) {
+	c.skippedMu.Lock()
+	c.skipped += n
+	c.skippedMu.Unlock()
+	noteSkip(c.deps.Service.Clock.TodayString(), n)
+}
