@@ -36,7 +36,15 @@ const maxEnumerated = 10000
 // enumerate lists every string the regexp can match as one lowercase string
 // (a (?i) literal is one string, not every case variant). It fails on any
 // regexp element it does not handle, so a new construct cannot slip past.
-func enumerate(re *syntax.Regexp) ([]string, error) {
+func enumerate(re *syntax.Regexp, limit int) ([]string, error) {
+	out, err := enumerateOp(re, limit)
+	if err == nil && len(out) > limit {
+		return nil, fmt.Errorf("more than %d strings", limit)
+	}
+	return out, err
+}
+
+func enumerateOp(re *syntax.Regexp, limit int) ([]string, error) {
 	switch re.Op {
 	case syntax.OpEmptyMatch:
 		return []string{""}, nil
@@ -63,9 +71,9 @@ func enumerate(re *syntax.Regexp) ([]string, error) {
 		}
 		return out, nil
 	case syntax.OpCapture:
-		return enumerate(re.Sub[0])
+		return enumerate(re.Sub[0], limit)
 	case syntax.OpQuest:
-		sub, err := enumerate(re.Sub[0])
+		sub, err := enumerate(re.Sub[0], limit)
 		if err != nil {
 			return nil, err
 		}
@@ -73,7 +81,7 @@ func enumerate(re *syntax.Regexp) ([]string, error) {
 	case syntax.OpAlternate:
 		var out []string
 		for _, s := range re.Sub {
-			sub, err := enumerate(s)
+			sub, err := enumerate(s, limit)
 			if err != nil {
 				return nil, err
 			}
@@ -83,12 +91,12 @@ func enumerate(re *syntax.Regexp) ([]string, error) {
 	case syntax.OpConcat:
 		out := []string{""}
 		for _, s := range re.Sub {
-			sub, err := enumerate(s)
+			sub, err := enumerate(s, limit)
 			if err != nil {
 				return nil, err
 			}
-			if len(out)*len(sub) > maxEnumerated {
-				return nil, fmt.Errorf("more than %d strings", maxEnumerated)
+			if len(out)*len(sub) > limit {
+				return nil, fmt.Errorf("more than %d strings", limit)
 			}
 			var next []string
 			for _, a := range out {
@@ -122,7 +130,7 @@ func enumerateKW(k *kwSet) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return enumerate(re)
+	return enumerate(re, maxEnumerated)
 }
 
 // coverageProblems lists what is wrong with a set's anchors: no anchors, an
@@ -471,6 +479,67 @@ func TestCoverageAndEquivalenceCatchMissingAnchor(t *testing.T) {
 	}
 }
 
+// switchProblems lists package-level variables that could stand in for the
+// prefilter or findKW: any function-typed var, a func literal, a method
+// expression such as (*kwSet).mayMatch, or an alias of any function declared
+// in the package (so a renamed findKW is caught too).
+func switchProblems(srcs map[string]string) []string {
+	fset := token.NewFileSet()
+	var files []*ast.File
+	funcs := map[string]bool{}
+	var out []string
+	names := make([]string, 0, len(srcs))
+	for n := range srcs {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		f, err := parser.ParseFile(fset, n, srcs[n], 0)
+		if err != nil {
+			return []string{err.Error()}
+		}
+		files = append(files, f)
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil {
+				funcs[fd.Name.Name] = true
+			}
+		}
+	}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || g.Tok != token.VAR {
+				continue
+			}
+			for _, sp := range g.Specs {
+				vs := sp.(*ast.ValueSpec)
+				if _, isFunc := vs.Type.(*ast.FuncType); isFunc {
+					out = append(out, fmt.Sprintf("func-typed var %v", vs.Names))
+				}
+				for i, v := range vs.Values {
+					name := "_"
+					if i < len(vs.Names) {
+						name = vs.Names[i].Name
+					}
+					switch x := v.(type) {
+					case *ast.FuncLit:
+						out = append(out, "func literal var "+name)
+					case *ast.Ident:
+						if funcs[x.Name] {
+							out = append(out, fmt.Sprintf("%s aliases function %s", name, x.Name))
+						}
+					case *ast.SelectorExpr:
+						if _, ok := x.X.(*ast.ParenExpr); ok {
+							out = append(out, fmt.Sprintf("%s is a method expression %s", name, x.Sel.Name))
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // R4: no production switch for the prefilter, and nothing that replaces
 // findKW or mayMatch with a variable.
 func TestNoPrefilterSwitch(t *testing.T) {
@@ -478,43 +547,64 @@ func TestNoPrefilterSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fset := token.NewFileSet()
+	srcs := map[string]string{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(fset, f, nil, 0)
+		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, d := range file.Decls {
-			if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.VAR {
-				for _, sp := range g.Specs {
-					vs := sp.(*ast.ValueSpec)
-					if _, isFunc := vs.Type.(*ast.FuncType); isFunc {
-						t.Errorf("%s: package-level func var %v", f, vs.Names)
-					}
-					for i, v := range vs.Values {
-						switch x := v.(type) {
-						case *ast.FuncLit:
-							t.Errorf("%s: package-level func var %v", f, vs.Names[i])
-						case *ast.Ident:
-							if x.Name == "findKW" || x.Name == "newKW" {
-								t.Errorf("%s: %v aliases %s", f, vs.Names[i], x.Name)
-							}
-						}
-					}
-				}
-			}
+		srcs[f] = string(b)
+	}
+	for _, p := range switchProblems(srcs) {
+		t.Errorf("package-level switch: %s", p)
+	}
+	for _, bad := range []string{"os.Getenv", "os.LookupEnv", "flag.", "prefilterOff", "noPrefilter", "usePrefilter"} {
+		if strings.Contains(srcs["guard.go"], bad) {
+			t.Errorf("guard.go holds %q: the prefilter must have no runtime switch", bad)
 		}
-		if f != "guard.go" {
-			continue
+	}
+}
+
+// Negative fixtures: the check must fail on each of these.
+func TestNoPrefilterSwitchCatchesSwitches(t *testing.T) {
+	base := "package secretary\nfunc findKW() {}\nfunc (k *kwSet) mayMatch() {}\ntype kwSet struct{}\n"
+	for name, extra := range map[string]string{
+		"method expression": "var allowKW = (*kwSet).mayMatch\n",
+		"renamed alias":     "var scan = findKW\n",
+		"func literal":      "var scan = func() {}\n",
+		"func typed":        "var scan func()\n",
+	} {
+		if len(switchProblems(map[string]string{"x.go": base + extra})) == 0 {
+			t.Errorf("%s: not caught", name)
 		}
-		src, _ := os.ReadFile(f)
-		for _, bad := range []string{"os.Getenv", "os.LookupEnv", "flag.", "prefilterOff", "noPrefilter", "usePrefilter"} {
-			if strings.Contains(string(src), bad) {
-				t.Errorf("guard.go holds %q: the prefilter must have no runtime switch", bad)
-			}
+	}
+	if probs := switchProblems(map[string]string{"x.go": base + "var ok = 3\n"}); len(probs) != 0 {
+		t.Errorf("clean source flagged: %v", probs)
+	}
+}
+
+func TestEnumerateCapFailsOnOverflow(t *testing.T) {
+	for name, pat := range map[string]string{
+		"concat":    "[a-z][a-z][a-z]",
+		"alternate": "ab|cd|ef|gh|ij",
+		"quest":     "(?:ab|cd|ef|gh)?",
+	} {
+		re, err := syntax.Parse(pat, syntax.Perl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limit := 10000
+		if name != "concat" {
+			limit = 3
+		}
+		if _, err := enumerate(re, limit); err == nil {
+			t.Errorf("%s: no error over the cap of %d", name, limit)
+		}
+		if _, err := enumerate(re, 100000); err != nil {
+			t.Errorf("%s: failed under a large cap: %v", name, err)
 		}
 	}
 }
