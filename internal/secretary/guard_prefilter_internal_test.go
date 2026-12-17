@@ -12,6 +12,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -479,32 +480,54 @@ func TestCoverageAndEquivalenceCatchMissingAnchor(t *testing.T) {
 	}
 }
 
-// switchProblems lists package-level variables that could stand in for the
-// prefilter or findKW: any function-typed var, a func literal, a method
-// expression such as (*kwSet).mayMatch, or an alias of any function declared
-// in the package (so a renamed findKW is caught too).
+// emptyImporter gives every import an empty complete package: type-checking
+// the real standard library costs seconds, too slow under -race. Names taken
+// from an import then have no type, which switchProblems handles below.
+type emptyImporter struct{ pkgs map[string]*types.Package }
+
+func (e emptyImporter) Import(path string) (*types.Package, error) {
+	if p, ok := e.pkgs[path]; ok {
+		return p, nil
+	}
+	p := types.NewPackage(path, filepath.Base(path))
+	p.MarkComplete()
+	e.pkgs[path] = p
+	return p, nil
+}
+
+// switchProblems type-checks the package files and lists every package-level
+// variable whose underlying type is a function signature. That catches any
+// function-typed var however it is written: a func literal, an alias of a
+// function (a renamed findKW), a method expression with or without
+// parentheses, or a named func type set in init(). A var whose type comes
+// from an import is unknown here, so one that merely names something
+// (an identifier, a selector, a func literal) is reported too; calls,
+// composite and basic literals are not.
 func switchProblems(srcs map[string]string) []string {
 	fset := token.NewFileSet()
-	var files []*ast.File
-	funcs := map[string]bool{}
-	var out []string
 	names := make([]string, 0, len(srcs))
 	for n := range srcs {
 		names = append(names, n)
 	}
 	slices.Sort(names)
+	var files []*ast.File
 	for _, n := range names {
 		f, err := parser.ParseFile(fset, n, srcs[n], 0)
 		if err != nil {
 			return []string{err.Error()}
 		}
 		files = append(files, f)
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil {
-				funcs[fd.Name.Name] = true
-			}
-		}
 	}
+	conf := types.Config{
+		Importer: emptyImporter{map[string]*types.Package{}},
+		Error:    func(error) {}, // names from the empty imports are undefined
+	}
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}}
+	pkg, _ := conf.Check("secretary", fset, files, info)
+	if pkg == nil {
+		return []string{"no package"}
+	}
+	var out []string
 	for _, f := range files {
 		for _, d := range f.Decls {
 			g, ok := d.(*ast.GenDecl)
@@ -513,24 +536,27 @@ func switchProblems(srcs map[string]string) []string {
 			}
 			for _, sp := range g.Specs {
 				vs := sp.(*ast.ValueSpec)
-				if _, isFunc := vs.Type.(*ast.FuncType); isFunc {
-					out = append(out, fmt.Sprintf("func-typed var %v", vs.Names))
-				}
-				for i, v := range vs.Values {
-					name := "_"
-					if i < len(vs.Names) {
-						name = vs.Names[i].Name
+				for i, id := range vs.Names {
+					v, ok := info.Defs[id].(*types.Var)
+					if !ok {
+						continue
 					}
-					switch x := v.(type) {
-					case *ast.FuncLit:
-						out = append(out, "func literal var "+name)
-					case *ast.Ident:
-						if funcs[x.Name] {
-							out = append(out, fmt.Sprintf("%s aliases function %s", name, x.Name))
+					if _, isFunc := v.Type().Underlying().(*types.Signature); isFunc {
+						out = append(out, fmt.Sprintf("package-level var %s has function type %s", id.Name, v.Type()))
+						continue
+					}
+					if b, isBasic := v.Type().Underlying().(*types.Basic); isBasic && b.Kind() == types.Invalid && i < len(vs.Values) {
+						e := vs.Values[i]
+						for {
+							p, isParen := e.(*ast.ParenExpr)
+							if !isParen {
+								break
+							}
+							e = p.X
 						}
-					case *ast.SelectorExpr:
-						if _, ok := x.X.(*ast.ParenExpr); ok {
-							out = append(out, fmt.Sprintf("%s is a method expression %s", name, x.Sel.Name))
+						switch e.(type) {
+						case *ast.Ident, *ast.SelectorExpr, *ast.FuncLit:
+							out = append(out, fmt.Sprintf("package-level var %s names something of unknown type", id.Name))
 						}
 					}
 				}
@@ -570,18 +596,21 @@ func TestNoPrefilterSwitch(t *testing.T) {
 
 // Negative fixtures: the check must fail on each of these.
 func TestNoPrefilterSwitchCatchesSwitches(t *testing.T) {
-	base := "package secretary\nfunc findKW() {}\nfunc (k *kwSet) mayMatch() {}\ntype kwSet struct{}\n"
-	for name, extra := range map[string]string{
-		"method expression": "var allowKW = (*kwSet).mayMatch\n",
-		"renamed alias":     "var scan = findKW\n",
-		"func literal":      "var scan = func() {}\n",
-		"func typed":        "var scan func()\n",
+	const head = "package secretary\nimport \"strings\"\nvar _ = strings.ToLower(\"\")\ntype kwSet struct{}\nfunc (k *kwSet) mayMatch() bool { return true }\n"
+	for name, body := range map[string]string{
+		"method expression":           "var allowKW = (*kwSet).mayMatch\n",
+		"parenthesised method expr":   "var allowKW = ((*kwSet).mayMatch)\n",
+		"func literal":                "var scan = func() {}\n",
+		"func typed":                  "var scan func()\n",
+		"named func type set in init": "type scanFn func()\nvar scan scanFn\nfunc init() { scan = func() {} }\n",
+		"renamed alias of findKW":     "func findKWImpl() {}\nvar findKW = findKWImpl\n",
+		"function from an import":     "var up = strings.ToUpper\n",
 	} {
-		if len(switchProblems(map[string]string{"x.go": base + extra})) == 0 {
+		if len(switchProblems(map[string]string{"x.go": head + body})) == 0 {
 			t.Errorf("%s: not caught", name)
 		}
 	}
-	if probs := switchProblems(map[string]string{"x.go": base + "var ok = 3\n"}); len(probs) != 0 {
+	if probs := switchProblems(map[string]string{"x.go": head + "var ok = 3\nfunc findKW() {}\n"}); len(probs) != 0 {
 		t.Errorf("clean source flagged: %v", probs)
 	}
 }
@@ -598,7 +627,7 @@ func TestEnumerateCapFailsOnOverflow(t *testing.T) {
 		}
 		limit := 10000
 		if name != "concat" {
-			limit = 3
+			limit = 4
 		}
 		if _, err := enumerate(re, limit); err == nil {
 			t.Errorf("%s: no error over the cap of %d", name, limit)
