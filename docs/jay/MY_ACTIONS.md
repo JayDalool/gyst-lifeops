@@ -1,3 +1,7 @@
+- [ ] GYST-256 · Ask one real question; check answer and Looked-at line · https://github.com/JayDalool/gyst-lifeops/pull/358
+- [ ] GYST-256 · iPhone: check /assistant and the Settings switch · https://github.com/JayDalool/gyst-lifeops/pull/358
+- [ ] GYST-256 · VoiceOver: check /assistant reads and works · https://github.com/JayDalool/gyst-lifeops/pull/358
+- [ ] GYST-256 · Data-processing compliance check, before turning Secretary on · https://github.com/JayDalool/gyst-lifeops/pull/358
 - [ ] GYST-256 · Confirm data-processing policies, then turn Secretary on in Settings · https://github.com/JayDalool/gyst-lifeops/issues/349
 - [ ] GYST-199 · Anthropic Console: set the monthly spend limit before ship · https://platform.claude.com/settings/spend-limits
 - [ ] GYST-213 · Count bad stored dates on a backup copy · https://github.com/JayDalool/gyst-lifeops/blob/master/scripts/ops/gyst213-bad-dates.sql
