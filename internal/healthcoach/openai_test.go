@@ -42,7 +42,7 @@ func newOAIFake(t *testing.T, replies ...func(http.ResponseWriter)) (*OpenAI, *o
 	f := &oaiFake{replies: replies}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	return newOpenAI("test-only-key", "", srv.URL+"/v1", srv.Client()), f
+	return newOpenAI("test-only-key", "", srv.URL+"/v1", srv.Client().Transport), f
 }
 
 const oaiMsg = `{"status":"completed","output":[{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"Looks steady."}]}]}`
@@ -211,7 +211,7 @@ func (c *oaiCapture) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestOpenAIBaseURLIsPinned(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "http://attacker.invalid")
 	ct := &oaiCapture{}
-	o := NewOpenAI("test-only-key", "")
+	o := NewOpenAI("test-only-key", "", nil)
 	o.client.Transport = ct
 	if _, err := o.Respond(context.Background(), oaiReq()); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,8 @@ func TestOpenAIDoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 	}))
 	defer first.Close()
-	o := NewOpenAI("test-only-key", "")
+	// Redirect rules are under test here, not the spend guard: a plain transport.
+	o := NewOpenAI("test-only-key", "", http.DefaultTransport)
 	o.baseURL = first.URL + "/v1"
 	if _, err := o.Respond(context.Background(), oaiReq()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err %v", err)
@@ -244,7 +245,8 @@ func TestOpenAIRedirect301Refused(t *testing.T) {
 		http.Redirect(w, r, "http://attacker.invalid/", http.StatusMovedPermanently)
 	}))
 	defer first.Close()
-	o := NewOpenAI("test-only-key", "")
+	// Redirect rules are under test here, not the spend guard: a plain transport.
+	o := NewOpenAI("test-only-key", "", http.DefaultTransport)
 	o.baseURL = first.URL + "/v1"
 	if _, err := o.Respond(context.Background(), oaiReq()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err %v", err)

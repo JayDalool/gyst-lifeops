@@ -49,12 +49,20 @@ func (s *Service) sendDuePrayerPushes(ctx context.Context, config PushConfig, no
 	}
 }
 
+// prayerPayload is the fixed text of a prayer push. It is its own function so
+// GYST-199's c4 test can pin the exact bytes: whatever the AI spend ledger
+// holds, the alert says this and nothing else.
+func prayerPayload(date, prayer string) []byte {
+	payload, _ := json.Marshal(map[string]string{"title": prayer + " prayer", "body": "It is time for " + prayer + ".", "url": "/today", "tag": "prayer-" + date + "-" + strings.ToLower(prayer)})
+	return payload
+}
+
 func (s *Service) sendPrayerPush(ctx context.Context, config PushConfig, date, prayer string) {
 	subscriptions, err := s.Repo.PushSubscriptions()
 	if err != nil {
 		return
 	}
-	payload, _ := json.Marshal(map[string]string{"title": prayer + " prayer", "body": "It is time for " + prayer + ".", "url": "/today", "tag": "prayer-" + date + "-" + strings.ToLower(prayer)})
+	payload := prayerPayload(date, prayer)
 	for _, subscription := range subscriptions {
 		claimed, err := s.Repo.ClaimPushDelivery(subscription.ID, date, prayer)
 		if err != nil || !claimed {

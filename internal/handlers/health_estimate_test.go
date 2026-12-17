@@ -282,6 +282,7 @@ func TestEveryDayIntakeReaderCarriesTheEstimateLabel(t *testing.T) {
 		"internal/services/health.go":                "observed energy: ResolveDayIntake on a synced snapshot (no GYST items, Estimated empty) and Intake passed through to HealthTodayView",
 		"internal/handlers/health_plan_reference.go": "dayIntakeSpan only fetches days; buildCycleComparison labels them",
 		"internal/handlers/health_view.go":           "builds HealthTodayView.Estimated",
+		"internal/handlers/ai_spend.go":              "Ledger.Counted is AI spend in micro-USD, not food",
 	}
 	reader := regexp.MustCompile(`\.Counted\b|DayIntakeRange\(|ResolveDayIntake\(|\.Intake\.`)
 	root := filepath.Join("..", "..")
