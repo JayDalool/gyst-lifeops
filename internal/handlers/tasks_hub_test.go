@@ -92,10 +92,10 @@ func TestPhoneTabProjectsIsTasks(t *testing.T) {
 	}
 }
 
-// c5: the old in-page bar is gone from Projects and Roadmaps, but its template and rules stay for GYST-177.
+// c5: the old in-page bar is gone from Projects (Galaxy and, since GYST-238, Roadmaps use it), and its template and rules stay for GYST-177.
 func TestOldProjectsSubnavOnlyInTemplateAndCSS(t *testing.T) {
 	h := testHandler(t)
-	for _, path := range []string{"/projects", "/roadmap"} {
+	for _, path := range []string{"/projects"} {
 		body := hubBody(t, h, path)
 		if strings.Contains(body, `class="gyst-scope gyst-segments gyst-subnav gyst-projects-subnav"`) {
 			t.Fatalf("%s still renders the old bar", path)
