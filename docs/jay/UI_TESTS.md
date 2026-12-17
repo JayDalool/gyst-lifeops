@@ -1,4 +1,7 @@
 - [ ] GYST-243 · Food rows show a category icon: search, diary, My foods, camera find; light and dark
+- [ ] GYST-238 · Roadmaps bar reaches Projects and Galaxy, iPhone app · https://github.com/JayDalool/gyst-lifeops/issues/336
+- [ ] GYST-256 · Secretary page and Settings switch: off, on, ask, clear · https://github.com/JayDalool/gyst-lifeops/issues/349
+- [ ] GYST-199 · Settings > AI spending: amounts, bar, correction form, Coach warning · https://github.com/JayDalool/gyst-lifeops/issues/348
 - [ ] GYST-208 · Galaxy on iPhone: sign out, Back, no data shows · https://github.com/JayDalool/gyst-lifeops/issues/327
 - [ ] GYST-208 · Safari and iPhone app: sign out, Back, no page shows · https://github.com/JayDalool/gyst-lifeops/issues/327
 - [ ] GYST-213 · Project and course edit: bad date shows notice, clear saves

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // DefaultOpenAIModel is used when HEALTH_AI_MODEL is unset: OpenAI's flagship
@@ -34,16 +36,23 @@ type OpenAI struct {
 	client      *http.Client
 }
 
-// NewOpenAI builds the adapter against the pinned OpenAI base URL.
-func NewOpenAI(apiKey, model string) *OpenAI {
-	return newOpenAI(apiKey, model, openAIBaseURL, &http.Client{
-		Timeout: 60 * time.Second,
-		// A redirect would re-send the key and health data elsewhere.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	})
+// NewOpenAI builds the adapter against the pinned OpenAI base URL. Every send
+// goes through meter (GYST-199); a nil meter fails closed through spendmeter.Unwired.
+func NewOpenAI(apiKey, model string, meter http.RoundTripper) *OpenAI {
+	return newOpenAI(apiKey, model, openAIBaseURL, meter)
 }
 
-func newOpenAI(apiKey, model, baseURL string, client *http.Client) *OpenAI {
+// newOpenAI requires the meter; a nil meter fails closed through spendmeter.Unwired.
+func newOpenAI(apiKey, model, baseURL string, meter http.RoundTripper) *OpenAI {
+	if meter == nil {
+		meter = spendmeter.Unwired
+	}
+	client := &http.Client{
+		Timeout:   60 * time.Second,
+		Transport: meter,
+		// A redirect would re-send the key and health data elsewhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	if model == "" {
 		model = DefaultOpenAIModel
 	}
@@ -92,6 +101,7 @@ type openAIItem struct {
 
 func (o *OpenAI) Respond(ctx context.Context, req Request) (Response, error) {
 	var out Response
+	ctx = spendmeter.WithLabel(ctx, coachLabel)
 	tools := make([]openAITool, 0, len(req.Tools))
 	byName := map[string]Tool{}
 	for _, t := range req.Tools {
@@ -209,6 +219,9 @@ func (o *OpenAI) post(ctx context.Context, body map[string]any) (openAIResponse,
 	httpReq.Header.Set("Content-Type", "application/json")
 	res, err := o.client.Do(httpReq)
 	if err != nil {
+		if s := spendRefusal(err); s != nil {
+			return openAIResponse{}, s
+		}
 		return openAIResponse{}, ErrUnavailable
 	}
 	defer res.Body.Close()
