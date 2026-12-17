@@ -39,7 +39,7 @@ func (p Slack) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapsho
 	req.Header.Set("Authorization", "Bearer "+token)
 	client := p.Client
 	if client == nil {
-		client = Client()
+		client = httpClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
