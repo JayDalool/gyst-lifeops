@@ -785,7 +785,7 @@ func TestMakeoverAssetVersions(t *testing.T) {
 		inShell[a] = true
 	}
 	for _, a := range []string{
-		"/static/css/styles.css?v=aurora-1", "/static/css/ui-tokens.css?v=aurora-2", "/static/css/ui-accents.css?v=aurora-1",
+		"/static/css/styles.css?v=aurora-1.failtoast-1", "/static/css/ui-tokens.css?v=aurora-2", "/static/css/ui-accents.css?v=aurora-1",
 		"/static/css/ui-pins.css?v=aurora-1", "/static/css/ui-health-v3.css?v=hv3-14",
 		"/static/css/ui-galaxy.css?v=galaxywin-4", geistURL,
 	} {
