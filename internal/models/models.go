@@ -297,6 +297,18 @@ type PrayerTime struct {
 	Name string
 	Time string
 	At   time.Time
+	// NextDay is true when At falls on the day after the schedule's date: a
+	// summer Isha just after midnight (GYST-210).
+	NextDay bool
+}
+
+// Display is the time as shown on pages. A time after midnight carries its
+// label so it can't be read as earlier that day (GYST-210 c3).
+func (p PrayerTime) Display() string {
+	if p.NextDay {
+		return p.Time + " \u00b7 after midnight"
+	}
+	return p.Time
 }
 
 type PrayerSchedule struct {

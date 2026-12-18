@@ -65,7 +65,7 @@
             <button class="tracker-dot status-{{.Status}}{{if eq .Item.Title $.Prayer.CurrentName}} prayer-current{{end}}" type="button" title="{{.Item.Title}}: {{.Status}}" data-prayer-name="{{.Item.Title}}" {{with index $.Prayer.Schedule.Times $i}}data-prayer-at="{{.At.Format "2006-01-02T15:04:05Z07:00"}}"{{end}}>
               <span></span>
               <small data-tracker-status>{{if eq .Status "not_done"}}Not done{{else}}{{.Status}}{{end}}</small>
-              {{.Item.Title}}{{with index $.Prayer.Schedule.Times $i}} <small class="num">{{.Time}}</small>{{end}}
+              {{.Item.Title}}{{with index $.Prayer.Schedule.Times $i}} <small class="num">{{.Display}}</small>{{end}}
             </button>
           </form>
         {{end}}

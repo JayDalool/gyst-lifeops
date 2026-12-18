@@ -254,7 +254,12 @@ func (c *Catalogue) prayerTimes(_ context.Context, input json.RawMessage) (any, 
 	}
 	times := make([]map[string]any, 0, len(schedule.Times))
 	for _, t := range schedule.Times {
-		times = append(times, map[string]any{"name": t.Name, "time": t.At.Format("15:04")})
+		entry := map[string]any{"name": t.Name, "time": t.At.Format("15:04")}
+		if t.NextDay {
+			// 00:20 reads as early that day; this says it is after midnight (GYST-210).
+			entry["next_day"] = true
+		}
+		times = append(times, entry)
 	}
 	var next any
 	if day.Offset == 0 {

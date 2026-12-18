@@ -126,7 +126,7 @@
     <p class="meta now-empty">Nothing else today</p>
   {{end}}
   <button class="now-row now-prayer" type="button" data-gyst-open="prayer-sheet" aria-haspopup="dialog" aria-expanded="false">
-    <span class="now-row-copy"><span class="now-label">Next prayer</span><span class="now-row-title">{{.Now.Prayer.Prayer.Name}}{{if .Now.Prayer.Tomorrow}} tomorrow{{end}} <span class="num">{{.Now.Prayer.Prayer.Time}}</span></span></span>
+    <span class="now-row-copy"><span class="now-label">Next prayer</span><span class="now-row-title">{{.Now.Prayer.Prayer.Name}}{{if .Now.Prayer.Tomorrow}} tomorrow{{end}} <span class="num">{{.Now.Prayer.Prayer.Display}}</span></span></span>
     <span class="now-countdown num">in <span data-prayer-countdown>&mdash;</span></span>
   </button>
   {{with .Now.Timed}}
@@ -141,7 +141,7 @@
     <ul class="now-prayer-times">
       {{range .Prayer.Schedule.Times}}
         <li data-prayer-name="{{.Name}}" data-prayer-at="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">
-          <span>{{.Name}}</span><span class="num">{{.Time}}</span>
+          <span>{{.Name}}</span><span class="num">{{.Display}}</span>
           <span class="gyst-caption">{{if and (not $.Now.Prayer.Tomorrow) (eq .Name $.Now.Prayer.Prayer.Name)}}Next{{else if eq .Name $.Prayer.CurrentName}}Current{{end}}</span>
         </li>
       {{end}}
