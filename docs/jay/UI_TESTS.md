@@ -1,3 +1,4 @@
+- [ ] GYST-184 · Settings Data card: last backup time, result, Late, 390 and 1280 wide
 - [ ] GYST-172 · Tracker save failure readable, Undo stays, light and dark
 - [ ] GYST-172 · VoiceOver on iPhone reads tracker "Could not save"
 - [ ] GYST-238 · Roadmaps bar reaches Projects and Galaxy, iPhone app · https://github.com/JayDalool/gyst-lifeops/issues/336

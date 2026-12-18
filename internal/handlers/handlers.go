@@ -348,8 +348,42 @@ type SettingsData struct {
 	BaseURL       string
 	Prayer        models.PrayerConfig
 	AI            aiSettingsData
+	Backup        backupView
 	Spend         spendView
 	Secretary     secretaryCard
+}
+
+// backupView is the Data card's backup line (GYST-184). It holds fixed words
+// and a local time only: no path, file name, size or raw error.
+type backupView struct {
+	Known  bool
+	When   string // local date and time of the last run; empty when unknown
+	Result string // "OK", "Failed" or "Unknown"
+	Late   bool
+}
+
+// backupView reads the status file through the same reader and limits as
+// Attention. Any read problem is Unknown, never healthy, and its error text is
+// dropped here so it cannot reach the page or a log.
+func (h *Handler) backupView() backupView {
+	if h.Service == nil {
+		return backupView{Result: "Unknown"}
+	}
+	st, err := h.Service.ReadBackupStatus(h.Service.Now())
+	if err != nil {
+		return backupView{Result: "Unknown"}
+	}
+	v := backupView{
+		Known: true,
+		When:  h.appClock().InLocal(st.FinishedAt).Format("Jan 2, 2006, 3:04 PM"),
+		Late:  st.Age != services.BackupAgeFresh,
+	}
+	if st.Result == services.BackupResultOK {
+		v.Result = "OK"
+	} else {
+		v.Result = "Failed"
+	}
+	return v
 }
 
 type RoadmapFormData struct {

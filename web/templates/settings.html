@@ -245,5 +245,12 @@
       <p>LifeOps keeps your data in the local SQLite database configured for this app. No cloud sync or push notifications.</p>
     </div>
   </div>
+  <div class="setting mt-8" id="backup-status">
+    <div>
+      <b>Last backup</b>
+      {{if .Backup.Known}}<p>{{.Backup.When}}. Result: <strong>{{.Backup.Result}}</strong>.{{if .Backup.Late}} <strong>Late:</strong> the last backup finished at least 36 hours ago.{{end}}</p>
+      {{else}}<p>Result: <strong>Unknown</strong>. GYST can't see a backup, so it can't tell whether your data is backed up.</p>{{end}}
+    </div>
+  </div>
 </section>
 {{end}}
