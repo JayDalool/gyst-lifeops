@@ -15,7 +15,7 @@
 
   <link rel="preload" href="/static/fonts/Geist-Variable.woff2?v=1.3.0" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/styles.css?v=aurora-1.failtoast-1">
-  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-2">
   <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
   <link rel="stylesheet" href="/static/css/ui-pins.css?v=aurora-1">
   <link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1">
@@ -23,7 +23,7 @@
 
 
 
-  <link rel="stylesheet" href="/static/css/ui-health.css?v=weight-1.aurora-1"><link rel="stylesheet" href="/static/css/ui-training.css?v=train-2.aurora-1"><link rel="stylesheet" href="/static/css/ui-health-v3.css?v=hv3-13">
+  <link rel="stylesheet" href="/static/css/ui-health.css?v=weight-1.aurora-1"><link rel="stylesheet" href="/static/css/ui-training.css?v=train-2.aurora-1"><link rel="stylesheet" href="/static/css/ui-health-v3.css?v=hv3-14">
 
   <script defer src="/static/js/charts.js?v=ui-2.aurora-1.failtoast-1"></script>
 	<script defer src="/static/js/app.js?v=launcher-5.now-1.dayends-1.devalerts-4"></script>
@@ -90,12 +90,12 @@
 </nav>
 <div class="gyst-scope gyst-tabs">
   <nav aria-label="Primary" class="gyst-tabbar">
-    <a href="/today" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-home"/></svg><span>Today</span></a>
-    <a href="/tasks" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-tasks"/></svg><span>Tasks</span></a>
-    <a href="/health" data-sec="health" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-heart"/></svg><span>Health</span></a>
-    <a href="/more"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-all"/></svg><span>All</span></a>
+    <a href="/today" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-home"/></svg><span>Today</span></a>
+    <a href="/tasks" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-tasks"/></svg><span>Tasks</span></a>
+    <a href="/health" data-sec="health" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-heart"/></svg><span>Health</span></a>
+    <a href="/more"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-all"/></svg><span>All</span></a>
   </nav>
-  <button type="button" class="gyst-plus" data-command-open data-nav-add aria-label="Add a task"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-plus"/></svg></button>
+  <button type="button" class="gyst-plus" data-command-open data-nav-add aria-label="Add a task"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-plus"/></svg></button>
 </div>
 
   <main id="main-content" tabindex="-1" class="wrap gyst-main">
@@ -119,13 +119,13 @@
   <div class="hv3-section-h"><h2 id="foods-title">Foods</h2></div>
   <ul class="hv3-group">
 
-    <li><a class="hv3-row" href="/health/foods/1"><span class="hv3-row-copy"><span class="hv3-strong">Test bean chili</span><span class="hv3-s">1 bowl · 300 kcal · 10 g protein</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <li><a class="hv3-row" href="/health/foods/1"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test bean chili</span><span class="hv3-s">1 bowl · 300 kcal · 10 g protein</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 
   <path d="m9 18 6-6-6-6" />
 
 </svg></a></li>
 
-    <li><a class="hv3-row" href="/health/foods/2"><span class="hv3-row-copy"><span class="hv3-strong">Test chili sauce</span><span class="hv3-s">1 bowl · 80 kcal · 10 g protein</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <li><a class="hv3-row" href="/health/foods/2"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test chili sauce</span><span class="hv3-s">1 bowl · 80 kcal · 10 g protein</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 
   <path d="m9 18 6-6-6-6" />
 

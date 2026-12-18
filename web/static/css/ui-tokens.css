@@ -83,6 +83,8 @@
   --vn-idle: var(--vn-ink-3); --vn-idle-text: var(--vn-ink-2); --vn-idle-soft: var(--vn-surface-2);
   /* 13B DD-8 Project colours. */
   --vn-p1: #2A78D6; --vn-p2: #EB6834; --vn-p3: #1BAF7A; --vn-p4: #EDA100; --vn-p5: #E87BA4; --vn-p6: #6250D6;
+  /* GYST-243: the icon colour of each food group in a food row (13B DD-15 colour rule, Jay 2026-12-12). Used only by .hv3-food-pic[data-group]; every pair is at least 3:1 against its tile (see food_picture_test.go). */
+  --vn-food-fruit: #C7362F; --vn-food-vegetable: #2C7D36; --vn-food-meat: #9A4421; --vn-food-fish: #2160C4; --vn-food-dairy: #3F6E94; --vn-food-grain: #8F6200; --vn-food-drink: #0B7C78; --vn-food-sweet: #B5366B; --vn-food-other: var(--vn-ink-2);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-gyst-theme="light"]) {
@@ -103,6 +105,7 @@
     --vn-idle: var(--vn-ink-3); --vn-idle-text: var(--vn-ink-2); --vn-idle-soft: var(--vn-surface-2);
     /* 13B DD-8 Project colours. */
     --vn-p1: #3987E5; --vn-p2: #D95926; --vn-p3: #199E70; --vn-p4: #C98500; --vn-p5: #D55181; --vn-p6: #9085E9;
+    --vn-food-fruit: #F2837A; --vn-food-vegetable: #6CCB79; --vn-food-meat: #E09A73; --vn-food-fish: #7AA8F2; --vn-food-dairy: #9DBBD6; --vn-food-grain: #E2AE45; --vn-food-drink: #4CC3BA; --vn-food-sweet: #EE8DB5; --vn-food-other: var(--vn-ink-2);
   }
 }
 [data-gyst-theme="dark"] {
@@ -123,6 +126,7 @@
   --vn-idle: var(--vn-ink-3); --vn-idle-text: var(--vn-ink-2); --vn-idle-soft: var(--vn-surface-2);
   /* 13B DD-8 Project colours. */
   --vn-p1: #3987E5; --vn-p2: #D95926; --vn-p3: #199E70; --vn-p4: #C98500; --vn-p5: #D55181; --vn-p6: #9085E9;
+  --vn-food-fruit: #F2837A; --vn-food-vegetable: #6CCB79; --vn-food-meat: #E09A73; --vn-food-fish: #7AA8F2; --vn-food-dairy: #9DBBD6; --vn-food-grain: #E2AE45; --vn-food-drink: #4CC3BA; --vn-food-sweet: #EE8DB5; --vn-food-other: var(--vn-ink-2);
 }
 
 /* ---------------------------------------------------------------------------

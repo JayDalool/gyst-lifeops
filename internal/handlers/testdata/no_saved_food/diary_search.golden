@@ -15,7 +15,7 @@
 
   <link rel="preload" href="/static/fonts/Geist-Variable.woff2?v=1.3.0" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/styles.css?v=aurora-1.failtoast-1">
-  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-2">
   <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
   <link rel="stylesheet" href="/static/css/ui-pins.css?v=aurora-1">
   <link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1">
@@ -23,7 +23,7 @@
 
 
 
-  <link rel="stylesheet" href="/static/css/ui-health.css?v=weight-1.aurora-1"><link rel="stylesheet" href="/static/css/ui-training.css?v=train-2.aurora-1"><link rel="stylesheet" href="/static/css/ui-health-v3.css?v=hv3-13">
+  <link rel="stylesheet" href="/static/css/ui-health.css?v=weight-1.aurora-1"><link rel="stylesheet" href="/static/css/ui-training.css?v=train-2.aurora-1"><link rel="stylesheet" href="/static/css/ui-health-v3.css?v=hv3-14">
 
   <script defer src="/static/js/charts.js?v=ui-2.aurora-1.failtoast-1"></script>
 	<script defer src="/static/js/app.js?v=launcher-5.now-1.dayends-1.devalerts-4"></script>
@@ -90,12 +90,12 @@
 </nav>
 <div class="gyst-scope gyst-tabs">
   <nav aria-label="Primary" class="gyst-tabbar">
-    <a href="/today" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-home"/></svg><span>Today</span></a>
-    <a href="/tasks" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-tasks"/></svg><span>Tasks</span></a>
-    <a href="/health" data-sec="health" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-heart"/></svg><span>Health</span></a>
-    <a href="/more"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-all"/></svg><span>All</span></a>
+    <a href="/today" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-home"/></svg><span>Today</span></a>
+    <a href="/tasks" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-tasks"/></svg><span>Tasks</span></a>
+    <a href="/health" data-sec="health" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-heart"/></svg><span>Health</span></a>
+    <a href="/more"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-all"/></svg><span>All</span></a>
   </nav>
-  <button type="button" class="gyst-plus" data-command-open data-nav-add aria-label="Add a task"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-plus"/></svg></button>
+  <button type="button" class="gyst-plus" data-command-open data-nav-add aria-label="Add a task"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-plus"/></svg></button>
 </div>
 
   <main id="main-content" tabindex="-1" class="wrap gyst-main">
@@ -115,10 +115,10 @@
 <div class="gyst-scope hv3">
 <header class="hv3-ph"><div class="hv3-ph-copy"><p class="hv3-eyebrow">Dec 2, 2026</p><h1>Nutrition</h1></div></header>
 <nav class="gyst-switcher" aria-label="Health sections">
-  <a href="/health"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-heart"/></svg><span>Summary</span></a>
-  <a href="/health/nutrition" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-fork"/></svg><span>Nutrition</span></a>
-  <a href="/health/progress"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-trend"/></svg><span>Progress</span></a>
-  <a href="/health/training"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-gym"/></svg><span>Training</span></a>
+  <a href="/health"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-heart"/></svg><span>Summary</span></a>
+  <a href="/health/nutrition" aria-current="page"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-fork"/></svg><span>Nutrition</span></a>
+  <a href="/health/progress"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-trend"/></svg><span>Progress</span></a>
+  <a href="/health/training"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-gym"/></svg><span>Training</span></a>
 </nav>
 
 
@@ -240,7 +240,7 @@
         <li>
           <form class="hv3-form" method="post" action="/health/nutrition/items">
             <input type="hidden" name="food_ref" value="hf:1"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
-            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test bean chili</span><span class="hv3-s">per 1 bowl · 300 kcal</span></span>
+            <span class="hv3-food-name hv3-field wide"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test bean chili</span><span class="hv3-s">per 1 bowl · 300 kcal</span></span></span>
             <label class="hv3-field"><span>Amount (servings)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="1"></label>
             <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
             <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test bean chili</span></button>
@@ -250,7 +250,7 @@
         <li>
           <form class="hv3-form" method="post" action="/health/nutrition/items">
             <input type="hidden" name="food_ref" value="hf:2"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
-            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili sauce</span><span class="hv3-s">per 1 bowl · 80 kcal</span></span>
+            <span class="hv3-food-name hv3-field wide"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test chili sauce</span><span class="hv3-s">per 1 bowl · 80 kcal</span></span></span>
             <label class="hv3-field"><span>Amount (servings)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="1"></label>
             <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
             <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili sauce</span></button>
@@ -260,7 +260,7 @@
         <li>
           <form class="hv3-form" method="post" action="/health/nutrition/items">
             <input type="hidden" name="food_ref" value="nf:1"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
-            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili, nfs</span><span class="hv3-s">per 100 g · 120 kcal · USDA</span></span>
+            <span class="hv3-food-name hv3-field wide"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test chili, nfs</span><span class="hv3-s">per 100 g · 120 kcal · USDA</span></span></span>
             <label class="hv3-field"><span>Amount (grams)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="100"></label>
             <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
             <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili, nfs</span></button>
@@ -270,7 +270,7 @@
         <li>
           <form class="hv3-form" method="post" action="/health/nutrition/items">
             <input type="hidden" name="food_ref" value="nf:2"><input type="hidden" name="key" value="KEY"><input type="hidden" name="q" value="chili">
-            <span class="hv3-row-copy hv3-field wide"><span class="hv3-strong">Test chili powder</span><span class="hv3-s">per 100 g · 280 kcal · Canadian Nutrient File</span></span>
+            <span class="hv3-food-name hv3-field wide"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test chili powder</span><span class="hv3-s">per 100 g · 280 kcal · Canadian Nutrient File</span></span></span>
             <label class="hv3-field"><span>Amount (grams)</span><input name="amount" inputmode="decimal" autocomplete="off" required value="100"></label>
             <label class="hv3-field"><span>Meal</span><select name="slot"><option value="breakfast">Breakfast</option><option value="lunch" selected>Lunch</option><option value="dinner">Dinner</option><option value="snack">Snack</option></select></label>
             <button class="hv3-btn" type="submit">Add<span class="hv3-sr"> Test chili powder</span></button>
@@ -348,6 +348,7 @@
 </div>
 <script defer src="/static/js/food-camera-math.js?v=cam-PIN"></script>
 <script defer src="/static/js/food-camera.js?v=cam-PIN"></script>
+<template id="food-pics"><span class="hv3-food-pic" data-group="fruit" data-icon="apple" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-apple"/></svg></span><span class="hv3-food-pic" data-group="vegetable" data-icon="carrot" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-carrot"/></svg></span><span class="hv3-food-pic" data-group="meat" data-icon="meat" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-meat"/></svg></span><span class="hv3-food-pic" data-group="fish" data-icon="fish" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-fish"/></svg></span><span class="hv3-food-pic" data-group="dairy" data-icon="milk" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-milk"/></svg></span><span class="hv3-food-pic" data-group="grain" data-icon="grain" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-grain"/></svg></span><span class="hv3-food-pic" data-group="drink" data-icon="cup" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-cup"/></svg></span><span class="hv3-food-pic" data-group="sweet" data-icon="sweet" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-sweet"/></svg></span><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span></template>
 <p class="hv3-foot">Daily totals only from Apple Health. A day counts your GYST diary when it has food, otherwise the Apple Health total; they are never added together.</p>
 </div>
 

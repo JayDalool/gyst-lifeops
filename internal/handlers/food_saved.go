@@ -29,6 +29,9 @@ type savedFoodRow struct {
 	Name   string
 	Meta   string
 	Active bool
+	// Picture is the "other" icon: a saved photo food has no catalogue group
+	// (GYST-243); its own photo arrives with GYST-245.
+	Picture foodPicture
 }
 
 // savedFoodRows reads the list. The label comes from the same rule as every
@@ -53,7 +56,7 @@ func (h *Handler) savedFoodRows() ([]savedFoodRow, error) {
 		if f.ArchivedAt != "" {
 			meta += " · inactive"
 		}
-		out = append(out, savedFoodRow{ID: f.ID, Name: f.Name, Meta: meta, Active: f.ArchivedAt == ""})
+		out = append(out, savedFoodRow{ID: f.ID, Name: f.Name, Meta: meta, Active: f.ArchivedAt == "", Picture: otherPicture()})
 	}
 	return out, nil
 }

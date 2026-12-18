@@ -1,4 +1,5 @@
 - [ ] GYST-185 · iPhone PWA: Alerts Off, other device still alerts
+- [ ] GYST-243 · Food rows show a category icon: search, diary, My foods, camera find; light and dark
 - [ ] GYST-184 · Settings Data card: last backup time, result, Late, 390 and 1280 wide
 - [ ] GYST-172 · Tracker save failure readable, Undo stays, light and dark
 - [ ] GYST-172 · VoiceOver on iPhone reads tracker "Could not save"

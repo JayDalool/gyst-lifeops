@@ -188,6 +188,9 @@ type healthFoodsData struct {
 	// Saved lists the foods saved from photo reviews (GYST-241). Empty means the
 	// section is not drawn at all, so a page with none is the page as it was.
 	Saved []savedFoodRow
+	// Pictures is the icon of each My foods row, keyed by the row's id
+	// (GYST-243). My foods have no catalogue group, so every row is "other".
+	Pictures map[int64]foodPicture
 }
 
 func foodFormFrom(r *http.Request) services.HealthFoodForm {
@@ -226,6 +229,10 @@ func (h *Handler) healthFoods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Foods = foods
+	data.Pictures = make(map[int64]foodPicture, len(foods))
+	for _, f := range foods {
+		data.Pictures[f.ID] = otherPicture()
+	}
 	if data.Saved, err = h.savedFoodRows(); err != nil {
 		serverError(w, err)
 		return
