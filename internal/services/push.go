@@ -44,8 +44,10 @@ type duePrayer struct{ Date, Name string }
 
 // duePrayers is the pure window test over yesterday's and today's schedules
 // (GYST-210): a time is due from its moment for two minutes. An earlier
-// schedule is only ever due for a time that crossed midnight, so a 23:59 Isha
-// keeps the two-minute window it always had (the year golden pins this).
+// schedule is only ever due for its Isha when that crossed midnight (the plan's
+// pin): any other prayer, even an adjusted Maghrib past midnight, keeps the
+// delivery it had before, and a 23:59 Isha keeps its two-minute window (the
+// year golden pins this).
 func duePrayers(now time.Time, schedules ...models.PrayerSchedule) []duePrayer {
 	var due []duePrayer
 	for _, schedule := range schedules {
@@ -53,7 +55,7 @@ func duePrayers(now time.Time, schedules ...models.PrayerSchedule) []duePrayer {
 			if now.Before(prayer.At) || now.Sub(prayer.At) >= 2*time.Minute {
 				continue
 			}
-			if schedule.Date != now.In(prayer.At.Location()).Format("2006-01-02") && !prayer.NextDay {
+			if schedule.Date != now.In(prayer.At.Location()).Format("2006-01-02") && !(prayer.NextDay && prayer.Name == "Isha") {
 				continue
 			}
 			due = append(due, duePrayer{Date: schedule.Date, Name: prayer.Name})

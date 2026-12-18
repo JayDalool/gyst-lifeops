@@ -201,8 +201,10 @@ func prayerSchedule(config models.PrayerConfig, location *time.Location, year in
 	for i, name := range prayerNames {
 		at := timeFromUTCMinutes(day, minutes[i]+float64(config.Adjustments[name]), location)
 		// Each time is UTC midnight plus minutes, so a summer Isha can land on
-		// the next local day (GYST-210). It stays on this schedule's date.
-		times = append(times, models.PrayerTime{Name: titlePrayer(name), Time: at.Format("3:04 PM"), At: at, NextDay: at.Format("2006-01-02") != date})
+		// the next local day (GYST-210). It stays on this schedule's date. Only
+		// a later day is "after midnight": a time pulled before the schedule's
+		// midnight (Fajr -120) must not wear that label.
+		times = append(times, models.PrayerTime{Name: titlePrayer(name), Time: at.Format("3:04 PM"), At: at, NextDay: at.Format("2006-01-02") > date})
 	}
 	return models.PrayerSchedule{Date: date, Location: "Winnipeg", Times: times}
 }

@@ -236,3 +236,30 @@ func firstOf(m map[string]bool) string {
 	}
 	return ""
 }
+
+// Plan pin: only Isha is carried from yesterday. With Maghrib +180 and Isha
+// +180 both past midnight, yesterday's Maghrib must not push (it never did);
+// yesterday's Isha pushes once, under yesterday's date.
+func TestOnlyIshaIsCarriedFromYesterday(t *testing.T) {
+	service := testService(t)
+	config, err := service.PrayerConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Adjustments["maghrib"] = 180
+	config.Adjustments["isha"] = 180
+	loc := service.Location()
+	yesterday := prayerSchedule(config, loc, 2026, time.June, 21)
+	today := prayerSchedule(config, loc, 2026, time.June, 22)
+	maghrib, isha := yesterday.Times[3], yesterday.Times[4]
+	if !maghrib.NextDay || !isha.NextDay {
+		t.Fatalf("setup: Maghrib %s Isha %s do not both cross midnight", maghrib.At, isha.At)
+	}
+	if due := duePrayers(maghrib.At, yesterday, today); len(due) != 0 {
+		t.Fatalf("yesterday's Maghrib after midnight pushed: %v", due)
+	}
+	due := duePrayers(isha.At, yesterday, today)
+	if len(due) != 1 || due[0] != (duePrayer{Date: "2026-06-21", Name: "Isha"}) {
+		t.Fatalf("yesterday's Isha: %v, want one Isha under 2026-06-21", due)
+	}
+}

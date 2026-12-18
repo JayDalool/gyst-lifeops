@@ -80,3 +80,22 @@ func TestYesterdayOnDSTChangeDay(t *testing.T) {
 		}
 	}
 }
+
+// c3: only a time on a later day is "after midnight"; a Fajr pulled before the
+// schedule's own midnight is not.
+func TestFajrBeforeMidnightIsNotNextDay(t *testing.T) {
+	service := testService(t)
+	config, err := service.PrayerConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Adjustments["fajr"] = -200 // 02:42 becomes 23:22 the evening before
+	schedule := prayerSchedule(config, service.Location(), 2026, time.June, 22)
+	fajr := schedule.Times[0]
+	if fajr.At.Format("2006-01-02") != "2026-06-21" || fajr.NextDay {
+		t.Fatalf("Fajr at %s NextDay=%v, want the day before and not after midnight", fajr.At, fajr.NextDay)
+	}
+	if fajr.Display() != fajr.Time {
+		t.Fatalf("Fajr shown as %q", fajr.Display())
+	}
+}
