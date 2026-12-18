@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -53,27 +52,19 @@ func (p Jira) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapshot
 	}
 	// The endpoint comes from the configured base, never from the link.
 	endpoint := "https://" + base.Host + base.Path + "/rest/api/3/issue/" + url.PathEscape(link.ExternalKey) + "?fields=summary,status"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := newRequest(ctx, "jira", endpoint)
 	if err != nil {
 		return LinkSnapshot{}, err
 	}
 	req.SetBasicAuth(email, token)
 	req.Header.Set("Accept", "application/json")
-	client := p.Client
-	if client == nil {
-		client = httpClient()
-	}
-	// Never follow redirects: a 3xx is an error and the credential is not replayed.
-	noRedirect := *client
-	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	client = &noRedirect
-	resp, err := client.Do(req)
+	resp, err := send(p.Client, "jira", req)
 	if err != nil {
 		return LinkSnapshot{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return LinkSnapshot{}, fmt.Errorf("Jira returned %s", resp.Status)
+		return LinkSnapshot{}, fail("jira", "unexpected status", resp.StatusCode, nil)
 	}
 	var result struct {
 		Fields struct {
@@ -84,7 +75,7 @@ func (p Jira) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapshot
 		} `json:"fields"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return LinkSnapshot{}, err
+		return LinkSnapshot{}, fail("jira", "unreadable answer", 0, nil)
 	}
 	return LinkSnapshot{Title: result.Fields.Summary, StatusText: result.Fields.Status.Name}, nil
 }

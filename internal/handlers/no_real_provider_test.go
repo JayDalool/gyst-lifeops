@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -21,9 +22,13 @@ type refuseRealProviders struct{ next http.RoundTripper }
 
 func (r refuseRealProviders) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch req.URL.Hostname() {
-	case "api.anthropic.com", "api.openai.com":
+	case "api.anthropic.com", "api.openai.com", "api.github.com", "github.com", "slack.com":
 		realProviderCalls.Add(1)
 		return nil, fmt.Errorf("test guard: %s is a real AI provider", req.URL.Hostname())
+	}
+	if h := req.URL.Hostname(); strings.HasSuffix(h, ".slack.com") || strings.HasSuffix(h, ".atlassian.net") {
+		realProviderCalls.Add(1)
+		return nil, fmt.Errorf("test guard: %s is a real link provider", h)
 	}
 	return r.next.RoundTrip(req)
 }
