@@ -190,6 +190,94 @@ function motionChecks() {
     assert.equal(root.dataset.motion,expected);
   }
 }
+// GYST-172: the save-failure message is its own live element, so it never reuses (and wipes) the tick-off toast's Undo.
+// charts.js runs in a fake DOM; synthetic task and tracker only.
+function failureToastChecks() {
+  const completion=fs.readFileSync('web/static/js/completion-toast.js','utf8');
+  const charts=fs.readFileSync('web/static/js/charts.js','utf8');
+  function makeEnv() {
+    class Node {
+      constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.parentNode=null;this.className='';this._text='';this.dataset={};this.listeners={};
+        const self=this;this.classList={add:c=>{const s=new Set(self.className.split(/\s+/).filter(Boolean));s.add(c);self.className=[...s].join(' ');},remove:c=>{self.className=self.className.split(/\s+/).filter(x=>x&&x!==c).join(' ');},contains:c=>self.className.split(/\s+/).includes(c)};}
+      set textContent(v){this._text=String(v);this.children.forEach(c=>{c.parentNode=null;});this.children=[];}
+      get textContent(){return this._text+this.children.map(c=>c.textContent).join('');}
+      setAttribute(k,v){this.attrs[k]=v;} getAttribute(k){return this.attrs[k];}
+      appendChild(c){c.parentNode=this;this.children.push(c);return c;}
+      removeChild(c){this.children=this.children.filter(x=>x!==c);c.parentNode=null;return c;}
+      addEventListener(n,f){this.listeners[n]=f;}
+      focus(){env.doc.activeElement=this;}
+      querySelector(){return null;}
+      find(pred,out=[]){if(pred(this))out.push(this);this.children.forEach(c=>c.find(pred,out));return out;}
+    }
+    const env={Node,rafs:[],timers:[],docListeners:{},winListeners:{}};
+    const body=new Node('body');
+    env.doc={readyState:'complete',documentElement:{style:{setProperty(){}}},body,activeElement:body,createElement:t=>new Node(t),
+      addEventListener:(n,f)=>{env.docListeners[n]=f;},querySelectorAll:()=>[],
+      querySelector:sel=>{const want=sel.split('.').filter(Boolean);return body.find(n=>n!==body&&want.every(c=>n.classList.contains(c)))[0]||null;}};
+    const sb={document:env.doc,location:{search:'',pathname:'/today',hash:''},history:{replaceState(){}},getComputedStyle:()=>({getPropertyValue:()=>'240ms'}),
+      requestAnimationFrame:f=>{env.rafs.push(f);return env.rafs.length;},setTimeout:(f,ms)=>{env.timers.push({f,ms,live:true});return env.timers.length;},clearTimeout:id=>{if(env.timers[id-1])env.timers[id-1].live=false;},
+      fetch:()=>Promise.reject(new Error('offline')),URLSearchParams,Array,parseInt,parseFloat,isNaN,Math};
+    sb.window=sb;sb.addEventListener=(n,f)=>{env.winListeners[n]=f;};
+    env.sb=sb;
+    return env;
+  }
+  async function tap(env){
+    const form=new env.Node('form');form.attrs.action='/trackers/1/toggle';
+    const dot=new env.Node('button');dot.className='tracker-dot';dot.offsetWidth=0;
+    dot.closest=sel=>sel.includes('/toggle')?form:dot;
+    env.docListeners.click({target:{closest:()=>dot},preventDefault(){},stopPropagation(){}});
+    await new Promise(r=>setImmediate(r));
+  }
+  const flushRaf=env=>{const q=env.rafs.splice(0);q.forEach(f=>f());};
+  const failures=env=>env.doc.body.find(n=>n.classList.contains('failure-toast'));
+
+  // c3, c5: tick-off toast visible with Undo focused, then a tracker save fails.
+  const env=makeEnv();
+  vm.runInNewContext(completion,env.sb);
+  const T=env.sb.GystCompletionToast;
+  const tick=T.build(env.doc,T.parse('?celebrate=task&celebrate_title=Write%20report&celebrate_xp=20&celebrate_undo=%2Ftasks%2F7%2Fundo&celebrate_date=2026-06-24'),'/today');
+  env.doc.body.appendChild(tick);tick.classList.add('is-visible');
+  const undoForm=tick.find(n=>n.tag==='form')[0],undoBtn=undoForm.find(n=>n.tag==='button')[0];
+  undoBtn.focus();
+  const before=tick.children.slice(),beforeText=tick.textContent;
+  vm.runInNewContext(charts,env.sb);
+  env.winListeners.load();
+  return (async()=>{
+    await tap(env);
+    assert.equal(tick.children.length,before.length,'failure message removed children of the tick-off toast');
+    before.forEach((c,i)=>assert.equal(tick.children[i],c));
+    assert.equal(tick.textContent,beforeText,'tick-off toast text changed');
+    assert.equal(undoForm.attrs.action,'/tasks/7/undo');assert.equal(undoForm.attrs.method,'post');
+    assert(tick.classList.contains('is-visible'),'tick-off toast lost is-visible');
+    assert.equal(env.doc.activeElement,undoBtn,'focus left Undo');
+    const f=failures(env);
+    assert.equal(f.length,1,'one failure element');
+    const el=f[0];
+    assert.notEqual(el,tick);
+    assert.equal(el.attrs.role,'alert');assert.equal(el.attrs['aria-atomic'],'true');
+    assert.equal(el.textContent,'','empty when appended so a screen reader hears the later text');
+    flushRaf(env);
+    assert.equal(el.textContent,'Could not save. Reverted.');assert(el.classList.contains('is-visible'));
+    assert.equal(env.doc.activeElement,undoBtn,'failure message took focus');
+    // A repeat failure re-sets the text in the same element.
+    await tap(env);
+    assert.equal(failures(env).length,1,'repeat failure creates no second element');
+    assert.equal(failures(env)[0],el);
+    assert.equal(el.textContent,'','repeat failure clears the text before re-setting it');
+    flushRaf(env);
+    assert.equal(el.textContent,'Could not save. Reverted.');
+    // The 2600 ms timer hides only the failure element.
+    const live=env.timers.filter(t=>t.live&&t.ms===2600);
+    assert.equal(live.length,1,'one live hide timer');
+    live[0].f();
+    assert(!el.classList.contains('is-visible'));
+    assert(tick.classList.contains('is-visible'),'hide timer touched the tick-off toast');
+    assert.equal(tick.children.length,before.length);
+    // c4: without a tracker failure nothing is added to the body.
+    const quiet=makeEnv();vm.runInNewContext(charts,quiet.sb);quiet.winListeners.load();
+    assert.equal(quiet.doc.body.children.length,0,'charts.js adds no element before a failure');
+  })();
+}
 // Completion toast (#25): parse and build run in a fake DOM that records any innerHTML write.
 function toastChecks() {
   const code=fs.readFileSync('web/static/js/completion-toast.js','utf8');
@@ -538,7 +626,7 @@ function launcherChecks() {
   const f = L.buildConfirmForm(fdoc, {kind: 'post', action: '/tasks/4/complete', fields: {occurrence_date: '2026-10-12', return_to: '//evil.example', evil: 'x'}, confirm: 'Mark it done?', label: 'Complete: x'});
   assert.equal(f.tag, 'form'); assert.equal(f.attrs.method, 'post'); assert.equal(f.attrs.action, '/tasks/4/complete');
   const hidden = f.children.filter(c => c.tag === 'input');
-  same(hidden.map(h => [h.attrs.type, h.attrs.name, h.attrs.value]), [['hidden', 'occurrence_date', '2026-10-12']]);
+  same(hidden.map(h => [h.attrs.type, h.attrs.name, h.attrs.value]), [['hidden', 'occurrence_date', '2026-10-12'], ['hidden', 'from_launcher', '1']]);
   const btns = f.children.find(c => c.tag === 'div').children;
   same(btns.map(b => [b.attrs.type, b.textContent]), [['submit', 'Confirm'], ['button', 'Cancel']]);
   assert.equal(f.children.find(c => c.tag === 'p').textContent, 'Mark it done?');
@@ -780,25 +868,45 @@ function offlinePage(html) {
 // GYST-188 c5 (spec a3 section 7): signin.js shows the show button and flips the field, and does nothing else.
 function signinChecks() {
   const code = fs.readFileSync('web/static/js/signin.js', 'utf8');
-  for (const bad of [/\bfetch\b/, /XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /localStorage|sessionStorage|indexedDB/, /document\.cookie/, /innerHTML|outerHTML|insertAdjacentHTML/, /document\.write/, /\beval\b|\bFunction\s*\(/, /setTimeout|setInterval|requestAnimationFrame/, /import\s*\(|importScripts/, /location\s*[.=]|history\./])
+  for (const bad of [/\bfetch\b/, /XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /localStorage|sessionStorage|indexedDB/, /document\.cookie/, /innerHTML|outerHTML|insertAdjacentHTML/, /document\.write/, /\beval\b|\bFunction\s*\(/, /setTimeout|setInterval|requestAnimationFrame/, /import\s*\(|importScripts/, /location\s*[.=]|history\./, /\bvalue\b/])
     assert(!bad.test(code), 'signin.js must not use ' + bad);
   assert(code.split('\n').length <= 19, 'signin.js stays short enough to read line by line');
   // GYST-188 review finding: a readable password reached the Chromium profile (Sessions files) and Back.
   // So: autocomplete off while shown; masked again on submit and pagehide, before anything is sent or kept.
+  // GYST-215: the typed password is never read, written, copied or left in a global. The stub input counts
+  // every read and write of .value, and the globals are compared before and after every event.
   function run(present) {
+    // Every registered callback is kept: a browser runs all of them, so a second listener must not hide the first.
     const events = {}, clicks = {}, formEvents = {}, winEvents = {};
-    const button = {hidden: true, attrs: {'aria-pressed': 'false'}, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(n, f) { clicks[n] = f; }};
-    const input = {type: 'password', autocomplete: 'current-password', form: {addEventListener: (n, f) => { formEvents[n] = f; }}};
-    vm.runInNewContext(code, {
-      document: {
-        addEventListener: (n, f) => { events[n] = f; },
-        querySelector: sel => { assert.equal(sel, '[data-signin-show]'); return present ? button : null; },
-        getElementById: id => { assert.equal(id, 'password'); return input; },
-      },
-      window: {addEventListener: (n, f) => { winEvents[n] = f; }},
-    });
-    events.DOMContentLoaded();
-    return {button, input, click: () => clicks.click(), submit: () => formEvents.submit(), pagehide: () => winEvents.pagehide(), formEvents, winEvents};
+    const reg = (store, n, f) => { (store[n] = store[n] || []).push(f); };
+    let reads = 0, writes = 0, held = 'fictional-typed-text';
+    const button = {hidden: true, attrs: {'aria-pressed': 'false'}, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(n, f) { reg(clicks, n, f); }};
+    const input = {type: 'password', autocomplete: 'current-password', form: {addEventListener: (n, f) => { reg(formEvents, n, f); }}};
+    Object.defineProperty(input, 'value', {get() { reads++; return held; }, set(v) { writes++; held = v; }});
+    const win = {addEventListener: (n, f) => { reg(winEvents, n, f); }};
+    const doc = {
+      addEventListener: (n, f) => { reg(events, n, f); },
+      querySelector: sel => { assert.equal(sel, '[data-signin-show]'); return present ? button : null; },
+      getElementById: id => { assert.equal(id, 'password'); return input; },
+    };
+    const context = vm.createContext({document: doc, window: win});
+    const keys = () => JSON.stringify([Object.keys(context).sort(), Object.keys(win).sort(), Object.keys(doc).sort()]);
+    const before = keys();
+    vm.runInContext(code, context);
+    // The exact listener set, so a read inside a listener that never fires cannot escape the counters.
+    assert.deepEqual(Object.keys(events), ['DOMContentLoaded'], 'signin.js listens to DOMContentLoaded only');
+    events.DOMContentLoaded.forEach(f => f());
+    const one = store => Object.values(store).every(list => list.length === 1);
+    assert(one(events) && one(clicks) && one(formEvents) && one(winEvents), 'signin.js registers one callback per event');
+    assert.deepEqual([Object.keys(clicks), Object.keys(formEvents), Object.keys(winEvents)], present ? [['click'], ['submit'], ['pagehide']] : [[], [], []], 'the exact set of listeners');
+    const check = () => {
+      assert.equal(keys(), before, 'signin.js left a global or a property behind');
+      assert.equal(reads, 0, 'signin.js read the password value');
+      assert.equal(writes, 0, 'signin.js wrote the password value');
+      assert.equal(held, 'fictional-typed-text');
+    };
+    check();
+    return {button, input, check, click: () => { clicks.click.forEach(f => f()); check(); }, submit: () => { formEvents.submit.forEach(f => f()); check(); }, pagehide: () => { winEvents.pagehide.forEach(f => f()); check(); }, formEvents, winEvents};
   }
   const masked = s => { assert.equal(s.input.type, 'password'); assert.equal(s.input.autocomplete, 'current-password'); assert.equal(s.button.attrs['aria-pressed'], 'false'); };
   const s = run(true);
@@ -812,4 +920,4 @@ function signinChecks() {
   assert.deepEqual([Object.keys(none.formEvents), Object.keys(none.winEvents)], [[], []], 'no button: no listeners');
   masked(none);
 }
-(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter and day reload passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter and day reload passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});

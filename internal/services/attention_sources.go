@@ -3,11 +3,8 @@ package services
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strconv"
 	"time"
 )
@@ -189,66 +186,39 @@ type backupAttention struct{ s *Service }
 func (backupAttention) Source() string { return "gyst.backup" }
 func (backupAttention) Label() string  { return "GYST backup" }
 
-type backupStatus struct {
-	FinishedAt string `json:"finished_at"`
-	Result     string `json:"result"`
-	Verified   bool   `json:"verified"`
-}
-
-// Produce reads the status file the scheduled backup writes. A missing,
-// unreadable or invalid file is an error (reported as unavailable), never
-// "healthy". The file's other fields, such as its location, are not read.
+// Produce reads the status file the scheduled backup writes through the
+// shared reader. A missing, unreadable or invalid file is an error (reported
+// as unavailable), never "healthy"; an empty configured path reports nothing.
 func (p backupAttention) Produce(_ context.Context, now time.Time) ([]AttentionItem, error) {
-	path := p.s.BackupStatusPath
-	if path == "" {
+	st, err := p.s.ReadBackupStatus(now)
+	if errors.Is(err, ErrBackupNotConfigured) {
 		return nil, nil
 	}
-	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, backupStatusMaxSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > backupStatusMaxSize {
-		return nil, errors.New("backup status file too large")
-	}
-	var st backupStatus
-	if err := json.Unmarshal(data, &st); err != nil {
-		return nil, err
-	}
-	finished, err := time.Parse(time.RFC3339, st.FinishedAt)
-	if err != nil {
-		return nil, fmt.Errorf("backup finished_at: %w", err)
-	}
-	age := now.Sub(finished)
-	if age < 0 {
-		return nil, errors.New("backup finished_at is in the future")
-	}
+	finished := st.FinishedAt
 
 	var severity AttentionSeverity
 	var reason string
 	first := finished.UTC()
 	switch {
-	case age >= backupCriticalAfter:
+	case st.Age == BackupAgeCritical:
 		severity, reason = AttentionCritical, "Last backup finished more than 72 hours ago"
 		first = finished.Add(backupWarnAfter).UTC()
-	case age >= backupWarnAfter:
+	case st.Age == BackupAgeLate:
 		severity, reason = AttentionWarning, "Last backup finished more than 36 hours ago"
 		first = finished.Add(backupWarnAfter).UTC()
-	case st.Result != "ok" || !st.Verified:
+	case st.Result != BackupResultOK:
 		severity, reason = AttentionWarning, "Last backup failed or was not verified"
 	default:
 		return nil, nil
 	}
-	state := fmt.Sprintf("%s %s %t", st.FinishedAt, st.Result, st.Verified)
 	return []AttentionItem{{
 		Source: p.Source(), SourceKey: "backup",
 		Kind: AttentionProblem, Severity: severity,
 		Title: "GYST backup", Context: reason,
 		FirstSeen:   first,
-		Fingerprint: AttentionFingerprint(p.Source(), "backup", severity, state),
+		Fingerprint: AttentionFingerprint(p.Source(), "backup", severity, st.Raw),
 	}}, nil
 }

@@ -1,9 +1,12 @@
+- [ ] GYST-205 · Read accounting note, close ticket on CC · https://github.com/JayDalool/gyst-lifeops/blob/master/docs/ACCOUNTING_SOURCE.md
+- [ ] GYST-256 · Confirm data-processing policies, then turn Secretary on in Settings · https://github.com/JayDalool/gyst-lifeops/issues/349
+- [ ] GYST-199 · Anthropic Console: set the monthly spend limit before ship · https://platform.claude.com/settings/spend-limits
+- [ ] GYST-213 · Count bad stored dates on a backup copy · https://github.com/JayDalool/gyst-lifeops/blob/master/scripts/ops/gyst213-bad-dates.sql
 - [ ] GYST-109 · Set GYST_TAILNET_IP, bind probe, deploy caddy, check LAN refused · docs/runbooks/tailnet-bind.md
 - [ ] #247 · Deploy per GYST-235 steps: backup, tag, build, check, up · https://github.com/JayDalool/gyst-lifeops/pull/294
 - [ ] GYST-194 · After deploy: verified backup, dry run, then import 4 food files · https://github.com/JayDalool/gyst-lifeops/blob/master/docs/DATA_SOURCES.md
 - [ ] GYST-203 · Anthropic key on Max credits into Settings, $30 limit · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm
 - [ ] GYST-204 · Choose encrypted backup place; passphrase in password manager · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm
-- [ ] GYST-205 · Tell CTO which accounting app ZayloLabs uses · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm
 - [ ] GYST agents · Decide first Gmail account (O2) and bill amounts (O3) · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm
 - [ ] GYST agents · iPhone: GYST on Home Screen, notifications, Focus allowed · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm
 - [ ] GYST agents · Count Slack workspace apps (need one free of 10) · https://claude.ai/artifact/XFNJXvEG1QMNEpkbseU3nm

@@ -67,12 +67,14 @@ func (h *Handler) healthFoodPhotoAnalyze(w http.ResponseWriter, r *http.Request)
 	result, err := analyzer.AnalyzeFoodPhoto(ctx, jpeg)
 	if err != nil {
 		status, msg := http.StatusBadGateway, healthcoach.ErrUnavailable.Error()
-		for _, known := range []error{healthcoach.ErrNotConfigured, healthcoach.ErrBusy, healthcoach.ErrDeclined, healthcoach.ErrCreditExhausted, healthcoach.ErrSpendLimit, healthcoach.ErrPhotoUnreadable, healthcoach.ErrUnavailable} {
+		for _, known := range append([]error{healthcoach.ErrNotConfigured, healthcoach.ErrBusy, healthcoach.ErrDeclined, healthcoach.ErrCreditExhausted, healthcoach.ErrSpendLimit, healthcoach.ErrPhotoUnreadable, healthcoach.ErrUnavailable}, healthcoach.SpendRefusals...) {
 			if errors.Is(err, known) {
 				msg = known.Error()
 			}
 		}
-		if errors.Is(err, healthcoach.ErrBusy) {
+		if errors.Is(err, healthcoach.ErrBusy) || isSpendRefusal(err) {
+			// A spend refusal is 429 with its fixed sentence: the camera script
+			// replaces any 503 and the Coach banner treats 502 as a fault.
 			status = http.StatusTooManyRequests
 		}
 		if errors.Is(err, healthcoach.ErrNotConfigured) {

@@ -19,8 +19,8 @@ const module = "lifeops-tracker/internal/"
 
 // Imports a production file of internal/secretary may have.
 var allowedSecretary = map[string]bool{
-	"bytes": true, "context": true, "encoding/json": true, "errors": true, "fmt": true, "log/slog": true, "slices": true,
-	"strings": true, "sync": true, "time": true, "unicode": true, "unicode/utf8": true,
+	"bytes": true, "context": true, "encoding/json": true, "errors": true, "fmt": true, "log/slog": true, "math": true,
+	"reflect": true, "regexp": true, "slices": true, "strings": true, "sync": true, "time": true, "unicode": true, "unicode/utf8": true,
 	module + "clock": true, module + "healthcoach": true, module + "models": true, module + "services": true,
 }
 
@@ -39,6 +39,9 @@ var allowedSecretarytest = map[string]bool{
 var bannedSelectors = map[string]bool{
 	"Respond": true, "NewAnthropic": true, "NewOpenAI": true, "Getenv": true, "LookupEnv": true, "Environ": true, "ExpandEnv": true,
 }
+
+// The healthcoach names a production file may use: plain data types.
+var healthcoachTypes = map[string]bool{"Tool": true, "Request": true, "Message": true}
 
 func guard(fset *token.FileSet, name string, src any, allowed map[string]bool) []string {
 	file, err := parser.ParseFile(fset, name, src, 0)
@@ -67,9 +70,10 @@ func guard(fset *token.FileSet, name string, src any, allowed map[string]bool) [
 		if bannedSelectors[sel.Sel.Name] {
 			out = append(out, name+": "+sel.Sel.Name+" is not allowed")
 		}
-		// healthcoach is used for its Tool type only: no provider, no Request.
-		if id, ok := sel.X.(*ast.Ident); ok && healthcoach != "" && id.Name == healthcoach && sel.Sel.Name != "Tool" {
-			out = append(out, name+": healthcoach."+sel.Sel.Name+" (only healthcoach.Tool is allowed)")
+		// healthcoach is used for its data types only (Tool, and Request and
+		// Message for the guard's final check): no Provider, no Respond.
+		if id, ok := sel.X.(*ast.Ident); ok && healthcoach != "" && id.Name == healthcoach && !healthcoachTypes[sel.Sel.Name] {
+			out = append(out, name+": healthcoach."+sel.Sel.Name+" (only healthcoach.Tool, Request and Message are allowed)")
 		}
 		return true
 	})
@@ -121,8 +125,20 @@ func TestNoProviderGuardCatchesViolations(t *testing.T) {
 			t.Errorf("%s was not caught", name)
 		}
 	}
-	if got := guard(token.NewFileSet(), "ok.go", "package x\nimport \"lifeops-tracker/internal/healthcoach\"\nvar _ healthcoach.Tool", allowedSecretary); len(got) != 0 {
-		t.Errorf("healthcoach.Tool refused: %v", got)
+	if got := guard(token.NewFileSet(), "ok.go", "package x\nimport \"lifeops-tracker/internal/healthcoach\"\nvar _ healthcoach.Tool\nvar _ healthcoach.Message\nvar _ healthcoach.Request", allowedSecretary); len(got) != 0 {
+		t.Errorf("healthcoach data types refused: %v", got)
+	}
+	// Request and Message are allowed; the provider, its Respond and the vendor
+	// constructors stay banned.
+	for name, src := range map[string]string{
+		"Provider":       "package x\nimport \"lifeops-tracker/internal/healthcoach\"\nvar _ healthcoach.Provider",
+		"Response":       "package x\nimport \"lifeops-tracker/internal/healthcoach\"\nvar _ healthcoach.Response",
+		"NewAnthropic":   "package x\nimport \"lifeops-tracker/internal/healthcoach\"\nvar _ = healthcoach.NewAnthropic",
+		"Respond on Req": "package x\nimport \"lifeops-tracker/internal/healthcoach\"\nvar _ healthcoach.Request\nfunc f(p interface{ Respond() }) { p.Respond() }",
+	} {
+		if len(guard(token.NewFileSet(), name+".go", src, allowedSecretary)) == 0 {
+			t.Errorf("%s was not caught", name)
+		}
 	}
 	if len(guard(token.NewFileSet(), "exec.go", "package x\nimport \"os/exec\"\nvar _ = exec.Command", allowedSecretarytest)) == 0 {
 		t.Error("os/exec allowed in secretarytest")

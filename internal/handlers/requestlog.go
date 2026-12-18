@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"lifeops-tracker/internal/panicsafe"
 	"lifeops-tracker/internal/services"
 )
 
@@ -62,6 +63,12 @@ type respRecorder struct {
 }
 
 func (r *respRecorder) WriteHeader(status int) {
+	// GYST-218: a 1xx (except 101) is interim, not the answer; counting it would make a later panic
+	// look "already answered" and skip the 500.
+	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
+		r.ResponseWriter.WriteHeader(status)
+		return
+	}
 	if !r.wroteHeader {
 		r.status = status
 		r.wroteHeader = true
@@ -75,6 +82,17 @@ func (r *respRecorder) Write(p []byte) (int, error) {
 		r.wroteHeader = true
 	}
 	return r.ResponseWriter.Write(p)
+}
+
+// FlushError is what http.ResponseController calls first. GYST-218: a flush before any Write sends the
+// 200 header, and the recorder must know, or a later panic would write a 500 page after it instead of
+// closing the connection.
+func (r *respRecorder) FlushError() error {
+	if !r.wroteHeader {
+		r.status = http.StatusOK
+		r.wroteHeader = true
+	}
+	return http.NewResponseController(r.ResponseWriter).Flush()
 }
 
 func (r *respRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
@@ -156,6 +174,44 @@ func RequestLog(logger *slog.Logger, next http.Handler) http.Handler {
 		w.Header().Set(requestIDHeader, id)
 		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
 		rec := &respRecorder{ResponseWriter: w, status: http.StatusOK}
+		// GYST-218: taken before the handler runs so a panic can undo what the handler set.
+		snapshot := w.Header().Clone()
+		defer func() {
+			// nil on a normal return and on runtime.Goexit: those keep today's path.
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v) // keeps its meaning: net/http closes the connection and logs nothing
+			}
+			// Called here, directly from the deferred func, while the panicking stack is live.
+			typ, at := panicsafe.Describe(v)
+			attrs := []slog.Attr{
+				slog.String("request_id", id),
+				slog.String("method", r.Method),
+				slog.String("route", routeLabel(r.URL.Path)),
+			}
+			if rec.wroteHeader {
+				// Too late for a 500: the client gets what was sent, then a closed connection.
+				attrs = append(attrs, slog.Int("status", rec.status), slog.Bool("aborted", true))
+				attrs = append(attrs, slog.String("panic_type", typ), slog.String("panic_at", at))
+				logger.LogAttrs(r.Context(), slog.LevelError, "request failed", attrs...)
+				panic(http.ErrAbortHandler)
+			}
+			restoreHeaders(w.Header(), snapshot)
+			if rec.page != nil {
+				// A query can hold form or token text; the path alone is enough to try again (GYST-218, answer 469).
+				rec.page.retry, rec.page.back = dropQuery(rec.page.retry), dropQuery(rec.page.back)
+			}
+			if !writeStatePage(rec, http.StatusInternalServerError, false) {
+				writeError(rec, http.StatusInternalServerError, "Something went wrong.", nil)
+			}
+			// No error key: an error noted before the panic may hold request text.
+			attrs = append(attrs, slog.Int("status", http.StatusInternalServerError),
+				slog.String("panic_type", typ), slog.String("panic_at", at))
+			logger.LogAttrs(r.Context(), slog.LevelError, "request failed", attrs...)
+		}()
 		next.ServeHTTP(rec, r)
 		if rec.status < 500 && rec.err == nil {
 			return

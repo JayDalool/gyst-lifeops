@@ -24,4 +24,6 @@ type Provider interface {
 	Fetch(context.Context, models.ExternalLink) (LinkSnapshot, error)
 }
 
-func Client() *http.Client { return &http.Client{Timeout: 8 * time.Second} }
+// httpClient is unexported on purpose: an exported plain client could reach a
+// provider host without the spend meter. Only the link providers here use it.
+func httpClient() *http.Client { return &http.Client{Timeout: 8 * time.Second} }
