@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"log"
@@ -112,7 +111,7 @@ func TestAppStartsWhateverTheSpendLedgerHolds(t *testing.T) {
 			first.Close()
 
 			release := sc.damage(t, path)
-			var logs bytes.Buffer
+			var logs lockedBuf
 			prev := log.Writer()
 			log.SetOutput(&logs)
 			defer log.SetOutput(prev)
