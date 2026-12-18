@@ -411,8 +411,23 @@ lets tests capture it.
 - **Never logged:** request or response bodies, form values, query strings,
   cookies, the `Authorization` header or any other header value, session tokens
   or hashes, environment values.
-- **Not here:** log shipping, rotation (GYST-VN-016), a log viewer, 2xx access
-  logs, a styled 500 page and panic recovery.
+- **Panics (GYST-218).** A panic in a request answers 500 with the normal error
+  text and reference (the styled page for a signed-in page view), from
+  `RequestLog` or, for the routes outside it, the outer `PanicGuard`. The line
+  (`request failed`) holds `request_id`, `method`, `route`, `status`,
+  `panic_type` and `panic_at` (function, file base name, line); never the value,
+  an error noted earlier, or the stack. Two places may hold request text, by
+  decision: the path (no query) in the crash page's Try again and Go back
+  links, and the path reduced to the route label in the log. After the answer
+  started the line also has `aborted: true` and the connection is closed;
+  `http.ErrAbortHandler` keeps its meaning and logs nothing. A panic in a
+  background loop logs `background loop panicked` (`loop`, `panic_type`,
+  `panic_at`) and restarts after 1 minute, doubling to at most 1 hour, back to
+  1 minute after a run that lasted as long as its delay. A loop that returns
+  before shutdown logs `background loop ended` once and is not restarted; push
+  does this at every start without push config.
+- **Not here:** log shipping, rotation (GYST-VN-016), a log viewer and 2xx
+  access logs.
 
 ## Sessions
 
