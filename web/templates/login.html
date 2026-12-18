@@ -11,7 +11,7 @@
   {{/* GYST-188: external and in the head, so the page follows the stored theme or the OS before first paint. The CSP allows no inline script. */}}
   <script src="/static/js/theme.js?v=appearance-2"></script>
   <link rel="preload" href="/static/fonts/Geist-Variable.woff2?v=1.3.0" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-1">
+  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-2">
   <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
   <link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1">
   <link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-1">
@@ -26,12 +26,12 @@
       {{- /* One banner at most, so a banner is the only thing that differs between the pages. The bold sentence is auth.go's own, word for word; the sentence after it is fixed text chosen by Kind (a3 section 6). */ -}}
       {{if .Error}}
         <div class="gyst-banner" id="login-error" role="alert" data-state="{{if or (eq .Kind "throttled") (eq .Kind "unconfigured")}}warn{{else}}crit{{end}}">
-          {{if eq .Kind "throttled"}}<svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-clock"/></svg>{{else}}<svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-alert"/></svg>{{end}}
+          {{if eq .Kind "throttled"}}<svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-clock"/></svg>{{else}}<svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-alert"/></svg>{{end}}
           <span class="gyst-banner-copy"><b>{{.Error}}</b>{{if eq .Kind "wrong"}} Check it and try again.{{else if eq .Kind "throttled"}} Your data is untouched.{{end}}</span>
         </div>
       {{- else if .SignedOut}}
         <div class="gyst-banner" role="status">
-          <svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-out"/></svg>
+          <svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-out"/></svg>
           <span class="gyst-banner-copy"><b>You were signed out.</b> If you were saving something, it was not saved. Sign in and do it again.</span>
         </div>
       {{- end}}
@@ -40,7 +40,7 @@
         <div class="gyst-signin-row">
           <input class="gyst-signin-input" id="password" name="password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" required autofocus{{if .Error}} aria-describedby="login-error"{{end}}{{if eq .Kind "wrong"}} aria-invalid="true"{{end}}>
           <button class="gyst-signin-show" type="button" data-signin-show aria-pressed="false" aria-label="Show password" hidden>
-            <svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-eye"/></svg>
+            <svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-eye"/></svg>
           </button>
         </div>
       </div>

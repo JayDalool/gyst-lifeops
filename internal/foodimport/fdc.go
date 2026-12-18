@@ -28,9 +28,15 @@ var (
 var fdcTopKey = map[string]string{"foundation": "FoundationFoods", "sr_legacy": "SRLegacyFoods", "survey": "SurveyFoods"}
 
 type fdcFood struct {
-	FdcID         *int64                        `json:"fdcId"`
-	Description   string                        `json:"description"`
-	FoodCategory  *struct{ Description string } `json:"foodCategory"`
+	FdcID        *int64                        `json:"fdcId"`
+	Description  string                        `json:"description"`
+	FoodCategory *struct{ Description string } `json:"foodCategory"`
+	// FNDDS has no foodCategory; it has wweiaFoodCategory. Its numeric code is
+	// not the WWEIA code (a different number for each food), so only the
+	// description is read (GYST-243).
+	WweiaFoodCategory *struct {
+		Description string `json:"wweiaFoodCategoryDescription"`
+	} `json:"wweiaFoodCategory"`
 	FoodNutrients []struct {
 		Nutrient *struct {
 			ID int `json:"id"`
@@ -170,5 +176,11 @@ func mapFDC(src Source, f *fdcFood, p *parsed) {
 	fast := src.Kind == "sr_legacy" && f.FoodCategory != nil &&
 		(f.FoodCategory.Description == "Fast Foods" || f.FoodCategory.Description == "Restaurant Foods")
 	row, reason := food(src, id, f.Description, fast, n, p)
+	switch {
+	case src.Kind == "survey" && f.WweiaFoodCategory != nil:
+		row.FoodGroup = groupOf("fndds:", f.WweiaFoodCategory.Description)
+	case src.Kind != "survey" && f.FoodCategory != nil:
+		row.FoodGroup = groupOf("fdc:", f.FoodCategory.Description)
+	}
 	p.add(row, id, reason)
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -59,7 +60,15 @@ func TestHealthMigrationPreservesExistingData(t *testing.T) {
 				t.Fatal(err)
 			}
 			out[table+" schema"] = schema
-			records, err := database.Query(`SELECT * FROM "` + table + `" ORDER BY rowid`)
+			// A WITHOUT ROWID table (GYST-243: nutrition_food_groups) has no rowid; its
+			// primary key gives the same stable order.
+			order := "rowid"
+			if strings.Contains(schema, "WITHOUT ROWID") {
+				if err := database.QueryRow(`SELECT group_concat('"' || name || '"', ', ') FROM (SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk)`, table).Scan(&order); err != nil {
+					t.Fatal(err)
+				}
+			}
+			records, err := database.Query(`SELECT * FROM "` + table + `" ORDER BY ` + order)
 			if err != nil {
 				t.Fatal(err)
 			}

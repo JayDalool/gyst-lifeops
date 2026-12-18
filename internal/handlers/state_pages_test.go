@@ -574,7 +574,7 @@ func TestSignInAndStatePageAssetVersions(t *testing.T) {
 		}
 	}
 	for path, v := range map[string]string{
-		"/static/css/ui-signin.css": "signin-1", "/static/js/signin.js": "signin-2", "/static/icons.svg": "r7-6",
+		"/static/css/ui-signin.css": "signin-1", "/static/js/signin.js": "signin-2", "/static/icons.svg": "r7-7",
 	} {
 		if seen[path] != path+"?v="+v {
 			t.Errorf("%s is %q, want ?v=%s", path, seen[path], v)
@@ -603,7 +603,7 @@ func TestStatePageIconsExistInTheSprite(t *testing.T) {
 		under := httptest.NewRecorder()
 		rw := &respRecorder{ResponseWriter: under, page: &pageView{}}
 		writeStatePage(rw, 404, kind)
-		found := regexp.MustCompile(`icons\.svg\?v=r7-6#i-([a-z0-9-]+)`).FindAllStringSubmatch(under.Body.String(), -1)
+		found := regexp.MustCompile(`icons\.svg\?v=r7-7#i-([a-z0-9-]+)`).FindAllStringSubmatch(under.Body.String(), -1)
 		if len(found) < 5 {
 			t.Fatalf("only %d sprite references", len(found))
 		}
