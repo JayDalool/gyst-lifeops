@@ -147,6 +147,10 @@ func panicHandler() http.Handler {
 			fmt.Fprint(w, "partial")
 			_ = http.NewResponseController(w).Flush()
 			panicValue(kind)
+		case strings.HasPrefix(p, "/boom-flush"):
+			// Flush before any Write: the 200 header is already on the wire.
+			_ = http.NewResponseController(w).Flush()
+			panicValue(kind)
 		case strings.HasPrefix(p, "/abort-early"):
 			panic(http.ErrAbortHandler)
 		case strings.HasPrefix(p, "/abort-late"):
@@ -236,7 +240,7 @@ func TestPanicLogLineHoldsTypeAtRouteReferenceOnly(t *testing.T) {
 
 // The /static/ path is outside RequestLog, so it exercises the outer guard's own after-the-answer branch.
 func TestPanicAfterAnswerStartedClosesConnectionAndLogsOnce(t *testing.T) {
-	for _, path := range []string{"/boom-late", "/static/boom-late"} {
+	for _, path := range []string{"/boom-late", "/static/boom-late", "/boom-flush"} {
 		t.Run(path, func(t *testing.T) { panicAfterAnswerStarted(t, path) })
 	}
 }
@@ -250,7 +254,11 @@ func panicAfterAnswerStarted(t *testing.T, path string) {
 	}
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 || string(body) != "partial" || readErr == nil {
+	wantBody := "partial"
+	if path == "/boom-flush" {
+		wantBody = "" // nothing was written before the panic
+	}
+	if resp.StatusCode != 200 || string(body) != wantBody || readErr == nil {
 		t.Fatalf("status %d body %q readErr %v: want 200, cut body, closed connection", resp.StatusCode, body, readErr)
 	}
 	// The client can see the cut before the server goroutine has finished its log call; wait for the line.
@@ -265,7 +273,7 @@ func panicAfterAnswerStarted(t *testing.T, path string) {
 	// Each field by name. On a route behind RequestLog the id is the one the client got; on the outer guard's
 	// route the header was already sent, so the guard's own id is only in the log.
 	if id, _ := l["request_id"].(string); !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(id) ||
-		(path == "/boom-late" && id != resp.Header.Get(requestIDHeader)) {
+		(path != "/static/boom-late" && id != resp.Header.Get(requestIDHeader)) {
 		t.Errorf("request_id = %v", l["request_id"])
 	}
 	for k, want := range map[string]any{"msg": "request failed", "method": "GET", "route": path, "status": float64(200),

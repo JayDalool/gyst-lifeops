@@ -78,6 +78,17 @@ func (r *respRecorder) Write(p []byte) (int, error) {
 	return r.ResponseWriter.Write(p)
 }
 
+// FlushError is what http.ResponseController calls first. GYST-218: a flush before any Write sends the
+// 200 header, and the recorder must know, or a later panic would write a 500 page after it instead of
+// closing the connection.
+func (r *respRecorder) FlushError() error {
+	if !r.wroteHeader {
+		r.status = http.StatusOK
+		r.wroteHeader = true
+	}
+	return http.NewResponseController(r.ResponseWriter).Flush()
+}
+
 func (r *respRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // noteError hands err to the middleware for the log line. It is a no-op when w
