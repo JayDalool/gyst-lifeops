@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/services"
 )
 
@@ -404,4 +405,42 @@ func TestAuthDisabledEscapeHatch(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 with auth disabled", recorder.Code)
 	}
+}
+
+// GYST-185: the Off control sends DELETE /api/push/subscribe. It must sit
+// behind the session and the same-origin guard, and a refused request must not
+// drop the row, or a signed-out page could silence a device it does not own.
+func TestPushDeleteNeedsSessionAndSameOrigin(t *testing.T) {
+	h := authHandler(t)
+	cookie := signIn(t, h)
+	endpoint := "https://push.example/device-a"
+	if err := h.Service.Repo.UpsertPushSubscription(models.PushSubscription{Endpoint: endpoint, P256DH: "public-key", Auth: "auth-key"}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"endpoint":"` + endpoint + `"}`
+	rowStays := func() {
+		t.Helper()
+		rows, err := h.Service.Repo.PushSubscriptions()
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("rows = %v, err = %v; the refused delete must leave the row", rows, err)
+		}
+	}
+
+	request := httptest.NewRequest(http.MethodDelete, "/api/push/subscribe", strings.NewReader(body))
+	recorder := httptest.NewRecorder()
+	h.Authenticated().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("delete without a session = %d, want 401", recorder.Code)
+	}
+	rowStays()
+
+	request = httptest.NewRequest(http.MethodDelete, "/api/push/subscribe", strings.NewReader(body))
+	request.Header.Set("Origin", "https://evil.example")
+	request.AddCookie(cookie)
+	recorder = httptest.NewRecorder()
+	h.Authenticated().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin delete = %d, want 403", recorder.Code)
+	}
+	rowStays()
 }

@@ -150,7 +150,7 @@
       <button class="btn sm" type="button" data-prayer-enable>Enable prayer alerts and Athan</button>
       <button class="btn sm ghost" type="button" data-prayer-test>Test Athan</button>
     </div>
-    <p class="meta" data-prayer-alert-state>Alerts are off in this browser.</p>
+    <p class="meta" data-prayer-alert-state>Checking alerts on this device...</p>
     <audio data-prayer-audio preload="auto" {{if .Prayer.Config.AthanFile}}src="/static/audio/{{.Prayer.Config.AthanFile}}"{{end}}></audio>
   </dialog>
 </section>
