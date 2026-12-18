@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -38,6 +39,7 @@ type diaryItemView struct {
 	// estimate, and any still-estimated value shows the chip.
 	AIKcal, AIAny bool
 	AIChip        string
+	Picture       foodPicture // GYST-243: the category icon, same as in search
 }
 
 type diaryGroupView struct {
@@ -52,9 +54,11 @@ type diaryResultView struct {
 	Key      string // idempotency key of this rendered form
 	UnitName string
 	Default  string
+	Picture  foodPicture
 }
 
 type nutritionDiary struct {
+	itemKeys map[int64]repository.FoodKey // diary item id -> food key, for the page's one group read
 	Groups   []diaryGroupView
 	Count    int
 	Query    string
@@ -141,6 +145,7 @@ func diaryAmountText(it models.DiaryItem) (shown, plain string) {
 // from health_foods and reach the catalogue only when one is logged.
 func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 	d := &data.Diary
+	d.itemKeys = map[int64]repository.FoodKey{}
 	d.Slots = diarySlotOrder
 	d.Preslot = slotForHour(h.Service.Now().In(h.Service.Location()).Hour())
 	q := r.URL.Query()
@@ -153,6 +158,49 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 		return "The diary could not be loaded."
 	}
 	d.Count = len(items)
+	// One batched read of the groups for the whole page. An item points at the
+	// exact food version it was logged with, so its key is read through that id.
+	var foodIDs []int64
+	for _, it := range items {
+		if it.FoodID != nil {
+			foodIDs = append(foodIDs, *it.FoodID)
+		}
+	}
+	keysByID := h.foodKeysByID(r.Context(), foodIDs)
+	// One batch of groups for the whole page, items and search results together:
+	// the deferred call runs on every return below, so no path reads twice.
+	var allKeys []repository.FoodKey
+	for _, k := range keysByID {
+		allKeys = append(allKeys, k)
+	}
+	itemKey := func(it models.DiaryItem) (repository.FoodKey, bool) {
+		if it.FoodID == nil {
+			return repository.FoodKey{}, false
+		}
+		k, ok := keysByID[*it.FoodID]
+		return k, ok
+	}
+	var resultFoods []services.FoodChoice
+	defer func() {
+		for _, f := range resultFoods {
+			if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+				allKeys = append(allKeys, k)
+			}
+		}
+		pics := h.foodPictures(r.Context(), allKeys)
+		for gi := range d.Groups {
+			for ii := range d.Groups[gi].Items {
+				if k, ok := d.itemKeys[d.Groups[gi].Items[ii].ID]; ok {
+					d.Groups[gi].Items[ii].Picture = pics.of(k)
+				}
+			}
+		}
+		for i := range d.Results {
+			if k, ok := foodKeyOf(resultFoods[i].Provider, resultFoods[i].ProviderID); ok {
+				d.Results[i].Picture = pics.of(k)
+			}
+		}
+	}()
 	for _, slot := range diarySlotOrder {
 		g := diaryGroupView{Label: slot.Label}
 		for _, it := range items {
@@ -160,7 +208,10 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 				continue
 			}
 			shown, plain := diaryAmountText(it)
-			v := diaryItemView{ID: it.ID, Name: it.Name, Amount: shown, AmountIn: plain, UnitName: map[string]string{"g": "grams", "serving": "servings"}[it.Unit]}
+			v := diaryItemView{ID: it.ID, Name: it.Name, Amount: shown, AmountIn: plain, UnitName: map[string]string{"g": "grams", "serving": "servings"}[it.Unit], Picture: otherPicture()}
+			if k, ok := itemKey(it); ok {
+				d.itemKeys[it.ID] = k
+			}
 			if it.Kcal != nil {
 				v.Kcal = formatThousands(*it.Kcal)
 			}
@@ -213,6 +264,7 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 		return "Search failed. Try again."
 	}
 	d.Searched = true
+	resultFoods = foods
 	for _, f := range foods {
 		_, name, def := foodUnit(f.NutritionFood)
 		detail := "per 100 g"
@@ -243,7 +295,8 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 				detail += " · " + foodSource(f.NutritionFood) + aiPartNote(f.NutritionFood)
 			}
 		}
-		d.Results = append(d.Results, diaryResultView{Ref: f.Ref, Name: f.Name, Detail: detail, Key: newDiaryKey(), UnitName: name, Default: def})
+		pic := otherPicture()
+		d.Results = append(d.Results, diaryResultView{Ref: f.Ref, Name: f.Name, Detail: detail, Key: newDiaryKey(), UnitName: name, Default: def, Picture: pic})
 	}
 	return ""
 }

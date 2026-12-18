@@ -53,6 +53,7 @@ func weekPartial(s models.DailyHealthSnapshot, loc *time.Location) bool {
 
 type nutritionData struct {
 	Page         string
+	FoodPics     []foodPicture // the nine category tiles, for the camera find list (GYST-243)
 	Today        HealthTodayView
 	HasNutrition bool
 	Week         []nutritionDay
@@ -226,7 +227,7 @@ func buildNutritionData(today HealthTodayView) nutritionData {
 	if tail, ok := strings.CutPrefix(note, "Includes AI estimates:"); ok {
 		note = "Today's food includes AI estimates:" + tail
 	}
-	data := nutritionData{Page: "health", Today: today, CalorieEstimateNote: note, ProteinGapEstimateNote: note}
+	data := nutritionData{Page: "health", FoodPics: allFoodPictures(), Today: today, CalorieEstimateNote: note, ProteinGapEstimateNote: note}
 	for _, macro := range today.Macros {
 		data.HasNutrition = data.HasNutrition || macro.Consumed.Present
 	}
