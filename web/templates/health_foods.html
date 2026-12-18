@@ -8,7 +8,7 @@
   <div class="hv3-section-h"><h2 id="foods-title">Foods</h2></div>
   <ul class="hv3-group">
     {{range .Foods}}
-    <li><a class="hv3-row{{if not .Active}} inactive{{end}}" href="/health/foods/{{.ID}}"><span class="hv3-row-copy"><span class="hv3-strong">{{.Name}}</span><span class="hv3-s">{{template "health.foodMeta" .}}</span></span>{{template "gyst.icon" "chevron-right"}}</a></li>
+    <li><a class="hv3-row{{if not .Active}} inactive{{end}}" href="/health/foods/{{.ID}}">{{template "health.foodPicture" index $.Pictures .ID}}<span class="hv3-row-copy"><span class="hv3-strong">{{.Name}}</span><span class="hv3-s">{{template "health.foodMeta" .}}</span></span>{{template "gyst.icon" "chevron-right"}}</a></li>
     {{else}}
     <li class="hv3-row"><span class="hv3-s">No foods yet. Add what you usually have, like a protein powder or Greek yogurt.</span></li>
     {{end}}
@@ -18,7 +18,7 @@
   <div class="hv3-section-h"><h2 id="saved-title">Saved from photos</h2></div>
   <ul class="hv3-group">
     {{range .Saved}}
-    <li><a class="hv3-row{{if not .Active}} inactive{{end}}" href="/health/foods/saved/{{.ID}}"><span class="hv3-row-copy"><span class="hv3-strong">{{.Name}}</span><span class="hv3-s">{{.Meta}}</span></span>{{template "gyst.icon" "chevron-right"}}</a></li>
+    <li><a class="hv3-row{{if not .Active}} inactive{{end}}" href="/health/foods/saved/{{.ID}}">{{template "health.foodPicture" .Picture}}<span class="hv3-row-copy"><span class="hv3-strong">{{.Name}}</span><span class="hv3-s">{{.Meta}}</span></span>{{template "gyst.icon" "chevron-right"}}</a></li>
     {{end}}
   </ul>
 </section>{{end}}
