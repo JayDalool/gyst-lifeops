@@ -1,3 +1,4 @@
+- [ ] GYST-214 · Prayer save: no console error; scroll kept; note cache name, 19:00 boundary, page open past midnight · https://github.com/JayDalool/gyst-lifeops/issues/3
 - [ ] GYST-243 · Food rows show a category icon: search, diary, My foods, camera find; light and dark
 - [ ] GYST-184 · Settings Data card: last backup time, result, Late, 390 and 1280 wide
 - [ ] GYST-172 · Tracker save failure readable, Undo stays, light and dark
