@@ -174,6 +174,9 @@ func violations(rel string, src []byte) []string {
 		if path == "net/http" && httpUse[sel.Sel.Name] && !httpAllowed[rel] {
 			out = append(out, rel+": uses http."+sel.Sel.Name+" outside the allowed files")
 		}
+		if path == mod+"services/providers" && sel.Sel.Name == "ClientWith" && rel != "internal/services/provider_sync.go" {
+			out = append(out, rel+": calls providers.ClientWith outside provider_sync.go")
+		}
 		if names, ok := rawDial[path]; ok && names[sel.Sel.Name] {
 			out = append(out, rel+": opens a socket with "+path+"."+sel.Sel.Name)
 		}
@@ -386,6 +389,12 @@ func f() {
 	req := &http.Request{Method: "POST", URL: &url.URL{Scheme: "https", Host: "api.anthropic.com"}}
 	providers.Client().Do(req)
 }`},
+		{"ClientWith used outside provider_sync", "internal/services/x.go", `package services
+import (
+	"net/http"
+	"lifeops-tracker/internal/services/providers"
+)
+func f(rt http.RoundTripper) { providers.ClientWith(rt).Get("https://x.example") }`},
 		{"Do alone in a handler", "internal/handlers/x.go", `package handlers
 func f(c interface{ Do(any) }, req any) { c.Do(req) }`},
 		{"web push outside push.go", "internal/services/other.go", `package services
