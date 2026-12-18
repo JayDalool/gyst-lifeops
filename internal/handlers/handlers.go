@@ -694,13 +694,22 @@ func (h *Handler) today(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nextPrayer := nowSet.Prayer
+	// Between midnight and Dhuhr the Isha row is last evening's Isha (GYST-210):
+	// the row, the sheet and the Current marker all use that time.
+	if carry, ok, err := h.Service.IshaCarry(now); err != nil {
+		serverError(w, err)
+		return
+	} else if ok {
+		schedule.Times = append([]models.PrayerTime(nil), schedule.Times...)
+		schedule.Times[len(schedule.Times)-1] = carry.Isha
+	}
+	// Current is the latest time already passed; with a carried Isha it can
+	// sit last in the list yet be earlier than Fajr.
 	currentName := ""
-	for i, prayer := range schedule.Times {
-		if !prayer.At.After(now) {
-			currentName = prayer.Name
-		}
-		if i == 0 && prayer.At.After(now) {
-			currentName = ""
+	var currentAt time.Time
+	for _, prayer := range schedule.Times {
+		if !prayer.At.After(now) && (currentName == "" || prayer.At.After(currentAt)) {
+			currentName, currentAt = prayer.Name, prayer.At
 		}
 	}
 	checklistOnly := strings.Trim(r.URL.Path, "/") == "checklist"
@@ -2874,7 +2883,7 @@ func (h *Handler) trackers(w http.ResponseWriter, r *http.Request, segments []st
 	ref, _ := url.Parse(sameHostReferer(r, ""))
 	// Trailing slashes are the same page: "/today/" and "/" are both Today.
 	todayPage := ref != nil && ref.Path != "" && (strings.TrimRight(ref.Path, "/") == "" || strings.TrimRight(ref.Path, "/") == "/today")
-	if todayPage && logDate != h.Service.TodayString() {
+	if todayPage && logDate != h.Service.TodayString() && !h.ishaCarryTick(segments[1], logDate) {
 		if wantsJSON(r) {
 			http.Error(w, "The app day has changed. Refresh Today and try again.", http.StatusConflict)
 		} else {
@@ -2907,6 +2916,17 @@ func (h *Handler) trackers(w http.ResponseWriter, r *http.Request, segments []st
 		return
 	}
 	redirectBack(w, r, "/")
+}
+
+// ishaCarryTick is the one stale Today tick GYST-209 lets through (GYST-210):
+// Isha for yesterday while yesterday's Isha is still after midnight, before
+// Dhuhr. Any other prayer, another date or a winter Isha stays refused.
+func (h *Handler) ishaCarryTick(key, logDate string) bool {
+	if key != "prayer_isha" {
+		return false
+	}
+	carry, ok, err := h.Service.IshaCarry(h.Service.Now())
+	return err == nil && ok && logDate == carry.Date
 }
 
 type trackerToggleResponse struct {

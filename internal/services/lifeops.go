@@ -39,6 +39,10 @@ type Service struct {
 	// calendarAfterReads is a test seam run after the calendar's project data
 	// reads and before the privacy lookup. Nil in production.
 	calendarAfterReads func()
+
+	// pushScheduleFor is a test seam for the push scheduler's schedule reads
+	// (GYST-210 t12). Nil in production: PrayerTimes.
+	pushScheduleFor func(time.Time) (models.PrayerSchedule, error)
 }
 
 type DailyStat struct {
@@ -300,7 +304,17 @@ func (s *Service) DailyMission() (models.DailyMissionData, error) {
 	if err != nil {
 		return models.DailyMissionData{}, err
 	}
-	return buildDailyMission(today, trackerItems, logs), nil
+	// Between midnight and Dhuhr the Isha row is last evening's, not tonight's
+	// (GYST-210 c6); the other rows are untouched.
+	carry, ok, err := s.IshaCarry(s.Now())
+	if err != nil {
+		return models.DailyMissionData{}, err
+	}
+	carryDate := ""
+	if ok {
+		carryDate = carry.Date
+	}
+	return buildDailyMissionCarry(today, trackerItems, logs, carryDate), nil
 }
 
 func (s *Service) BodyRhythmChart() (models.ChartData, error) {
@@ -546,16 +560,26 @@ func SplitOccurrences(items []models.TaskOccurrence) (pending, completed, skippe
 }
 
 func buildDailyMission(today time.Time, items []models.TrackerItem, logs []models.TrackerLog) models.DailyMissionData {
+	return buildDailyMissionCarry(today, items, logs, "")
+}
+
+// buildDailyMissionCarry is buildDailyMission with the Isha row dated carryDate
+// (the evening an after-midnight Isha belongs to) when carryDate is set.
+func buildDailyMissionCarry(today time.Time, items []models.TrackerItem, logs []models.TrackerLog, carryDate string) models.DailyMissionData {
 	todayValue := formatDate(today)
 	statusByItemDate := trackerStatusMap(logs)
 	mission := models.DailyMissionData{Date: todayValue}
 
 	var gymItem models.TrackerItem
 	for _, item := range items {
-		status := trackerStatus(item, todayValue, statusByItemDate)
+		date := todayValue
+		if carryDate != "" && item.Key == "prayer_isha" {
+			date = carryDate
+		}
+		status := trackerStatus(item, date, statusByItemDate)
 		view := models.TrackerStatusView{
 			Item:   item,
-			Date:   todayValue,
+			Date:   date,
 			Status: status,
 		}
 		switch item.Type {

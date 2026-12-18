@@ -1,3 +1,4 @@
+- [ ] GYST-210 · Today near midnight in June: Isha next, "after midnight" label, tick lands on last evening
 - [ ] GYST-184 · Settings Data card: last backup time, result, Late, 390 and 1280 wide
 - [ ] GYST-172 · Tracker save failure readable, Undo stays, light and dark
 - [ ] GYST-172 · VoiceOver on iPhone reads tracker "Could not save"
