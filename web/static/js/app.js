@@ -130,6 +130,8 @@
 		if (Notification.permission === "denied") return Promise.resolve(result("blocked"));
 		return subscription().then(function (sub) {
 		  if (!sub) {
+			// 'pending' with no subscription yet: another tab's on() may be mid-subscribe or lost its reply, so never Off.
+			if (read() === "pending") return result("notconfirmed");
 			if (!passive) clearIf("off");
 			return result("off");
 		  }
@@ -138,10 +140,18 @@
 			// Re-read just before acting: another tab's on() may have written 'pending' since.
 			marker = read();
 			if (marker === "off") {
-			  return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
-				if (done) { clearIf("off"); return result("off"); }
-				return result("notconfirmed", CLEANUP_FAILED);
-			  }, function () { return result("notconfirmed", CLEANUP_FAILED); });
+			  // The DELETE that wrote 'off' may never have reached the server: repeat it (idempotent) under the lock
+			  // before dropping the subscription, or the row would outlive the endpoint this tab discards.
+			  return locked(function () {
+				return fetch("/api/push/subscribe", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).then(function (response) {
+				  if (!response.ok && response.status !== 404) return result("notconfirmed", CLEANUP_FAILED);
+				  if (read() !== "off") return result("notconfirmed");
+				  return Promise.resolve().then(function () { return sub.unsubscribe(); }).then(function (done) {
+					if (done) { clearIf("off"); return result("off"); }
+					return result("notconfirmed", CLEANUP_FAILED);
+				  });
+				});
+			  }).catch(function () { return result("notconfirmed", CLEANUP_FAILED); });
 			}
 		  }
 		  // 'off' with the browser subscription still here: cleanup is not confirmed, so never Off.
@@ -219,7 +229,7 @@
 		  }, function () { return unsure; });
 		}, function () { return unsure; });
 	  }
-	  return { state: state, on: on, off: off };
+	  return { state: state, on: on, off: off, waiting: function () { return result("notconfirmed"); } };
 	})();
 	window.GYSTDeviceAlerts = deviceAlerts;
 
@@ -236,14 +246,16 @@
 		var note = row.querySelector("[data-device-alerts-note]");
 		var offButton = row.querySelector("[data-device-alerts-off]");
 		var onButton = row.querySelector("[data-device-alerts-on]");
-		function act(run) {
+		function act(run, waiting) {
 		  if (deviceBusy) return;
 		  deviceBusy = true;
+		  // While On is in flight the old label would claim Off; say Not confirmed until the reply is known.
+		  if (waiting) publishDevice(deviceAlerts.waiting());
 		  deviceListeners.forEach(function (listener) { listener(null); });
 		  run().then(function (result) { deviceBusy = false; publishDevice(result); });
 		}
 		if (offButton) offButton.addEventListener("click", function () { act(deviceAlerts.off); });
-		if (onButton) onButton.addEventListener("click", function () { act(deviceAlerts.on); });
+		if (onButton) onButton.addEventListener("click", function () { act(deviceAlerts.on, true); });
 		deviceListeners.push(function (result) {
 		  if (!result) {
 			if (offButton) offButton.disabled = true;

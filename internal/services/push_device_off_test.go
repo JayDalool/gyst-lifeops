@@ -5,8 +5,10 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,14 +35,24 @@ func TestPrayerAlertReachesOtherDevicesWhenOneDeviceIsOff(t *testing.T) {
 		endpoint string
 		hits     int
 		firstAt  time.Time
+		bodies   []string
 	}
 	var mu sync.Mutex
 	devices := map[string]*device{}
 	var order []*device
 	for _, name := range []string{"off-device", "device-b", "device-c"} {
 		d := &device{name: name}
+		key, err := ecdh.P256().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authSecret := make([]byte, 16)
+		rand.Read(authSecret)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			plain := decryptWebPush(t, raw, key, authSecret)
 			mu.Lock()
+			d.bodies = append(d.bodies, plain)
 			d.hits++
 			if d.hits == 1 {
 				d.firstAt = time.Now()
@@ -50,12 +62,6 @@ func TestPrayerAlertReachesOtherDevicesWhenOneDeviceIsOff(t *testing.T) {
 		}))
 		defer srv.Close()
 		d.endpoint = srv.URL + "/fictional-" + name
-		key, err := ecdh.P256().GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		authSecret := make([]byte, 16)
-		rand.Read(authSecret)
 		if err := s.Repo.UpsertPushSubscription(models.PushSubscription{
 			Endpoint: d.endpoint,
 			P256DH:   base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
@@ -102,6 +108,12 @@ func TestPrayerAlertReachesOtherDevicesWhenOneDeviceIsOff(t *testing.T) {
 		}
 		if d.firstAt.Before(started) || d.firstAt.Sub(started) > 5*time.Second {
 			t.Fatalf("%s alert was delayed: %v after the run started", name, d.firstAt.Sub(started))
+		}
+	}
+	wantBody := `{"body":"It is time for ` + fajr.Name + `.","tag":"prayer-` + schedule.Date + `-` + strings.ToLower(fajr.Name) + `","title":"` + fajr.Name + ` prayer","url":"/today"}`
+	for _, name := range []string{"device-b", "device-c"} {
+		if got := devices[name].bodies; len(got) != 1 || got[0] != wantBody {
+			t.Fatalf("%s received payload %q, want exactly %q", name, got, wantBody)
 		}
 	}
 	if got := devices["off-device"].hits; got != 0 {

@@ -892,7 +892,7 @@ async function deviceAlertChecks() {
       const method = init.method || 'GET'; w.calls.push([method, url, init.body]);
       if (url === '/api/push/vapid-key') return w.vapidOk ? {ok: true, status: 200, json: async () => ({publicKey: 'AAAA'})} : {ok: false, status: 404};
       if (method === 'DELETE') { const r = w.deleteReply(); if (r === 'commitThrow') { w.rows.delete(JSON.parse(init.body).endpoint); throw new Error('response lost'); } if (r === 'throw') throw new Error('network'); if (r.ok) w.rows.delete(JSON.parse(init.body).endpoint); return r; }
-      if (method === 'POST') { if (w.holdPost) await w.holdPost; const r = w.postReply(); if (r === 'throw') throw new Error('network'); if (r.ok) w.rows.add(JSON.parse(init.body).endpoint); return r; }
+      if (method === 'POST') { if (w.holdPost) await w.holdPost; const r = w.postReply(); if (r === 'commitThrow') { w.rows.add(JSON.parse(init.body).endpoint); throw new Error('response lost'); } if (r === 'throw') throw new Error('network'); if (r.ok) w.rows.add(JSON.parse(init.body).endpoint); return r; }
       throw new Error('unexpected ' + method + ' ' + url);
     };
     w.tab = (rowCount = 1, today = null) => {
@@ -1054,12 +1054,38 @@ async function deviceAlertChecks() {
   const B7 = w.tab(); await flush(); B7.storage(); await flush(); offBtn(B7.rows[0]).fire('click'); await flush();
   assert.equal(w.unsubscribeCount, 0); assert.equal(deletes(w).length, 0); assert.match(status(B7.rows[0]), /^Not confirmed/);
   release(); await flush();
-  assert.match(status(A7.rows[0]), /^Not confirmed/); assert.equal(w.marker, 'pending'); const C7 = w.tab(); await flush(); assert.match(status(C7.rows[0]), /off on this device/, 'no browser subscription means nothing can be delivered');
+  assert.match(status(A7.rows[0]), /^Not confirmed/); assert.equal(w.marker, 'pending'); const C7 = w.tab(); await flush(); assert.match(status(C7.rows[0]), /^Not confirmed/, 'a surviving pending marker is never Off, even before a subscription exists');
 
   // G2 opposing load: A loads with 'off' and a kept subscription; another tab writes 'pending' between A's two reads. A must not unsubscribe.
   w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.marker = 'off'; w.hooks.push(() => { w.marker = 'pending'; });
   t = w.tab(); await flush();
   assert.equal(w.unsubscribeCount, 0, 'pending written before the re-read stops the unsubscribe'); assert.match(status(t.rows[0]), /^Not confirmed/); assert.equal(w.marker, 'pending');
+
+  // GYST-185 r2 c2: A starts On with no subscription and pauses before subscribe. B sees 'pending' and must not say Off.
+  // Then A's POST commits but the reply is lost; A writes 'pending' again with the same value, so (real storage semantics)
+  // no second storage event fires in B. B must already say Not confirmed, and A must say so while it waits.
+  w = world(); w.holdSubscribe = new Promise(r => { release = r; }); w.postReply = () => 'commitThrow';
+  const A10 = w.tab(); const B10 = w.tab(); await flush();
+  onBtn(A10.rows[0]).fire('click'); await flush();
+  assert.match(status(A10.rows[0]), /^Not confirmed/, 'A shows Not confirmed while its turn-on awaits a reply'); assert.equal(w.marker, 'pending'); assert.equal(w.sub, null);
+  B10.storage(); await flush();
+  assert.match(status(B10.rows[0]), /^Not confirmed/, 'pending without a subscription is not Off'); assert.equal(w.unsubscribeCount, 0); assert.equal(deletes(w).length, 0);
+  release(); await flush();
+  assert.ok(w.rows.has('https://push.example/device-a'), 'the server committed the POST'); assert.ok(w.sub, 'delivery is live');
+  assert.equal(w.marker, 'pending'); // A rewrote the identical value: the browser fires no storage event, so none is sent to B here
+  assert.match(status(A10.rows[0]), /^Not confirmed/); assert.match(status(B10.rows[0]), /^Not confirmed/, 'B never saw a second event and still is not Off');
+  assert.notEqual(offBtn(B10.rows[0]).hidden, true);
+
+  // GYST-185 r2 c2: the DELETE never reached the server, so the row is still there. A reload must retry it before it
+  // drops the subscription, and while it keeps failing both resources stay and the failure stays visible.
+  w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.rows.add('https://push.example/device-a'); w.deleteReply = () => 'throw';
+  t = w.tab(); await flush(); offBtn(t.rows[0]).fire('click'); await flush();
+  assert.equal(w.marker, 'off'); assert.ok(w.rows.size === 1 && w.sub);
+  const deletesBefore = deletes(w).length; const R1 = w.tab(); await flush();
+  assert.ok(deletes(w).length > deletesBefore, 'reload retries the DELETE'); assert.equal(w.unsubscribeCount, 0, 'no unsubscribe while the DELETE fails');
+  assert.ok(w.sub && w.rows.size === 1, 'the subscription and the row both survive'); assert.match(status(R1.rows[0]), /^Not confirmed/); assert.match(note(R1.rows[0]), /Alerts may still arrive/);
+  w.deleteReply = () => ({ok: true, status: 204}); const R2 = w.tab(); await flush();
+  assert.equal(w.rows.size, 0, 'the retried DELETE removed the row'); assert.equal(w.sub, null, 'then the subscription went'); assert.match(status(R2.rows[0]), /off on this device/); assert.equal(w.marker, undefined);
 
   // Round 2 c2: the fallback lease expires while A's POST is held. B takes the lock, its DELETE lands, its unsubscribe fails.
   // A's late POST re-adds the row and A's cleanup fails. The row and the subscription survive, so no tab may say Off.

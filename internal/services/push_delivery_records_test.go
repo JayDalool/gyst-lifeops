@@ -2,12 +2,18 @@ package services
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +31,54 @@ type fakeAlertDevice struct {
 	delay   time.Duration
 	mu      sync.Mutex
 	arrived []time.Time
+	bodies  []string // decrypted payloads, in arrival order
+}
+
+func (d *fakeAlertDevice) payloads() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.bodies...)
+}
+
+// decryptWebPush opens an RFC 8291 aes128gcm message with the device's own keys,
+// so a test sees the plaintext that left the send boundary.
+func decryptWebPush(t *testing.T, body []byte, key *ecdh.PrivateKey, auth []byte) string {
+	t.Helper()
+	if len(body) < 21 {
+		t.Fatalf("push body too short: %d bytes", len(body))
+	}
+	salt, idLen := body[:16], int(body[20])
+	if len(body) < 21+idLen {
+		t.Fatalf("push body header truncated")
+	}
+	asPub, err := ecdh.P256().NewPublicKey(body[21 : 21+idLen])
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := key.ECDH(asPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := append(append([]byte("WebPush: info\x00"), key.PublicKey().Bytes()...), asPub.Bytes()...)
+	ikm, err := hkdf.Key(sha256.New, secret, auth, string(info), 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cek, _ := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: aes128gcm\x00", 16)
+	nonce, _ := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: nonce\x00", 12)
+	block, _ := aes.NewCipher(cek)
+	gcm, _ := cipher.NewGCM(block)
+	plain, err := gcm.Open(nil, nonce, body[21+idLen:], nil)
+	if err != nil {
+		t.Fatalf("payload did not decrypt with the device's keys: %v", err)
+	}
+	for len(plain) > 0 && plain[len(plain)-1] == 0 {
+		plain = plain[:len(plain)-1]
+	}
+	if len(plain) == 0 || plain[len(plain)-1] != 2 {
+		t.Fatalf("missing final padding delimiter")
+	}
+	return string(plain[:len(plain)-1])
 }
 
 func (d *fakeAlertDevice) hits() int {
@@ -47,21 +101,24 @@ func addFakeAlertDevice(t *testing.T, s *Service, d *fakeAlertDevice) (endpoint 
 	if d.status == 0 {
 		d.status = http.StatusCreated
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		d.mu.Lock()
-		d.arrived = append(d.arrived, time.Now())
-		d.mu.Unlock()
-		time.Sleep(d.delay)
-		w.WriteHeader(d.status)
-	}))
-	t.Cleanup(srv.Close)
-	endpoint = srv.URL + "/fictional-" + d.name
 	key, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	authSecret := make([]byte, 16)
 	rand.Read(authSecret)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		plain := decryptWebPush(t, raw, key, authSecret)
+		d.mu.Lock()
+		d.arrived = append(d.arrived, time.Now())
+		d.bodies = append(d.bodies, plain)
+		d.mu.Unlock()
+		time.Sleep(d.delay)
+		w.WriteHeader(d.status)
+	}))
+	t.Cleanup(srv.Close)
+	endpoint = srv.URL + "/fictional-" + d.name
 	if err := s.Repo.UpsertPushSubscription(models.PushSubscription{
 		Endpoint: endpoint,
 		P256DH:   base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
@@ -124,6 +181,13 @@ func TestPrayerAlertDeliveryRecordsForOtherDevicesWhenOneDeviceIsOff(t *testing.
 		n, date, prayer := rows(id)
 		if n != 1 || date != schedule.Date || prayer != fajr.Name {
 			t.Fatalf("%s delivery rows = %d (%q %q), want 1 for %q %q", name, n, date, prayer, schedule.Date, fajr.Name)
+		}
+	}
+	// The bytes that left the send boundary, not the helper's output: literal text for this prayer.
+	wantBody := `{"body":"It is time for ` + fajr.Name + `.","tag":"prayer-` + schedule.Date + `-` + strings.ToLower(fajr.Name) + `","title":"` + fajr.Name + ` prayer","url":"/today"}`
+	for _, d := range []*fakeAlertDevice{b, c} {
+		if got := d.payloads(); len(got) != 1 || got[0] != wantBody {
+			t.Fatalf("%s received payload %q, want exactly %q", d.name, got, wantBody)
 		}
 	}
 	if n, _, _ := rows(offID); n != 0 {
