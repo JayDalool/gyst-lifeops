@@ -52,26 +52,34 @@ func restoreHeaders(h, snap http.Header) {
 // below it offer, so static files keep their sendfile path.
 type guardWriter struct {
 	http.ResponseWriter
-	wrote bool
+	wrote  bool
+	status int // the status sent, for the log line of a panic after the answer started
+}
+
+// start marks the answer as begun; an implicit start (Write, ReadFrom, Flush) sends 200.
+func (g *guardWriter) start() {
+	if !g.wrote {
+		g.wrote, g.status = true, http.StatusOK
+	}
 }
 
 func (g *guardWriter) WriteHeader(code int) {
 	// 1xx (except 101) are interim and not the answer.
-	if code >= 200 || code == http.StatusSwitchingProtocols {
-		g.wrote = true
+	if !g.wrote && (code >= 200 || code == http.StatusSwitchingProtocols) {
+		g.wrote, g.status = true, code
 	}
 	g.ResponseWriter.WriteHeader(code)
 }
 
 func (g *guardWriter) Write(p []byte) (int, error) {
-	g.wrote = true
+	g.start()
 	return g.ResponseWriter.Write(p)
 }
 
 type onlyWriter struct{ io.Writer }
 
 func (g *guardWriter) ReadFrom(src io.Reader) (int64, error) {
-	g.wrote = true
+	g.start()
 	if rf, ok := g.ResponseWriter.(io.ReaderFrom); ok {
 		return rf.ReadFrom(src)
 	}
@@ -79,14 +87,14 @@ func (g *guardWriter) ReadFrom(src io.Reader) (int64, error) {
 }
 
 func (g *guardWriter) Flush() {
-	g.wrote = true
+	g.start()
 	if f, ok := g.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
 func (g *guardWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	g.wrote = true
+	g.start()
 	if hj, ok := g.ResponseWriter.(http.Hijacker); ok {
 		return hj.Hijack()
 	}
@@ -121,7 +129,7 @@ func PanicGuard(logger *slog.Logger, next http.Handler) http.Handler {
 				slog.String("route", routeLabel(r.URL.Path)),
 			}
 			if g.wrote {
-				attrs = append(attrs, slog.Bool("aborted", true))
+				attrs = append(attrs, slog.Int("status", g.status), slog.Bool("aborted", true))
 				attrs = append(attrs, slog.String("panic_type", typ), slog.String("panic_at", at))
 				logger.LogAttrs(r.Context(), slog.LevelError, "request failed", attrs...)
 				panic(http.ErrAbortHandler)

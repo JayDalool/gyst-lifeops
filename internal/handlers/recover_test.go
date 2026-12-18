@@ -258,8 +258,27 @@ func panicAfterAnswerStarted(t *testing.T, path string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	lines := rig.lines(t)
-	if len(lines) != 1 || lines[0]["aborted"] != true || (path == "/boom-late" && lines[0]["status"] != float64(200)) {
-		t.Fatalf("log: %s", rig.logBuf.String())
+	if len(lines) != 1 {
+		t.Fatalf("%d log lines: %s", len(lines), rig.logBuf.String())
+	}
+	l := lines[0]
+	// Each field by name. On a route behind RequestLog the id is the one the client got; on the outer guard's
+	// route the header was already sent, so the guard's own id is only in the log.
+	if id, _ := l["request_id"].(string); !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(id) ||
+		(path == "/boom-late" && id != resp.Header.Get(requestIDHeader)) {
+		t.Errorf("request_id = %v", l["request_id"])
+	}
+	for k, want := range map[string]any{"msg": "request failed", "method": "GET", "route": path, "status": float64(200),
+		"aborted": true, "panic_type": "string"} {
+		if l[k] != want {
+			t.Errorf("%s = %v, want %v", k, l[k], want)
+		}
+	}
+	if at, _ := l["panic_at"].(string); !regexp.MustCompile(`^\S+ recover_test\.go:\d+$`).MatchString(at) {
+		t.Errorf("panic_at = %q", at)
+	}
+	if strings.Contains(rig.logBuf.String(), panicMarker) {
+		t.Errorf("the planted marker reached the log: %s", rig.logBuf.String())
 	}
 	if rig.errBuf.Len() != 0 {
 		t.Fatalf("ErrorLog: %q", rig.errBuf.String())
