@@ -151,6 +151,15 @@ func panicHandler() http.Handler {
 			// Flush before any Write: the 200 header is already on the wire.
 			_ = http.NewResponseController(w).Flush()
 			panicValue(kind)
+		case strings.HasPrefix(p, "/boom-103-201"):
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusCreated)
+			_ = http.NewResponseController(w).Flush() // send the 201 so the client sees it before the cut
+			panicValue(kind)
+		case strings.HasPrefix(p, "/boom-103"):
+			markPageView(w, r, normalizePath(r.URL.Path))
+			w.WriteHeader(http.StatusEarlyHints) // interim: not the answer
+			panicValue(kind)
 		case strings.HasPrefix(p, "/abort-early"):
 			panic(http.ErrAbortHandler)
 		case strings.HasPrefix(p, "/abort-late"):
@@ -240,7 +249,7 @@ func TestPanicLogLineHoldsTypeAtRouteReferenceOnly(t *testing.T) {
 
 // The /static/ path is outside RequestLog, so it exercises the outer guard's own after-the-answer branch.
 func TestPanicAfterAnswerStartedClosesConnectionAndLogsOnce(t *testing.T) {
-	for _, path := range []string{"/boom-late", "/static/boom-late", "/boom-flush"} {
+	for _, path := range []string{"/boom-late", "/static/boom-late", "/boom-flush", "/boom-103-201"} {
 		t.Run(path, func(t *testing.T) { panicAfterAnswerStarted(t, path) })
 	}
 }
@@ -258,7 +267,11 @@ func panicAfterAnswerStarted(t *testing.T, path string) {
 	if path == "/boom-flush" {
 		wantBody = "" // nothing was written before the panic
 	}
-	if resp.StatusCode != 200 || string(body) != wantBody || readErr == nil {
+	wantCode := 200
+	if path == "/boom-103-201" {
+		wantCode, wantBody = 201, ""
+	}
+	if resp.StatusCode != wantCode || string(body) != wantBody || readErr == nil {
 		t.Fatalf("status %d body %q readErr %v: want 200, cut body, closed connection", resp.StatusCode, body, readErr)
 	}
 	// The client can see the cut before the server goroutine has finished its log call; wait for the line.
@@ -276,7 +289,11 @@ func panicAfterAnswerStarted(t *testing.T, path string) {
 		(path != "/static/boom-late" && id != resp.Header.Get(requestIDHeader)) {
 		t.Errorf("request_id = %v", l["request_id"])
 	}
-	for k, want := range map[string]any{"msg": "request failed", "method": "GET", "route": path, "status": float64(200),
+	wantStatus := float64(200)
+	if path == "/boom-103-201" {
+		wantStatus = 201
+	}
+	for k, want := range map[string]any{"msg": "request failed", "method": "GET", "route": path, "status": wantStatus,
 		"aborted": true, "panic_type": "string"} {
 		if l[k] != want {
 			t.Errorf("%s = %v, want %v", k, l[k], want)
@@ -418,5 +435,18 @@ func TestPanicUndoesHeadersTheHandlerSetButKeepsAddedCookies(t *testing.T) {
 		if len(resp.Cookies()) != 1 {
 			t.Fatalf("added cookie lost: %v", resp.Cookies())
 		}
+	}
+}
+
+// GYST-218: a 103 Early Hints is interim, so a panic after it still gets the normal 500 page.
+func TestPanicAfterInterimStatusStillAnswers500(t *testing.T) {
+	rig := newPanicRig(t, panicHandler(), true)
+	resp, body, err := rig.get(t, http.MethodGet, "/boom-103", nil)
+	if err != nil || resp.StatusCode != 500 || !strings.Contains(body, resp.Header.Get(requestIDHeader)) {
+		t.Fatalf("%v %v %q", resp, err, body)
+	}
+	lines := rig.lines(t)
+	if len(lines) != 1 || lines[0]["status"] != float64(500) || lines[0]["aborted"] != nil {
+		t.Fatalf("log: %s", rig.logBuf.String())
 	}
 }

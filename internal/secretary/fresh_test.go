@@ -712,3 +712,34 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	defer s.mu.Unlock()
 	return s.w.Write(p)
 }
+
+// A caller that arrives while the panicked attempt is being cleaned up must join it, not reserve a second
+// Sync: the attempt stays in flight until its decision is published.
+func TestEnsureFreshCallerDuringPanicCleanupStartsNoSecondSync(t *testing.T) {
+	for round := 0; round < 30; round++ {
+		gate := make(chan struct{})
+		var calls atomic.Int64
+		slots := map[string]secretary.Syncer{secretary.SourceCalendar: {
+			LastSync: func() (time.Time, error) { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC), nil },
+			Sync:     func(context.Context) error { calls.Add(1); <-gate; panic("x") },
+		}}
+		f := secretary.NewFreshener(slots, 5*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+		var wg sync.WaitGroup
+		call := func() { defer wg.Done(); f.EnsureFresh(context.Background(), secretary.SourceCalendar) }
+		wg.Add(1)
+		go call()
+		for i := 0; calls.Load() == 0 && i < 400; i++ {
+			time.Sleep(time.Millisecond)
+		}
+		close(gate) // the panic and its cleanup start now; callers keep arriving through it
+		for i := 0; i < 20; i++ {
+			wg.Add(1)
+			go call()
+		}
+		wg.Wait()
+		f.Wait()
+		if calls.Load() != 1 {
+			t.Fatalf("round %d: %d Sync calls, want 1", round, calls.Load())
+		}
+	}
+}

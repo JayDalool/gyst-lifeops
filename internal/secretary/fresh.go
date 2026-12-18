@@ -199,12 +199,9 @@ func (f *Freshener) EnsureFresh(ctx context.Context, sources ...string) map[stri
 				defer close(at.done)
 				defer func() {
 					if recover() != nil { // the value is never logged: it can hold request text
+						// flight[source] stays until record publishes the decision and clears it in one
+						// step; clearing it here let an overlapping caller start a second Sync.
 						at.err = errSyncPanicked
-						f.mu.Lock()
-						if f.flight[source] == at {
-							delete(f.flight, source)
-						}
-						f.mu.Unlock()
 					}
 				}()
 				at.err = slot.Sync(context.WithoutCancel(ctx))

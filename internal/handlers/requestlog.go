@@ -63,6 +63,12 @@ type respRecorder struct {
 }
 
 func (r *respRecorder) WriteHeader(status int) {
+	// GYST-218: a 1xx (except 101) is interim, not the answer; counting it would make a later panic
+	// look "already answered" and skip the 500.
+	if status >= 100 && status < 200 && status != http.StatusSwitchingProtocols {
+		r.ResponseWriter.WriteHeader(status)
+		return
+	}
 	if !r.wroteHeader {
 		r.status = status
 		r.wroteHeader = true
