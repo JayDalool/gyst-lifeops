@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -114,15 +115,38 @@ func assertCleanHeaders(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 }
 
+// probeLogCapture collects log output without the one-off "background loop ended" line: the push loop returns
+// at once without push config and logs it from its own goroutine at an unpredictable moment (GYST-218), which
+// is not a probe line. The lock is for that goroutine.
+type probeLogCapture struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *probeLogCapture) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "background loop ended") {
+		return len(p), nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+func (c *probeLogCapture) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
 func TestHealthzDoesNotLogProbes(t *testing.T) {
 	a := healthzApp(t)
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
+	buf := &probeLogCapture{}
+	log.SetOutput(buf)
 	defer log.SetOutput(os.Stderr)
 	probe(a, http.MethodGet, "/healthz", nil)
 	a.DB.Close()
 	probe(a, http.MethodGet, "/healthz", nil)
-	if buf.Len() != 0 {
+	if buf.String() != "" {
 		t.Fatalf("probes logged: %q", buf.String())
 	}
 }
