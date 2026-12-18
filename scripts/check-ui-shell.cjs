@@ -920,4 +920,74 @@ function signinChecks() {
   assert.deepEqual([Object.keys(none.formEvents), Object.keys(none.winEvents)], [[], []], 'no button: no listeners');
   masked(none);
 }
-(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter and day reload passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
+
+// GYST-233: x-axis labels never touch, the last one is always drawn and every label stays on the canvas.
+function chartHarness(source, type, width, labels, opts) {
+  opts = opts || {};
+  const calls = []; const timers = [];
+  const ctx = { textAlign: 'start' };
+  const record = name => (...args) => { calls.push([name, ...args, ctx.textAlign]); };
+  ['clearRect', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'fill', 'arc', 'quadraticCurveTo', 'closePath', 'save', 'restore', 'roundRect', 'setLineDash', 'rect', 'fillRect', 'setTransform', 'strokeRect'].forEach(n => { ctx[n] = record(n); });
+  ctx.fillText = (t, x, y) => calls.push(['fillText', t, x, y, ctx.textAlign]);
+  ctx.measureText = t => ({ width: 6.2 * String(t).length });
+  ctx.createLinearGradient = () => ({ addColorStop() {} });
+  const canvas = {
+    dataset: { chart: type, labels: labels.join('|'), values: labels.map((l, i) => String((i * 7) % 100 + 1)).join('|'), mini: opts.mini ? 'true' : 'false' },
+    getBoundingClientRect: () => ({ width, height: 260 }), style: {}, getContext: () => ctx,
+  };
+  const listeners = {};
+  const win = { devicePixelRatio: 1, addEventListener: (e, f) => { listeners[e] = f; }, clearTimeout() {}, setTimeout: f => { f(); return 1; }, requestAnimationFrame: f => f() };
+  const doc = { documentElement: {}, addEventListener: (e, f) => { listeners['doc:' + e] = f; }, querySelectorAll: () => [canvas], readyState: 'complete', fonts: undefined };
+  const sandbox = { window: win, document: doc, getComputedStyle: () => ({ getPropertyValue: () => '' }), sessionStorage: { getItem: () => null, setItem() {} }, setTimeout: win.setTimeout, clearTimeout() {}, requestAnimationFrame: win.requestAnimationFrame, ResizeObserver: undefined, Math, Number, Array, String, JSON, Infinity, Object };
+  sandbox.window.window = win;
+  vm.runInNewContext(source, sandbox);
+  Object.keys(listeners).forEach(k => { try { listeners[k](); } catch (e) { /* load handlers need no more than the stubs */ } });
+  return { calls, win, canvas, ctx, sandbox };
+}
+function chartLabelChecks() {
+  const source = fs.readFileSync('web/static/js/charts.js', 'utf8');
+  const shapes = {
+    day: n => Array.from({ length: n }, (_, i) => String(i + 1)),
+    jan: n => Array.from({ length: n }, (_, i) => 'Jan ' + (i + 1)),
+    weekday: n => Array.from({ length: n }, (_, i) => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i % 7]),
+    iso: n => Array.from({ length: n }, (_, i) => '2031-01-' + String(i % 28 + 1).padStart(2, '0')),
+    name: n => Array.from({ length: n }, (_, i) => 'Sample project name ' + (i + 1)),
+  };
+  let cases = 0;
+  for (const type of ['line', 'bar']) for (const [shape, make] of Object.entries(shapes)) for (const n of [1, 2, 3, 7, 14, 30, 31, 90]) for (let w = 300; w <= 1280; w += 10) {
+    const labels = make(n);
+    const run = chartHarness(source, type, w, labels);
+    const drawn = run.calls.filter(c => c[0] === 'fillText' && c[3] === 260 - 16);
+    const where = type + ' ' + shape + ' n=' + n + ' W=' + w;
+    assert.ok(drawn.length >= 1, where + ': at least one label');
+    assert.equal(drawn[drawn.length - 1][1], labels[n - 1], where + ': the last label is drawn');
+    const canvasW = Math.max(320, w);
+    let prevRight = -Infinity;
+    for (const [, text, x] of drawn) {
+      const half = 6.2 * text.length / 2;
+      assert.ok(x - half >= 0 && x + half <= canvasW, where + ': ' + text + ' inside the canvas');
+      assert.ok(x - half - prevRight >= 4, where + ': ' + text + ' does not touch the one before');
+      prevRight = x + half;
+    }
+    cases++;
+  }
+  assert.ok(cases > 3000);
+  // Everything except the x-axis labels is drawn exactly as before (hashes captured from the old charts.js).
+  const crypto = require('node:crypto');
+  const jan = n => Array.from({ length: n }, (_, i) => 'Jan ' + (i + 1));
+  const fixtures = [['line', 390, jan(30), {}, 'c5909b23fb7d9950'], ['bar', 390, jan(7), {}, '21f52d3d3b26fc73'], ['line', 390, jan(14), { mini: true }, 'a449b0c361d0bd7e'], ['bar', 390, [], {}, 'bca9c3d96008ba80']];
+  for (const [type, w, labels, o, want] of fixtures) {
+    const rest = chartHarness(source, type, w, labels, o).calls.filter(c => !(c[0] === 'fillText' && c[3] === 244 && !/^\d+$/.test(c[1])));
+    assert.equal(crypto.createHash('sha256').update(JSON.stringify(rest)).digest('hex').slice(0, 16), want, type + ': drawing other than x labels is unchanged');
+  }
+  const dense = chartHarness(source, 'line', 1280, shapes.jan(30)).calls.filter(c => c[0] === 'fillText' && c[3] === 244);
+  assert.ok(dense.length >= 7, 'a wide chart keeps its density: ' + dense.length);
+  const pick = chartHarness(source, 'line', 390, ['a']).win.GYSTChartLabels.pick;
+  assert.deepEqual(Array.from(pick([], [], 300, 8)), [], 'no labels');
+  assert.deepEqual(Array.from(pick([100], [30], 300, 8), p => p.index), [0], 'one label');
+  assert.deepEqual(Array.from(pick([50, 250], [200, 200], 300, 8), p => p.index), [1], 'two wide labels keep only the last');
+  const xs = Array.from({ length: 30 }, (_, i) => 20 + i * 10);
+  const kept = Array.from(pick(xs, xs.map(() => 30), 340, 30), p => p.index);
+  assert.ok(kept.includes(29) && !kept.includes(28), 'a label touching the last one is dropped');
+}
+(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();chartLabelChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter, day reload and chart axis labels passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
