@@ -658,7 +658,7 @@ func (h *Handler) today(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	mission, err := h.Service.DailyMission()
+	mission, err := h.Service.TodayMission()
 	if err != nil {
 		serverError(w, err)
 		return

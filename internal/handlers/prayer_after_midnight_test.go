@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -165,5 +166,40 @@ func TestStaleTodayTicksStillRefusedAroundIshaCarry(t *testing.T) {
 				t.Fatalf("%s wrote %v, error %v", c.name, logs, err)
 			}
 		}
+	}
+}
+
+// Tech-review pin: the after-midnight carry changes the Isha row only. Scores
+// from DailyMission (Dashboard, /health, /training) and the tick's JSON stay
+// the calendar-day 06-22 values, and Today shows the same percentage.
+func TestIshaCarryLeavesMissionScoresCalendarDay(t *testing.T) {
+	h := testHandler(t)
+	pinClock(t, h, ishaCarryBeforeIsha)
+	fajr := httptest.NewRequest(http.MethodPost, "/trackers/prayer_fajr/toggle", strings.NewReader(url.Values{"log_date": {"2026-06-22"}}.Encode()))
+	fajr.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	fajr.Header.Set("Referer", "http://example.com/today")
+	fajr.Header.Set("X-Requested-With", "fetch")
+	fajrRec := httptest.NewRecorder()
+	h.ServeHTTP(fajrRec, fajr)
+	if fajrRec.Code != http.StatusOK {
+		t.Fatal("Fajr tick for today refused")
+	}
+	rec := postTracker(t, h, "/today", "2026-06-21", true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Isha tick: %d", rec.Code)
+	}
+	var got struct{ Prayer, Deen int }
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	mission, err := h.Service.DailyMission()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Prayer != 20 || mission.PrayerCompletion != 20 || got.Deen != mission.DeenCompletion {
+		t.Fatalf("scores: JSON %+v, DailyMission prayer %d deen %d; want calendar-day 20%% (Fajr only)", got, mission.PrayerCompletion, mission.DeenCompletion)
+	}
+	if page := getPage(t, h, "/today"); !strings.Contains(page, `data-mission="prayer">20%`) {
+		t.Fatal("Today's prayer percentage differs from the tick's JSON")
 	}
 }

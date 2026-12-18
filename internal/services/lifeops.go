@@ -304,17 +304,36 @@ func (s *Service) DailyMission() (models.DailyMissionData, error) {
 	if err != nil {
 		return models.DailyMissionData{}, err
 	}
-	// Between midnight and Dhuhr the Isha row is last evening's, not tonight's
-	// (GYST-210 c6); the other rows are untouched.
-	carry, ok, err := s.IshaCarry(s.Now())
+	return buildDailyMission(today, trackerItems, logs), nil
+}
+
+// TodayMission is DailyMission for the Today page: between midnight and Dhuhr
+// the Isha row is last evening's (GYST-210 c6). Only that row's date and
+// status change; the scores stay the calendar-day values every other reader
+// of DailyMission sees (tech-review pin), so the page and the tick's JSON agree.
+func (s *Service) TodayMission() (models.DailyMissionData, error) {
+	mission, err := s.DailyMission()
 	if err != nil {
-		return models.DailyMissionData{}, err
+		return mission, err
 	}
-	carryDate := ""
-	if ok {
-		carryDate = carry.Date
+	carry, ok, err := s.IshaCarry(s.Now())
+	if err != nil || !ok {
+		return mission, err
 	}
-	return buildDailyMissionCarry(today, trackerItems, logs, carryDate), nil
+	logs, err := s.Repo.TrackerLogsBetween(carry.Date, carry.Date)
+	if err != nil {
+		return mission, err
+	}
+	byDate := trackerStatusMap(logs)
+	items := append([]models.TrackerStatusView(nil), mission.PrayerItems...)
+	for i, view := range items {
+		if view.Item.Key == "prayer_isha" {
+			items[i].Date = carry.Date
+			items[i].Status = trackerStatus(view.Item, carry.Date, byDate)
+		}
+	}
+	mission.PrayerItems = items
+	return mission, nil
 }
 
 func (s *Service) BodyRhythmChart() (models.ChartData, error) {
@@ -560,26 +579,16 @@ func SplitOccurrences(items []models.TaskOccurrence) (pending, completed, skippe
 }
 
 func buildDailyMission(today time.Time, items []models.TrackerItem, logs []models.TrackerLog) models.DailyMissionData {
-	return buildDailyMissionCarry(today, items, logs, "")
-}
-
-// buildDailyMissionCarry is buildDailyMission with the Isha row dated carryDate
-// (the evening an after-midnight Isha belongs to) when carryDate is set.
-func buildDailyMissionCarry(today time.Time, items []models.TrackerItem, logs []models.TrackerLog, carryDate string) models.DailyMissionData {
 	todayValue := formatDate(today)
 	statusByItemDate := trackerStatusMap(logs)
 	mission := models.DailyMissionData{Date: todayValue}
 
 	var gymItem models.TrackerItem
 	for _, item := range items {
-		date := todayValue
-		if carryDate != "" && item.Key == "prayer_isha" {
-			date = carryDate
-		}
-		status := trackerStatus(item, date, statusByItemDate)
+		status := trackerStatus(item, todayValue, statusByItemDate)
 		view := models.TrackerStatusView{
 			Item:   item,
-			Date:   date,
+			Date:   todayValue,
 			Status: status,
 		}
 		switch item.Type {

@@ -71,6 +71,7 @@ func TestYesterdayOnDSTChangeDay(t *testing.T) {
 		{"2025-11-02 00:30", "2025-11-01"}, // fall back day
 		{"2025-03-09 00:30", "2025-03-08"}, // spring forward day
 		{"2025-11-03 00:30", "2025-11-02"}, // the day after a 25 h day
+		{"2025-03-10 00:30", "2025-03-09"}, // after a 23 h day: now minus 24 h is 03-08
 	} {
 		now := winnipegTime(t, c.now)
 		y, m, d := yesterdayOf(now, loc)
