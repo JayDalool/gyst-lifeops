@@ -26,7 +26,9 @@ type Provider interface {
 	Fetch(context.Context, models.ExternalLink) (LinkSnapshot, error)
 }
 
-func Client() *http.Client { return &http.Client{Timeout: 8 * time.Second} }
+// httpClient is unexported on purpose: an exported plain client could reach a
+// provider host without the spend meter (GYST-199). Only send/guarded use it.
+func httpClient() *http.Client { return &http.Client{Timeout: 8 * time.Second} }
 
 // ErrRedirect means the provider answered with a redirect. Redirects are never
 // followed, so the credential is never replayed to another address.
@@ -78,11 +80,22 @@ func (t refuseRedirects) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// ClientWith wraps a test transport for a provider; nil gives nil, which means
+// the provider's own client. It lives here so callers never build an http.Client.
+func ClientWith(rt http.RoundTripper) *http.Client {
+	if rt == nil {
+		return nil
+	}
+	c := httpClient()
+	c.Transport = rt
+	return c
+}
+
 // guarded returns a copy of c that never follows a redirect. The caller's
-// client is not changed. A nil c gives Client().
+// client is not changed. A nil c gives httpClient().
 func guarded(c *http.Client) *http.Client {
 	if c == nil {
-		c = Client()
+		c = httpClient()
 	}
 	cp := *c
 	base := cp.Transport

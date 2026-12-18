@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"lifeops-tracker/internal/assistant"
 	"lifeops-tracker/internal/authlimit"
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/healthcoach"
@@ -26,6 +27,7 @@ import (
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 	"lifeops-tracker/internal/services/providers"
+	"lifeops-tracker/internal/spendmeter"
 	"lifeops-tracker/internal/xp"
 )
 
@@ -60,6 +62,15 @@ type Handler struct {
 	// Coach answers Health questions (Issue #64). Nil means no AI provider is
 	// configured: the Coach page shows that state and the rest of Health works.
 	Coach healthcoach.Provider
+	// Meter is the spend-guarded transport every dynamic AI provider sends
+	// through (GYST-199). Nil means spendmeter.Unwired, which refuses every call.
+	Meter http.RoundTripper
+	// Ledger is the spend ledger the Settings card and the Coach warning read
+	// (GYST-199). Nil hides the card.
+	Ledger *spendmeter.Ledger
+	// AIEnvChatModel and AIEnvPhotoModel are the models the environment names,
+	// so Settings can say when Opus is on and from where.
+	AIEnvChatModel, AIEnvPhotoModel string
 	// AIEnvManaged is true when the server environment configures the AI
 	// provider (HEALTH_AI_PROVIDER or a provider key). The environment then
 	// takes precedence: the Settings form is disabled and saved settings are
@@ -76,6 +87,18 @@ type Handler struct {
 	// appRegistry loads the Apps registry (GYST-101). Nil means the embedded
 	// registry; tests inject fixtures.
 	appRegistry func() ([]services.App, error)
+	// Assistant runs the Secretary's questions (GYST-256). New builds it on the
+	// repository, so every Handler has one; app.go runs its prune loop.
+	Assistant *assistant.Service
+	// AIEnvAnthropicKey is ANTHROPIC_API_KEY, used by the Secretary only while the
+	// environment manages AI (R5). Never rendered or logged.
+	AIEnvAnthropicKey string
+	// SecretaryProvider replaces the built provider; tests inject a fake behind
+	// the real meter here, as Coach does.
+	SecretaryProvider assistant.Provider
+	secretaryMu       sync.Mutex
+	secretaryKey      string
+	secretaryBuilt    assistant.Provider
 }
 
 type TodayData struct {
@@ -325,6 +348,42 @@ type SettingsData struct {
 	BaseURL       string
 	Prayer        models.PrayerConfig
 	AI            aiSettingsData
+	Backup        backupView
+	Spend         spendView
+	Secretary     secretaryCard
+}
+
+// backupView is the Data card's backup line (GYST-184). It holds fixed words
+// and a local time only: no path, file name, size or raw error.
+type backupView struct {
+	Known  bool
+	When   string // local date and time of the last run; empty when unknown
+	Result string // "OK", "Failed" or "Unknown"
+	Late   bool
+}
+
+// backupView reads the status file through the same reader and limits as
+// Attention. Any read problem is Unknown, never healthy, and its error text is
+// dropped here so it cannot reach the page or a log.
+func (h *Handler) backupView() backupView {
+	if h.Service == nil {
+		return backupView{Result: "Unknown"}
+	}
+	st, err := h.Service.ReadBackupStatus(h.Service.Now())
+	if err != nil {
+		return backupView{Result: "Unknown"}
+	}
+	v := backupView{
+		Known: true,
+		When:  h.appClock().InLocal(st.FinishedAt).Format("Jan 2, 2006, 3:04 PM"),
+		Late:  st.Age != services.BackupAgeFresh,
+	}
+	if st.Result == services.BackupResultOK {
+		v.Result = "OK"
+	} else {
+		v.Result = "Failed"
+	}
+	return v
 }
 
 type RoadmapFormData struct {
@@ -341,6 +400,7 @@ func New(service *services.Service, templateDir string) *Handler {
 		TemplateDir:   templateDir,
 		loginLimiter:  authlimit.New(clock.System().Now, authlimit.DefaultPolicy),
 		throttleAudit: newThrottleAuditGate(throttleAuditMaxKeys),
+		Assistant:     assistant.New(service.Repo, func() time.Time { return service.Now() }),
 	}
 }
 
@@ -462,6 +522,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.calendarFeed(w, r, segments)
 	case "archive":
 		h.archive(w, r)
+	case "assistant":
+		if len(segments) == 1 {
+			h.assistantPage(w, r)
+		} else if len(segments) == 2 && segments[1] == "clear" {
+			h.assistantClear(w, r)
+		} else {
+			notFound(w, r)
+		}
 	case "settings":
 		h.settings(w, r, segments)
 	case "trackers":
@@ -1264,16 +1332,6 @@ func (h *Handler) projects(w http.ResponseWriter, r *http.Request, segments []st
 func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		projects, err := h.Service.Repo.ListProjects(false)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-		roadmaps, err := h.Service.Repo.ListRoadmaps(false)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
 		newProject := models.Project{
 			Category:    "other",
 			Color:       "cyan",
@@ -1285,28 +1343,28 @@ func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 		if id, ok := parseID(r.URL.Query().Get("roadmap")); ok {
 			newProject.RoadmapID = id
 		}
-		defRoadmap, err := h.defaultRoadmap(roadmaps)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-		h.render(w, "project_form.html", ProjectFormData{
-			Page:           "projects",
-			Today:          h.Service.TodayString(),
-			Title:          "New Project",
-			Action:         "/projects/new",
-			Project:        newProject,
-			Projects:       projects,
-			Roadmaps:       roadmaps,
-			DefaultRoadmap: defRoadmap,
-			// A prefilled ?roadmap= that is not offered (archived) must not
-			// leave nothing selected, or the browser posts the first option.
-			SelectedRoadmapID: selectedRoadmapID(newProject.RoadmapID, roadmaps, nil, defRoadmap),
-		})
+		h.renderNewProject(w, newProject, nil, http.StatusOK)
 	case http.MethodPost:
 		project, err := projectFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "start_date", "target_date") {
+			return
+		}
+		activeRoadmaps, err := h.Service.Repo.ListRoadmaps(false)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		refused, err := h.checkProjectLinks(&project, nil, activeRoadmaps)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		if len(refused) > 0 {
+			h.renderNewProject(w, project, linksRefusedBanner(refused), http.StatusUnprocessableEntity)
 			return
 		}
 		if err := h.Service.Repo.CreateProject(&project); err != nil {
@@ -1316,6 +1374,91 @@ func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("/projects/%d", project.ID), http.StatusSeeOther)
 	default:
 		methodNotAllowed(w)
+	}
+}
+
+// renderNewProject renders the new-project form for GET and for a refused
+// POST alike, so both show the same form (GYST-223).
+func (h *Handler) renderNewProject(w http.ResponseWriter, newProject models.Project, banner *UIBanner, status int) {
+	projects, err := h.Service.Repo.ListProjects(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	roadmaps, err := h.Service.Repo.ListRoadmaps(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defRoadmap, err := h.defaultRoadmap(roadmaps)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if status != http.StatusOK {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+	}
+	h.render(w, "project_form.html", ProjectFormData{
+		Page:           "projects",
+		Today:          h.Service.TodayString(),
+		Title:          "New Project",
+		Action:         "/projects/new",
+		Project:        newProject,
+		Projects:       projects,
+		Roadmaps:       roadmaps,
+		Error:          banner,
+		DefaultRoadmap: defRoadmap,
+		// A prefilled ?roadmap= that is not offered (archived) must not
+		// leave nothing selected, or the browser posts the first option.
+		SelectedRoadmapID: selectedRoadmapID(newProject.RoadmapID, roadmaps, nil, defRoadmap),
+	})
+}
+
+// checkProjectLinks refuses a roadmap, parent or dependency that would fail
+// the foreign key (a hand-made POST, or a roadmap archived in another tab),
+// so the save answers a clear 422 and not a 500 (GYST-223). Refused fields are
+// reset on project: to the saved value on edit, else to none. saved is nil on
+// create. Archived roadmaps are refused on create; on edit only the project's
+// own roadmap stays accepted. An existing archived parent or dependency still
+// saves, as before. It returns the form labels of the refused fields.
+func (h *Handler) checkProjectLinks(project, saved *models.Project, activeRoadmaps []models.Roadmap) ([]string, error) {
+	var refused []string
+	var savedRoadmap, savedParent, savedDep int64
+	if saved != nil {
+		savedRoadmap, savedParent, savedDep = saved.RoadmapID, saved.ParentProjectID, saved.DependsOnProjectID
+	}
+	if id := project.RoadmapID; id != 0 && !roadmapListed(activeRoadmaps, id) && id != savedRoadmap {
+		refused = append(refused, "Roadmap")
+		project.RoadmapID = savedRoadmap
+	}
+	for _, link := range []struct {
+		label string
+		id    *int64
+		saved int64
+	}{
+		{"Parent project", &project.ParentProjectID, savedParent},
+		{"Depends on", &project.DependsOnProjectID, savedDep},
+	} {
+		if *link.id == 0 {
+			continue
+		}
+		if _, err := h.Service.Repo.ProjectByID(*link.id); errors.Is(err, sql.ErrNoRows) {
+			refused = append(refused, link.label)
+			*link.id = link.saved
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return refused, nil
+}
+
+// linksRefusedBanner names only the field labels, never an id or a name, so a
+// refusal cannot reveal a project or roadmap the form does not offer.
+func linksRefusedBanner(labels []string) *UIBanner {
+	return &UIBanner{
+		State:   UIState{Kind: "warn", Word: "Not saved"},
+		Message: "A choice on this form is no longer available: " + strings.Join(labels, ", ") + ". Pick again and save.",
 	}
 }
 
@@ -1494,20 +1637,45 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request, id int64) 
 			notFoundOrError(w, err)
 			return
 		}
-		h.renderEditProject(w, id, project, nil, http.StatusOK)
+		h.renderEditProject(w, id, project, badStoredDateBanner(
+			dateField{"start date", project.StartDate},
+			dateField{"target date", project.TargetDate},
+		), http.StatusOK)
 	case http.MethodPost:
 		project, err := projectFromRequest(r)
 		if err != nil {
 			serverError(w, err)
 			return
 		}
+		if !formDatesOK(w, r, "start_date", "target_date") {
+			return
+		}
+		saved, err := h.Service.Repo.ProjectByID(id)
+		if err != nil {
+			notFoundOrError(w, err)
+			return
+		}
+		activeRoadmaps, err := h.Service.Repo.ListRoadmaps(false)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		refused, err := h.checkProjectLinks(&project, &saved, activeRoadmaps)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
 		project.ID = id
+		if len(refused) > 0 {
+			h.refuseEditProject(w, id, project, saved, linksRefusedBanner(refused))
+			return
+		}
 		if err := h.Service.Repo.UpdateProjectContext(r.Context(), &project); err != nil {
 			if errors.Is(err, repository.ErrProjectParentCycle) {
-				h.renderEditProject(w, id, project, &UIBanner{
+				h.refuseEditProject(w, id, project, saved, &UIBanner{
 					State:   UIState{Kind: "warn", Word: "Not saved"},
 					Message: "A project can't sit inside its own sub-project. Choose another parent, or None.",
-				}, http.StatusUnprocessableEntity)
+				})
 				return
 			}
 			serverError(w, err)
@@ -1517,6 +1685,40 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request, id int64) 
 	default:
 		methodNotAllowed(w)
 	}
+}
+
+// refuseEditProject re-renders the edit form with 422. A posted parent,
+// dependency or roadmap that the form never offered (not active, not the saved
+// link) goes back to the saved link first: renderEditProject would otherwise
+// add it as a "(archived)" option and name it (GYST-223).
+func (h *Handler) refuseEditProject(w http.ResponseWriter, id int64, project, saved models.Project, banner *UIBanner) {
+	projects, err := h.Service.Repo.ListProjects(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	roadmaps, err := h.Service.Repo.ListRoadmaps(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	offered := func(link, savedLink int64) int64 {
+		if link == 0 || link == savedLink {
+			return link
+		}
+		for _, p := range projects {
+			if p.Project.ID == link {
+				return link
+			}
+		}
+		return savedLink
+	}
+	project.ParentProjectID = offered(project.ParentProjectID, saved.ParentProjectID)
+	project.DependsOnProjectID = offered(project.DependsOnProjectID, saved.DependsOnProjectID)
+	if project.RoadmapID != 0 && project.RoadmapID != saved.RoadmapID && !roadmapListed(roadmaps, project.RoadmapID) {
+		project.RoadmapID = saved.RoadmapID
+	}
+	h.renderEditProject(w, id, project, banner, http.StatusUnprocessableEntity)
 }
 
 // renderEditProject shows the edit form for project (the saved row, or the
@@ -1704,6 +1906,9 @@ func (h *Handler) projectItems(w http.ResponseWriter, r *http.Request, projectID
 		item, err := projectItemFromRequest(r)
 		if err != nil {
 			serverError(w, err)
+			return
+		}
+		if !formDatesOK(w, r, "due_date") {
 			return
 		}
 		item.ProjectID = projectID
@@ -2246,6 +2451,18 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.aiSettingsPost(w, r)
 		return
 	}
+	// POST /settings/ai/correct: lower one held AI amount to what the Console
+	// shows (GYST-199). Needs the password again.
+	if len(segments) == 3 && segments[1] == "ai" && segments[2] == "correct" {
+		h.aiSpendCorrectPost(w, r)
+		return
+	}
+	// POST /settings/secretary: turn the Secretary on or off (GYST-256). Needs the
+	// password again.
+	if len(segments) == 2 && segments[1] == "secretary" {
+		h.secretarySwitchPost(w, r)
+		return
+	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
 	// included. Behind the session guard (not auth-exempt) and the
 	// same-origin guard; GET is 405.
@@ -2280,7 +2497,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.
@@ -2494,6 +2711,9 @@ func (h *Handler) createRoadmapWeeklyReview(w http.ResponseWriter, r *http.Reque
 	}
 	if err := r.ParseForm(); err != nil {
 		serverError(w, err)
+		return
+	}
+	if !formDatesOK(w, r, "week_start") {
 		return
 	}
 	review := models.RoadmapWeeklyReview{
@@ -3037,6 +3257,42 @@ func parseGoalProgressValue(raw string) (float64, error) {
 
 func invalidDate(w http.ResponseWriter, field string) {
 	http.Error(w, field+" must be a valid YYYY-MM-DD date", http.StatusBadRequest)
+}
+
+// dateField is one stored date shown on an edit form: a label for the notice
+// and the stored text.
+type dateField struct{ Label, Value string }
+
+// badStoredDateBanner builds the warn notice for stored dates that are not real
+// days (GYST-213), or nil when every one is empty or valid. The stored text is
+// only ever placed in the banner message, which html/template escapes.
+func badStoredDateBanner(fields ...dateField) *UIBanner {
+	var parts []string
+	for _, f := range fields {
+		if validDueDate(f.Value) {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("The saved %s (%s) is not a real date. Pick a date, or leave it empty to clear it.", f.Label, f.Value))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return &UIBanner{State: UIState{Kind: "warn", Word: "Check date"}, Message: strings.Join(parts, " ")}
+}
+
+// formDatesOK checks the RAW posted value of each named date field: it must be
+// exactly empty or a real YYYY-MM-DD day. The check reads the value before any
+// TrimSpace, so a padded or whitespace-only value is refused here instead of
+// being trimmed into something that looks valid (GYST-213). The first bad field
+// is answered with 400 naming it, and the caller returns before any write.
+func formDatesOK(w http.ResponseWriter, r *http.Request, fields ...string) bool {
+	for _, field := range fields {
+		if !validDueDate(r.FormValue(field)) {
+			invalidDate(w, field)
+			return false
+		}
+	}
+	return true
 }
 
 // validDueDate reports whether a task due date is empty or a canonical date.

@@ -38,8 +38,8 @@ func (syncTimeout) Error() string   { return "dial " + transMarker }
 func (syncTimeout) Timeout() bool   { return true }
 func (syncTimeout) Temporary() bool { return true }
 
-// leaks lists every place a marker, link or token is found.
-func leaks(texts map[string]string, needles ...string) []string {
+// linkLeaks lists every place a marker, link or token is found.
+func linkLeaks(texts map[string]string, needles ...string) []string {
 	var found []string
 	for where, text := range texts {
 		for _, n := range needles {
@@ -88,14 +88,14 @@ func TestSyncFailuresLeakNothing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			rig := newLogRig(t)
 			rig.h.Service.ProviderCreds = config.Providers{GitHubToken: syncToken, SlackToken: syncToken}
-			rig.h.Service.ProviderClient = &http.Client{Transport: syncRoundTripper(func(r *http.Request) (*http.Response, error) {
+			rig.h.Service.ProviderTransport = syncRoundTripper(func(r *http.Request) (*http.Response, error) {
 				if c.transport != nil {
 					return nil, c.transport
 				}
 				h := make(http.Header)
 				h.Set("Location", "http://["+respMarker)
 				return &http.Response{StatusCode: c.code, Status: c.status, Body: io.NopCloser(strings.NewReader(c.body)), Header: h, Request: r}, nil
-			})}
+			})
 			link := models.ExternalLink{EntityType: "task", EntityID: int64(i + 1), Provider: c.provider, ExternalKey: "k", URL: c.link, Title: "Manual title"}
 			if err := rig.h.Service.Repo.CreateExternalLink(&link); err != nil {
 				t.Fatal(err)
@@ -115,7 +115,7 @@ func TestSyncFailuresLeakNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 			texts := map[string]string{"log": rig.buf.String(), "body": w.Body.String(), "headers": fmt.Sprint(w.Header()), "stored row": storedSurface(stored)}
-			if found := leaks(texts, leakNeedles...); len(found) > 0 {
+			if found := linkLeaks(texts, leakNeedles...); len(found) > 0 {
 				t.Fatalf("leaks: %v\nlog: %s", found, rig.buf.String())
 			}
 			if fmt.Sprintf("%+v", stored) != fmt.Sprintf("%+v", before) {
@@ -135,13 +135,13 @@ func TestLeakScanFlagsPlantedLine(t *testing.T) {
 		planted := `{"error":"Get \"https://api.github.com/x?` + marker + `\""}`
 		row := models.ExternalLink{URL: "https://github.com/a/b/issues/1?" + urlMarker, StatusText: planted}
 		for where, text := range map[string]string{"log": planted, "body": planted, "headers": planted, "stored row": storedSurface(row)} {
-			if found := leaks(map[string]string{where: text}, leakNeedles...); len(found) == 0 {
+			if found := linkLeaks(map[string]string{where: text}, leakNeedles...); len(found) == 0 {
 				t.Errorf("planted %s not flagged on %s", marker, where)
 			}
 		}
 	}
 	own := storedSurface(models.ExternalLink{URL: "https://github.com/a/b/issues/1?" + urlMarker})
-	if found := leaks(map[string]string{"stored row": own}, leakNeedles...); len(found) != 0 {
+	if found := linkLeaks(map[string]string{"stored row": own}, leakNeedles...); len(found) != 0 {
 		t.Fatalf("own URL flagged: %v", found)
 	}
 }

@@ -619,3 +619,35 @@ func TestSecretaryHealthToolTextsSayAIEstimate(t *testing.T) {
 		t.Fatalf("found %d tools", n)
 	}
 }
+
+// c9: sensitive task titles and the last workout title are left out of the brief,
+// which still fits its budget, and it says how many.
+func TestDayBriefHidesSensitiveTitles(t *testing.T) {
+	for _, kind := range kindOrder {
+		text := planted()[kind]
+		t.Run(kind, func(t *testing.T) {
+			e := secretarytest.New(t)
+			addTasks(t, e, 1, func(int) string { return text })
+			addTasks(t, e, 1, func(int) string { return "Buy milk" })
+			day := e.Svc.Now().AddDate(0, 0, -1)
+			entries := []models.TrainingEntry{{ID: "w1", Kind: "workout", Title: text, StartedAt: day, EndedAt: day.Add(time.Hour)}}
+			if err := e.Svc.Repo.SaveTraining("hevy", entries, e.Svc.Now().Add(-5*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			raw, m := build(t, briefCatalogue(t, e, secretarytest.FakeHealth{}, nil), "today")
+			if strings.Contains(string(raw), text) {
+				t.Errorf("the brief still holds the %s fixture: %s", kind, raw)
+			}
+			tasks := m["tasks"].(map[string]any)
+			if tasks["hidden_sensitive"] != float64(1) || len(tasks["titles"].([]any)) != 1 {
+				t.Errorf("tasks: %v", tasks)
+			}
+			if last := m["training"].(map[string]any)["last"].(map[string]any); last["hidden_sensitive"] != float64(1) || last["title"] != nil {
+				t.Errorf("training.last: %v", last)
+			}
+			if len(raw) > secretary.BriefBudget {
+				t.Errorf("the brief is %d bytes, over %d", len(raw), secretary.BriefBudget)
+			}
+		})
+	}
+}

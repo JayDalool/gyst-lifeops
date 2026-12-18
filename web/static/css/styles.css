@@ -1845,6 +1845,18 @@ th {
   transform: translate(-50%, 0);
 }
 
+/* GYST-172: the save-failure message reads the critical text on its soft fill (checked for every
+   Look in light and dark by failure_toast_test.go). The old near-black fill with --text was 1.1:1 in light. */
+.lifeops-toast.failure-toast {
+  border-color: var(--vn-crit);
+  background: var(--vn-crit-soft);
+  color: var(--vn-crit-text);
+}
+/* Sits above the tick-off toast (Undo stays uncovered): the tick-off toast is about 62px tall (44px Undo, 2 x 8px padding, border); 46px plus 3 x 8px leaves a gap of about 8px. */
+:root:has(.completion-toast.is-visible) .lifeops-toast.failure-toast {
+  margin-bottom: calc(46px + 3 * var(--vn-s2));
+}
+
 /* Subtle "saved" pulse on the toggle marker. Transform-only, no layout shift. */
 @keyframes lifeops-saved-pulse {
   0% { transform: scale(1); }
@@ -5032,9 +5044,11 @@ i.map-node-state {
 
 @media (prefers-reduced-motion: reduce) {
   .lifeops-toast.completion-toast { transform: translate(-50%, 0); }
+  .lifeops-toast.failure-toast { transform: translate(-50%, 0); }
   .levelup-card { transform: none; }
 }
 :root[data-motion="reduced"] .lifeops-toast.completion-toast { transform: translate(-50%, 0); }
+:root[data-motion="reduced"] .lifeops-toast.failure-toast { transform: translate(-50%, 0); }
 :root[data-motion="reduced"] .levelup-card { transform: none; }
 
 /* Milestone 1: mobile shell and presentation-only Health dashboard. */

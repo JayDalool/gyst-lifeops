@@ -154,7 +154,7 @@ func syncService(t *testing.T, tc syncCase) *syncRig {
 		JiraEmail: "dev@example.test", JiraToken: "tok-fictional-217", JiraBaseURL: "https://team.atlassian.net"}
 	rig := &syncRig{service: service, targetPrefix: "target.example"}
 	differing := strings.NewReplacer("New", "Other", "Done", "Closed")
-	service.ProviderClient = &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+	service.ProviderTransport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == rig.targetPrefix {
 			rig.targetHits++
 			return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(differing.Replace(tc.okBody))), Header: make(http.Header), Request: r}, nil
@@ -166,7 +166,7 @@ func syncService(t *testing.T, tc syncCase) *syncRig {
 			return &http.Response{StatusCode: 302, Status: "302 Found", Body: http.NoBody, Header: h, Request: r}, nil
 		}
 		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(strings.NewReader(tc.okBody)), Header: make(http.Header), Request: r}, nil
-	})}
+	})
 	rig.link = syncRedirectLink(t, service, item.ID, tc.url, tc.provider)
 	return rig
 }
@@ -229,7 +229,7 @@ func TestNormalSyncStoresSnapshot(t *testing.T) {
 	}
 }
 
-// A Service built without ProviderClient (the production shape) must not reach
+// A Service built without ProviderTransport (the production shape) must not reach
 // the network in a test: the TestMain guard refuses and the sync fails closed.
 func TestLostInjectionFailsClosed(t *testing.T) {
 	service, item := externalLinkService(t)

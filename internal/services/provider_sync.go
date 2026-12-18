@@ -36,11 +36,11 @@ func (s *Service) SyncExternalLink(ctx context.Context, id int64) error {
 func (s *Service) providerFor(name string) (providers.Provider, bool) {
 	switch name {
 	case "github":
-		return providers.GitHub{Client: s.ProviderClient, Token: s.ProviderCreds.GitHubToken}, true
+		return providers.GitHub{Client: providers.ClientWith(s.ProviderTransport), Token: s.ProviderCreds.GitHubToken}, true
 	case "jira":
-		return providers.Jira{Client: s.ProviderClient, Email: s.ProviderCreds.JiraEmail, Token: s.ProviderCreds.JiraToken, BaseURL: s.ProviderCreds.JiraBaseURL}, true
+		return providers.Jira{Client: providers.ClientWith(s.ProviderTransport), Email: s.ProviderCreds.JiraEmail, Token: s.ProviderCreds.JiraToken, BaseURL: s.ProviderCreds.JiraBaseURL}, true
 	case "slack":
-		return providers.Slack{Client: s.ProviderClient, Token: s.ProviderCreds.SlackToken}, true
+		return providers.Slack{Client: providers.ClientWith(s.ProviderTransport), Token: s.ProviderCreds.SlackToken}, true
 	}
 	return nil, false
 }

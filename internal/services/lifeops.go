@@ -32,9 +32,10 @@ type Service struct {
 	// environment here. Zero values mean not configured.
 	Push          PushConfig
 	ProviderCreds config.Providers
-	// ProviderClient is nil in production (providers use their own guarded client);
-	// tests inject a loopback or fake transport.
-	ProviderClient *http.Client
+	// ProviderTransport is nil in production (providers use their own guarded
+	// client); tests inject a fake. A RoundTripper, not an http.Client, so no
+	// plain client lives outside the providers package (GYST-199 guard).
+	ProviderTransport http.RoundTripper
 	// AIKeyPath is the 0600 file holding the AES-256 data key that encrypts
 	// the saved AI API key (GYST-169). Empty means saving a key is refused.
 	AIKeyPath string

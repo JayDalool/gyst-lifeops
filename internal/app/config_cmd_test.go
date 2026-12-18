@@ -79,7 +79,7 @@ func TestStartupLogsNeverContainSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
+	var buf lockedBuf
 	previous := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(previous) })

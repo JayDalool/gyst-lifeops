@@ -219,6 +219,36 @@ token is encrypted in the main database, never kept in an environment
 variable. Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
 design: [ADR 0002](adr/0002-secretary-reads-synced-store.md).
 
+## Personal agents
+
+Planned, not built: two personal agents, the Secretary and the Coach. They **reuse
+GYST's existing services, SQLite, AI provider interface and tool layer; there is no
+new agent framework**, service or database server. The pieces they reuse are
+`internal/services/`, SQLite, the `Provider` interface in
+`internal/healthcoach/provider.go` and the tool catalogue, freshness checks and
+untrusted-text envelope in `internal/secretary/`. Decisions (GYST agents A1 to A13;
+the plan is not in this repository):
+
+| Plan ID | ADR |
+|---|---|
+| A1 | [0004 One agent engine, two identities](adr/0004-agents-one-engine-two-identities.md) |
+| A2 | [0005 Durable jobs and safe side effects in SQLite](adr/0005-agents-durable-jobs-outbox.md) |
+| A3 | [0006 Responsibilities, acknowledgement and resolution](adr/0006-agents-responsibilities.md) |
+| A4 | [0007 Explicit action authorization](adr/0007-agents-action-authorization.md) |
+| A5 | [0008 Credential isolation](adr/0008-agents-credential-isolation.md) |
+| A6 | [0009 Prompt-injection defence](adr/0009-agents-prompt-injection.md) |
+| A7 | [0010 Channels](adr/0010-agents-channels.md) |
+| A8 | [0011 Conversational voice](adr/0011-agents-conversational-voice.md) |
+| A9 | [0012 Model routing and budgets enforced before the call](adr/0012-agents-model-routing-budgets.md) |
+| A10 | [0013 Secretary to CTO messages](adr/0013-agents-secretary-cto-bridge.md) |
+| A11 | [0014 Quiet hours with exceptions](adr/0014-agents-quiet-hours.md) |
+| A12 | [0015 The Secretary acts on GYST through services](adr/0015-agents-secretary-acts-through-services.md) |
+| A13 | [0016 Integration health and Command Center events](adr/0016-agents-integration-health-cc-events.md) |
+
+Where an ADR differs from a row of [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md)
+or another decision record that is not marked superseded, the stricter rule holds, or
+neither is built, until the owner rules on it; the rows are listed in 19A section 2.
+
 ## Prayer calculation
 
 Prayer times are calculated locally in `internal/services/prayer.go` using solar
@@ -381,8 +411,23 @@ lets tests capture it.
 - **Never logged:** request or response bodies, form values, query strings,
   cookies, the `Authorization` header or any other header value, session tokens
   or hashes, environment values.
-- **Not here:** log shipping, rotation (GYST-VN-016), a log viewer, 2xx access
-  logs, a styled 500 page and panic recovery.
+- **Panics (GYST-218).** A panic in a request answers 500 with the normal error
+  text and reference (the styled page for a signed-in page view), from
+  `RequestLog` or, for the routes outside it, the outer `PanicGuard`. The line
+  (`request failed`) holds `request_id`, `method`, `route`, `status`,
+  `panic_type` and `panic_at` (function, file base name, line); never the value,
+  an error noted earlier, or the stack. Two places may hold request text, by
+  decision: the path (no query) in the crash page's Try again and Go back
+  links, and the path reduced to the route label in the log. After the answer
+  started the line also has `aborted: true` and the connection is closed;
+  `http.ErrAbortHandler` keeps its meaning and logs nothing. A panic in a
+  background loop logs `background loop panicked` (`loop`, `panic_type`,
+  `panic_at`) and restarts after 1 minute, doubling to at most 1 hour, back to
+  1 minute after a run that lasted as long as its delay. A loop that returns
+  before shutdown logs `background loop ended` once and is not restarted; push
+  does this at every start without push config.
+- **Not here:** log shipping, rotation (GYST-VN-016), a log viewer and 2xx
+  access logs.
 
 ## Sessions
 
