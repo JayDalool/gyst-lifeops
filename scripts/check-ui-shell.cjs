@@ -925,16 +925,18 @@ function signinChecks() {
 function chartHarness(source, type, width, labels, opts) {
   opts = opts || {};
   const calls = []; const timers = [];
-  const ctx = { textAlign: 'start' };
+  // GYST-233: colour, line, font and size settings are recorded too, in order with the drawing calls.
+  const ctx = new Proxy({ textAlign: 'start' }, { set(t, k, v) { t[k] = v; if (typeof v !== 'function') calls.push(['set', k, String(v)]); return true; } });
   const record = name => (...args) => { calls.push([name, ...args, ctx.textAlign]); };
   ['clearRect', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'fill', 'arc', 'quadraticCurveTo', 'closePath', 'save', 'restore', 'roundRect', 'setLineDash', 'rect', 'fillRect', 'setTransform', 'strokeRect'].forEach(n => { ctx[n] = record(n); });
   ctx.fillText = (t, x, y) => calls.push(['fillText', t, x, y, ctx.textAlign]);
   ctx.measureText = t => ({ width: 6.2 * String(t).length });
   ctx.createLinearGradient = () => ({ addColorStop() {} });
-  const canvas = {
-    dataset: { chart: type, labels: labels.join('|'), values: labels.map((l, i) => String((i * 7) % 100 + 1)).join('|'), mini: opts.mini ? 'true' : 'false' },
-    getBoundingClientRect: () => ({ width, height: 260 }), style: {}, getContext: () => ctx,
-  };
+  const watch = (name, o) => new Proxy(o, { set(t, k, v) { t[k] = v; calls.push(['set', name + '.' + k, String(v)]); return true; } });
+  const canvas = watch('canvas', {
+    dataset: { chart: type, labels: labels.join('|'), values: (opts.valueCount === undefined ? labels : labels.slice(0, opts.valueCount).concat(Array(Math.max(0, opts.valueCount - labels.length)).fill('x'))).map((l, i) => String((i * 7) % 100 + 1)).join('|'), mini: opts.mini ? 'true' : 'false' },
+    getBoundingClientRect: () => ({ width, height: 260 }), style: watch('style', {}), getContext: () => ctx,
+  });
   const listeners = {};
   const win = { devicePixelRatio: 1, addEventListener: (e, f) => { listeners[e] = f; }, clearTimeout() {}, setTimeout: f => { f(); return 1; }, requestAnimationFrame: f => f() };
   const doc = { documentElement: {}, addEventListener: (e, f) => { listeners['doc:' + e] = f; }, querySelectorAll: () => [canvas], readyState: 'complete', fonts: undefined };
@@ -972,10 +974,17 @@ function chartLabelChecks() {
     cases++;
   }
   assert.ok(cases > 3000);
+  // Labels and values of different lengths: only as many labels as values, each on its own bar or point.
+  for (const type of ['line', 'bar']) {
+    const run = chartHarness(source, type, 390, shapes.day(8), { valueCount: 7 });
+    const drawn = run.calls.filter(c => c[0] === 'fillText' && c[3] === 244 && c[1] !== '0' && !/^\d{3,}$/.test(c[1]));
+    assert.ok(drawn.length >= 1 && drawn.every(c => Number(c[1]) <= 7), type + ': no label past the last value (8 labels, 7 values)');
+    assert.equal(drawn[drawn.length - 1][1], '7', type + ': the 7th value keeps its label');
+  }
   // Everything except the x-axis labels is drawn exactly as before (hashes captured from the old charts.js).
   const crypto = require('node:crypto');
   const jan = n => Array.from({ length: n }, (_, i) => 'Jan ' + (i + 1));
-  const fixtures = [['line', 390, jan(30), {}, 'c5909b23fb7d9950'], ['bar', 390, jan(7), {}, '21f52d3d3b26fc73'], ['line', 390, jan(14), { mini: true }, 'a449b0c361d0bd7e'], ['bar', 390, [], {}, 'bca9c3d96008ba80']];
+  const fixtures = [['line', 390, jan(30), {}, '3d602a26ef2a1f70'], ['bar', 390, jan(7), {}, 'b8828fde2fd6d442'], ['line', 390, jan(14), { mini: true }, 'af623f16bc73b4c6'], ['bar', 390, [], {}, 'fb623b5a68f45d8d']];
   for (const [type, w, labels, o, want] of fixtures) {
     const rest = chartHarness(source, type, w, labels, o).calls.filter(c => !(c[0] === 'fillText' && c[3] === 244 && !/^\d+$/.test(c[1])));
     assert.equal(crypto.createHash('sha256').update(JSON.stringify(rest)).digest('hex').slice(0, 16), want, type + ': drawing other than x labels is unchanged');

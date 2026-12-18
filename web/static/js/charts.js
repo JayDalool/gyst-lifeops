@@ -195,7 +195,7 @@
       ctx.fillStyle = colors.muted;
       ctx.font = "11px system-ui, sans-serif";
       ctx.textAlign = "center";
-      drawAxisLabels(ctx, labels, labels.map(function (l, index) { return left + index * slot + slot / 2; }), width, height, 10);
+      drawAxisLabels(ctx, labels.slice(0, values.length), labels.slice(0, values.length).map(function (l, index) { return left + index * slot + slot / 2; }), width, height, 10);
 
       ctx.textAlign = "right";
       ctx.fillText(String(max), left - 8, top + 4);
@@ -323,7 +323,7 @@
       ctx.fillStyle = colors.muted;
       ctx.font = "11px system-ui, sans-serif";
       ctx.textAlign = "center";
-      drawAxisLabels(ctx, labels, labels.map(function (l, index) { return values.length === 1 ? (left + right) / 2 : left + index * slot; }), width, height, 8);
+      drawAxisLabels(ctx, labels.slice(0, values.length), labels.slice(0, values.length).map(function (l, index) { return values.length === 1 ? (left + right) / 2 : left + index * slot; }), width, height, 8);
 
       ctx.textAlign = "right";
       ctx.fillText(String(max), left - 8, top + 4);
