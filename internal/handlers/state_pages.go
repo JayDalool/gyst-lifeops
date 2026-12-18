@@ -127,7 +127,7 @@ var statePage = template.Must(template.New("state").Parse(`<!doctype html>
 <link rel="preload" href="/static/fonts/Geist-Variable.woff2?v=1.3.0" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-1">
 <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
-<link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.alerts-1">
+<link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1">
 <link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">
 <link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-1">
 </head>

@@ -140,12 +140,26 @@ func (c *Catalogue) listTasks(_ context.Context, input json.RawMessage) (any, er
 	default:
 		return nil, errInvalidScope
 	}
-	out := make([]map[string]any, 0, min(len(rows), limit))
-	for _, r := range rows[:min(len(rows), limit)] {
+	// A task whose title (raw, before the cap) or row holds a key or ID number is
+	// left out whole and counted (Issue #242).
+	kept := make([]map[string]any, 0, len(rows))
+	hidden := 0
+	for _, r := range rows {
 		title, _ := Clean(r.title, TaskTitleCap)
-		out = append(out, map[string]any{"id": r.id, "title": title, "due": orNil(r.due), "time": orNil(r.time), "priority": r.priority, "status": r.status, "repeat": r.repeat})
+		m := map[string]any{"id": r.id, "title": title, "due": orNil(r.due), "time": orNil(r.time), "priority": r.priority, "status": r.status, "repeat": r.repeat}
+		if sensitiveRow(m, r.title) {
+			hidden++
+			continue
+		}
+		kept = append(kept, m)
 	}
-	return map[string]any{"scope": in.Scope, "date": today.Date, "weekday": today.Weekday, "total": len(rows), "tasks": out, "more": len(rows) - len(out)}, nil
+	c.noteSkips(hidden)
+	out := kept[:min(len(kept), limit)]
+	res := map[string]any{"scope": in.Scope, "date": today.Date, "weekday": today.Weekday, "total": len(kept), "tasks": out, "more": len(kept) - len(out)}
+	if hidden > 0 {
+		res["hidden_sensitive"] = hidden
+	}
+	return res, nil
 }
 
 // privacyOf names a project's effective privacy. Local-only wins over private
@@ -197,17 +211,29 @@ func (c *Catalogue) listProjects(_ context.Context, input json.RawMessage) (any,
 		}
 		picked = append(picked, p)
 	}
-	out := make([]map[string]any, 0, min(len(picked), limit))
-	for _, p := range picked[:min(len(picked), limit)] {
+	kept := make([]map[string]any, 0, len(picked))
+	hidden := 0
+	for _, p := range picked {
 		name, _ := Clean(p.Project.Name, NameCap)
 		var parent any
 		if p.Project.ParentProjectID != 0 {
 			parent = p.Project.ParentProjectID
 		}
-		out = append(out, map[string]any{"id": p.Project.ID, "name": name, "state": string(models.ProjectStateOf(p.Project.Status)), "parent_id": parent,
-			"open_items": p.TotalItems - p.CompletedItems, "progress": p.Progress, "target_date": orNil(p.Project.TargetDate), "privacy": privacyOf(priv[p.Project.ID])})
+		m := map[string]any{"id": p.Project.ID, "name": name, "state": string(models.ProjectStateOf(p.Project.Status)), "parent_id": parent,
+			"open_items": p.TotalItems - p.CompletedItems, "progress": p.Progress, "target_date": orNil(p.Project.TargetDate), "privacy": privacyOf(priv[p.Project.ID])}
+		if sensitiveRow(m, p.Project.Name) {
+			hidden++
+			continue
+		}
+		kept = append(kept, m)
 	}
-	return map[string]any{"state": in.State, "projects": out, "more": len(picked) - len(out)}, nil
+	c.noteSkips(hidden)
+	out := kept[:min(len(kept), limit)]
+	res := map[string]any{"state": in.State, "projects": out, "more": len(kept) - len(out)}
+	if hidden > 0 {
+		res["hidden_sensitive"] = hidden
+	}
+	return res, nil
 }
 
 func (c *Catalogue) prayerTimes(_ context.Context, input json.RawMessage) (any, error) {
@@ -259,14 +285,21 @@ func (c *Catalogue) courses(_ context.Context, input json.RawMessage) (any, erro
 		return nil, errUnavailable
 	}
 	blocks := []map[string]any{}
+	hidden := 0
 	for _, b := range all {
 		if b.DueDate != day.Date {
 			continue
 		}
 		course, _ := Clean(b.CourseName, NameCap)
 		title, _ := Clean(b.Title, TitleCap)
-		blocks = append(blocks, map[string]any{"id": b.ID, "course": course, "title": title, "type": b.BlockType, "start": orNil(b.StartTime), "end": orNil(b.EndTime), "status": b.Status, "catch_up": b.IsCatchup})
+		m := map[string]any{"id": b.ID, "course": course, "title": title, "type": b.BlockType, "start": orNil(b.StartTime), "end": orNil(b.EndTime), "status": b.Status, "catch_up": b.IsCatchup}
+		if sensitiveRow(m, b.CourseName, b.Title) {
+			hidden++
+			continue
+		}
+		blocks = append(blocks, m)
 	}
+	c.noteSkips(hidden)
 	var overdue any
 	if day.Offset == 0 {
 		due, err := svc.Repo.LearningBlocksThrough(day.Date)
@@ -281,7 +314,11 @@ func (c *Catalogue) courses(_ context.Context, input json.RawMessage) (any, erro
 		}
 		overdue = n
 	}
-	return map[string]any{"date": day.Date, "weekday": day.Weekday, "blocks": blocks, "overdue": overdue}, nil
+	res := map[string]any{"date": day.Date, "weekday": day.Weekday, "blocks": blocks, "overdue": overdue}
+	if hidden > 0 {
+		res["hidden_sensitive"] = hidden
+	}
+	return res, nil
 }
 
 // validateDate parses the input and resolves its date, discarding the result.

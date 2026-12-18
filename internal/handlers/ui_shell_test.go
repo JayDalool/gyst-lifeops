@@ -145,12 +145,17 @@ func TestProjectsArea(t *testing.T) {
 }
 
 // GYST-VN-039 (#124): Projects, Galaxy and Roadmaps are one tap apart. The
-// in-page control is on the Galaxy page only (GYST-177, after GYST-186 moved
-// Projects and Roadmaps to the Tasks hub). The sidebar group is on every Projects page.
+// in-page control is on the Galaxy and Roadmaps pages (GYST-177; GYST-186 moved
+// Projects to the Tasks hub and GYST-238 put the bar back on Roadmaps). The
+// sidebar group is on every Projects page.
 func TestProjectsAreaSubNavigation(t *testing.T) {
 	h := testHandler(t)
 	project := models.Project{Name: "Fictional Orbit", Status: "active", ProjectKind: "main"}
 	if err := h.Service.Repo.CreateProject(&project); err != nil {
+		t.Fatal(err)
+	}
+	roadmap := models.Roadmap{Name: "Fictional Route", Status: "active", Privacy: "private"}
+	if err := h.Service.Repo.CreateRoadmap(&roadmap); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -159,10 +164,12 @@ func TestProjectsAreaSubNavigation(t *testing.T) {
 	}{
 		{"/projects", "/projects", false},
 		{"/projects?status=completed", "/projects", false},
-		{"/roadmap", "/roadmap", false},
+		{"/roadmap", "/roadmap", true},
+		{fmt.Sprintf("/roadmap?roadmap=%d", roadmap.ID), "/roadmap", true},
 		{fmt.Sprintf("/projects/%d", project.ID), "/projects", false},
 		{"/projects/new", "/projects", false},
-		{"/roadmaps/new", "/roadmap", false},
+		{"/roadmaps/new", "/roadmap", true},
+		{fmt.Sprintf("/roadmaps/%d/edit", roadmap.ID), "/roadmap", true},
 		{"/galaxy", "/galaxy", true},
 	} {
 		rec := httptest.NewRecorder()
@@ -216,6 +223,38 @@ func TestProjectsAreaSubNavigation(t *testing.T) {
 		if strings.Contains(rec.Body.String(), "Projects areas") {
 			t.Fatalf("%s must not render the Projects areas navigation", path)
 		}
+	}
+}
+
+// GYST-238: on Roadmaps the bar sits straight after the page head, and the
+// phone and tablet rules that make it a 44 px sticky control stay in place.
+func TestRoadmapsBarFollowsPageHead(t *testing.T) {
+	h := testHandler(t)
+	roadmap := models.Roadmap{Name: "Fictional Route", Status: "active", Privacy: "private"}
+	if err := h.Service.Repo.CreateRoadmap(&roadmap); err != nil {
+		t.Fatal(err)
+	}
+	bar := "\n</div>\n<nav class=\"gyst-scope gyst-segments gyst-subnav gyst-projects-subnav\""
+	for path, head := range map[string]string{
+		"/roadmap":      "New roadmap</a>",
+		"/roadmaps/new": "Cancel</a>",
+		fmt.Sprintf("/roadmaps/%d/edit", roadmap.ID): "Cancel</a>",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), head+bar) {
+			t.Fatalf("%s: the bar must directly follow the page head (%d)", path, rec.Code)
+		}
+	}
+	comp, _ := os.ReadFile("../../web/static/css/ui-components.css")
+	if !strings.Contains(string(comp), ".gyst-segment { flex: 1; min-height: 44px;") {
+		t.Fatal("segments must stay 44 px tall")
+	}
+	shell, _ := os.ReadFile("../../web/static/css/ui-shell.css")
+	s := string(shell)
+	i := strings.Index(s, ".gyst-projects-subnav { display: none; }")
+	if i < 0 || !strings.HasPrefix(s[strings.LastIndex(s[:i], "@media"):], "@media (min-width: 1024px)") {
+		t.Fatal("the bar must be hidden from 1024 px inside the desktop query")
 	}
 }
 

@@ -624,3 +624,122 @@ func TestWaitBudgetPausedCallerKeepsSharedDeadline(t *testing.T) {
 		t.Fatalf("B ended %v after A began; the shared deadline is 600 ms (a relative timer after the pause gives about 1100 ms)", took)
 	}
 }
+
+// GYST-218: a Sync that panics must not end the process or hold its waiters for the whole budget: the
+// attempt fails at once, the log says "failed" and no panic text, and the next stale call starts a new Sync.
+func TestEnsureFreshSyncPanicFailsFast(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var calls atomic.Int64
+	slots := map[string]secretary.Syncer{secretary.SourceCalendar: {
+		LastSync: func() (time.Time, error) { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC), nil },
+		Sync:     func(context.Context) error { calls.Add(1); panic("PLANTED-MARKER-fresh") },
+	}}
+	f := secretary.NewFreshener(slots, 30*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+	start := time.Now()
+	f.EnsureFresh(context.Background(), secretary.SourceCalendar)
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("a panicking Sync held the caller for %v", time.Since(start))
+	}
+	f.Wait() // the goroutine finished: wg.Done ran
+	if !strings.Contains(buf.String(), `"outcome":"failed"`) {
+		t.Fatalf("freshness line does not say failed: %s", buf.String())
+	}
+	if strings.Contains(buf.String(), "PLANTED-MARKER") {
+		t.Fatalf("panic text reached the log: %s", buf.String())
+	}
+	// flight was cleared and the failure recorded as the decision for this Freshener; a fresh Freshener
+	// on the same slot would start a new Sync, which shows nothing is stuck in flight.
+	f2 := secretary.NewFreshener(slots, 30*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+	f2.EnsureFresh(context.Background(), secretary.SourceCalendar)
+	f2.Wait()
+	if calls.Load() != 2 {
+		t.Fatalf("%d Sync calls, want 2", calls.Load())
+	}
+}
+
+// A second caller on the same panicking attempt is released at once too, and both agree on "failed".
+func TestEnsureFreshSyncPanicReleasesSecondCaller(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&syncWriter{w: &buf}, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	gate := make(chan struct{})
+	var calls atomic.Int64
+	slots := map[string]secretary.Syncer{secretary.SourceCalendar: {
+		LastSync: func() (time.Time, error) { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC), nil },
+		Sync:     func(context.Context) error { calls.Add(1); <-gate; panic("PLANTED-MARKER-fresh") },
+	}}
+	f := secretary.NewFreshener(slots, 30*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+	done := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			f.EnsureFresh(context.Background(), secretary.SourceCalendar)
+			done <- struct{}{}
+		}()
+	}
+	for i := 0; calls.Load() == 0 && i < 400; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // let both callers reach the wait
+	close(gate)
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a caller stayed blocked after the Sync panicked")
+		}
+	}
+	f.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("%d Sync calls for two callers", calls.Load())
+	}
+	if got := strings.Count(buf.String(), `"outcome":"failed"`); got != 1 {
+		t.Fatalf("%d failed lines, want 1 (the second caller shares the recorded decision): %s", got, buf.String())
+	}
+}
+
+// syncWriter lets the Sync goroutine and the callers log into one buffer.
+type syncWriter struct {
+	mu sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
+// A caller that arrives while the panicked attempt is being cleaned up must join it, not reserve a second
+// Sync: the attempt stays in flight until its decision is published.
+func TestEnsureFreshCallerDuringPanicCleanupStartsNoSecondSync(t *testing.T) {
+	for round := 0; round < 30; round++ {
+		gate := make(chan struct{})
+		var calls atomic.Int64
+		slots := map[string]secretary.Syncer{secretary.SourceCalendar: {
+			LastSync: func() (time.Time, error) { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC), nil },
+			Sync:     func(context.Context) error { calls.Add(1); <-gate; panic("x") },
+		}}
+		f := secretary.NewFreshener(slots, 5*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+		var wg sync.WaitGroup
+		call := func() { defer wg.Done(); f.EnsureFresh(context.Background(), secretary.SourceCalendar) }
+		wg.Add(1)
+		go call()
+		for i := 0; calls.Load() == 0 && i < 400; i++ {
+			time.Sleep(time.Millisecond)
+		}
+		close(gate) // the panic and its cleanup start now; callers keep arriving through it
+		for i := 0; i < 20; i++ {
+			wg.Add(1)
+			go call()
+		}
+		wg.Wait()
+		f.Wait()
+		if calls.Load() != 1 {
+			t.Fatalf("round %d: %d Sync calls, want 1", round, calls.Load())
+		}
+	}
+}

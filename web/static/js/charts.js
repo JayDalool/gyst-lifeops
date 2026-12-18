@@ -416,20 +416,32 @@
   }
 
   // Only used for the failure path; success feedback is the in-place pulseSaved.
+  // GYST-172: the message has its own element. It used to reuse the first .lifeops-toast,
+  // which is the tick-off toast when one is showing, and wiped its Undo button.
+  // The element is created on the first failure, so pages without trackers (Galaxy) get none.
   function showToast(message) {
-    var toast = document.querySelector(".lifeops-toast");
+    var toast = document.querySelector(".lifeops-toast.failure-toast");
     if (!toast) {
       toast = document.createElement("div");
-      toast.className = "lifeops-toast";
+      toast.className = "lifeops-toast failure-toast";
+      // An alert region speaks changes to its text; it is empty when added, and cleared before each
+      // message, so a repeat failure is spoken again. It is never focused.
+      toast.setAttribute("role", "alert");
+      toast.setAttribute("aria-atomic", "true");
       document.body.appendChild(toast);
     }
-    toast.textContent = message;
+    toast.textContent = "";
     window.requestAnimationFrame(function () {
+      toast.textContent = message;
       toast.classList.add("is-visible");
     });
     window.clearTimeout(window.__lifeOpsToastTimer);
     window.__lifeOpsToastTimer = window.setTimeout(function () {
       toast.classList.remove("is-visible");
+      // Empty again after the fade (240 ms plus slack; a constant because this script reads no theme tokens), so the same message is announced next time.
+      window.setTimeout(function () {
+        if (!toast.classList.contains("is-visible")) toast.textContent = "";
+      }, 400);
     }, 2600);
   }
 

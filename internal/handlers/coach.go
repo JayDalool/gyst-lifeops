@@ -280,6 +280,8 @@ type healthCoachData struct {
 	Question   string
 	Error      string
 	Prompts    []string
+	// SpendWarning is the AI spending warning from US$15.00, or "".
+	SpendWarning string
 }
 
 var coachPrompts = []string{
@@ -291,13 +293,13 @@ var coachPrompts = []string{
 	"Make me dinner using foods I have.",
 }
 
-func (h *Handler) renderCoach(w http.ResponseWriter, status int, question, errText string) {
+func (h *Handler) renderCoach(w http.ResponseWriter, r *http.Request, status int, question, errText string) {
 	coachProvider := h.coach()
 	base, ok := h.healthBase(w)
 	if !ok {
 		return
 	}
-	data := healthCoachData{HealthData: base, Configured: coachProvider != nil, Question: question, Error: errText, Prompts: coachPrompts}
+	data := healthCoachData{HealthData: base, Configured: coachProvider != nil, Question: question, Error: errText, Prompts: coachPrompts, SpendWarning: h.coachSpendWarning(r.Context())}
 	msgs, err := h.Service.Repo.ListCoachMessages(coachShownTurns)
 	if err != nil {
 		serverError(w, err)
@@ -324,24 +326,24 @@ func (h *Handler) healthCoach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		h.renderCoach(w, http.StatusOK, "", "")
+		h.renderCoach(w, r, http.StatusOK, "", "")
 		return
 	}
 	question := strings.TrimSpace(r.PostFormValue("q"))
 	provider := h.coach() // resolved once per request
 	switch {
 	case provider == nil:
-		h.renderCoach(w, http.StatusServiceUnavailable, question, healthcoach.ErrNotConfigured.Error())
+		h.renderCoach(w, r, http.StatusServiceUnavailable, question, healthcoach.ErrNotConfigured.Error())
 		return
 	case question == "":
-		h.renderCoach(w, http.StatusBadRequest, question, "Type a question first")
+		h.renderCoach(w, r, http.StatusBadRequest, question, "Type a question first")
 		return
 	case utf8.RuneCountInString(question) > coachMaxQuestion:
-		h.renderCoach(w, http.StatusBadRequest, question, "Questions can be at most "+strconv.Itoa(coachMaxQuestion)+" characters")
+		h.renderCoach(w, r, http.StatusBadRequest, question, "Questions can be at most "+strconv.Itoa(coachMaxQuestion)+" characters")
 		return
 	}
 	if err := h.coachLimit.acquireWhy(h.Service.Now()); err != nil {
-		h.renderCoach(w, http.StatusTooManyRequests, question, err.Error())
+		h.renderCoach(w, r, http.StatusTooManyRequests, question, err.Error())
 		return
 	}
 	defer h.coachLimit.release()
@@ -369,12 +371,14 @@ func (h *Handler) healthCoach(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Only fixed messages are shown; nothing about the request is logged.
 		status, msg := http.StatusBadGateway, healthcoach.ErrUnavailable.Error()
-		for _, known := range []error{healthcoach.ErrNotConfigured, healthcoach.ErrBusy, healthcoach.ErrDeclined, healthcoach.ErrCreditExhausted, healthcoach.ErrSpendLimit, healthcoach.ErrUnavailable} {
+		for _, known := range append([]error{healthcoach.ErrNotConfigured, healthcoach.ErrBusy, healthcoach.ErrDeclined, healthcoach.ErrCreditExhausted, healthcoach.ErrSpendLimit, healthcoach.ErrUnavailable}, healthcoach.SpendRefusals...) {
 			if errors.Is(err, known) {
 				msg = known.Error()
 			}
 		}
-		if errors.Is(err, healthcoach.ErrBusy) {
+		if errors.Is(err, healthcoach.ErrBusy) || isSpendRefusal(err) {
+			// A spend refusal is 429 with its fixed sentence: the camera script
+			// replaces any 503 and the Coach banner treats 502 as a fault.
 			status = http.StatusTooManyRequests
 		}
 		// The vendor error can echo the prompt, which holds health values, so
@@ -384,7 +388,7 @@ func (h *Handler) healthCoach(w http.ResponseWriter, r *http.Request) {
 			slog.String("provider", "health-coach"),
 			slog.String("category", msg),
 			slog.String("request_id", requestIDFrom(r.Context())))
-		h.renderCoach(w, status, question, msg)
+		h.renderCoach(w, r, status, question, msg)
 		return
 	}
 	if _, ok := healthcoach.Destinations[action]; !ok {
@@ -465,4 +469,14 @@ func (h *Handler) healthProfile(w http.ResponseWriter, r *http.Request) {
 		data.Fields = append(data.Fields, struct{ Key, Name, Label, Hint, Value string }{f.Key, strings.TrimPrefix(f.Key, "health.profile."), f.Label, f.Hint, v})
 	}
 	h.render(w, "health_profile.html", data)
+}
+
+// isSpendRefusal reports whether err is one of the spend guard's refusals.
+func isSpendRefusal(err error) bool {
+	for _, known := range healthcoach.SpendRefusals {
+		if errors.Is(err, known) {
+			return true
+		}
+	}
+	return false
 }

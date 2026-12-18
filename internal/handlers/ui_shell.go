@@ -134,7 +134,19 @@ func livePages(pages []pageDef, coachOn bool) []pageDef {
 	return out
 }
 
-func (h *Handler) pagesNow() []pageDef { return livePages(allPages, h.coach() != nil) }
+func (h *Handler) pagesNow() []pageDef {
+	pages := livePages(allPages, h.coach() != nil)
+	// The Secretary has a tile and a search item only while it is on and has its
+	// key, so none is offered that would open to "off" (GYST-256). It is not in
+	// allPages, whose count the launcher tests pin with the switch off.
+	if h.secretaryReady() {
+		pages = append(pages, secretaryPage)
+	}
+	return pages
+}
+
+// secretaryPage is the Secretary's entry in All pages and the command bar.
+var secretaryPage = pageDef{ID: "secretary", Name: "Secretary", URL: "/assistant", Icon: "spark", Group: "plan", Terms: "ask ai assistant questions chat"}
 
 // pageHaystack is the text a query is matched against: name, group and extra words, lower-cased. The server
 // filter, nav.js (through data-search) and the command bar's ranking all use it, so the same word finds the same
