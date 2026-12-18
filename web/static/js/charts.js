@@ -94,6 +94,51 @@
     return Math.max.apply(null, values.concat([fallback || 1]));
   }
 
+  // GYST-233: choose which x-axis labels to draw. Labels are centred on xs[i] (clamped inside the
+  // canvas), a step is grown until the picked boxes are at least 6 px apart, and the last label is
+  // always kept (earlier picks that would touch it are dropped). Returns [{index, x}].
+  function pickAxisLabels(xs, widths, width, base) {
+    var n = xs.length;
+    if (!n) return [];
+    function centre(i) {
+      var half = widths[i] / 2;
+      return Math.min(Math.max(xs[i], 2 + half), Math.max(2 + half, width - 2 - half));
+    }
+    function box(i) {
+      var c = centre(i);
+      return { l: c - widths[i] / 2, r: c + widths[i] / 2, x: c };
+    }
+    var lastIdx = n - 1;
+    var lastBox = box(lastIdx);
+    var step = Math.max(1, Math.ceil(n / base));
+    var picks;
+    for (;;) {
+      picks = [];
+      var ok = true;
+      var prevRight = -Infinity;
+      for (var i = 0; i < lastIdx; i += step) {
+        var b = box(i);
+        if (b.l - prevRight < 6) { ok = false; break; }
+        prevRight = b.r;
+        picks.push(i);
+      }
+      if (ok || step >= lastIdx) break;
+      step++;
+    }
+    while (picks.length && box(picks[picks.length - 1]).r + 6 > lastBox.l) picks.pop();
+    picks.push(lastIdx);
+    return picks.map(function (i) { return { index: i, x: box(i).x }; });
+  }
+  // Read-only handle so scripts/check-ui-shell.cjs can test the picker directly.
+  window.GYSTChartLabels = Object.freeze({ pick: pickAxisLabels });
+
+  function drawAxisLabels(ctx, labels, xs, width, height, base) {
+    var widths = labels.map(function (label) { return ctx.measureText(label).width; });
+    pickAxisLabels(xs, widths, width, base).forEach(function (pick) {
+      ctx.fillText(labels[pick.index], pick.x, height - 16);
+    });
+  }
+
   function drawBar(canvas, labels, values) {
     var setup = setupCanvas(canvas);
     var ctx = setup.ctx;
@@ -150,12 +195,7 @@
       ctx.fillStyle = colors.muted;
       ctx.font = "11px system-ui, sans-serif";
       ctx.textAlign = "center";
-      var step = Math.max(1, Math.ceil(labels.length / 10));
-      labels.forEach(function (label, index) {
-        if (index % step !== 0 && index !== labels.length - 1) return;
-        var x = left + index * slot + slot / 2;
-        ctx.fillText(label, x, height - 16);
-      });
+      drawAxisLabels(ctx, labels.slice(0, values.length), labels.slice(0, values.length).map(function (l, index) { return left + index * slot + slot / 2; }), width, height, 10);
 
       ctx.textAlign = "right";
       ctx.fillText(String(max), left - 8, top + 4);
@@ -283,12 +323,7 @@
       ctx.fillStyle = colors.muted;
       ctx.font = "11px system-ui, sans-serif";
       ctx.textAlign = "center";
-      var step = Math.max(1, Math.ceil(labels.length / 8));
-      labels.forEach(function (label, index) {
-        if (index % step !== 0 && index !== labels.length - 1) return;
-        var x = values.length === 1 ? (left + right) / 2 : left + index * slot;
-        ctx.fillText(label, x, height - 16);
-      });
+      drawAxisLabels(ctx, labels.slice(0, values.length), labels.slice(0, values.length).map(function (l, index) { return values.length === 1 ? (left + right) / 2 : left + index * slot; }), width, height, 8);
 
       ctx.textAlign = "right";
       ctx.fillText(String(max), left - 8, top + 4);
