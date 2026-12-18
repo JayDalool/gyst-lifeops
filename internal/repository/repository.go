@@ -1,14 +1,21 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"strings"
+	"sync/atomic"
 
 	"lifeops-tracker/internal/models"
 )
 
 type Repository struct {
 	db *sql.DB
+
+	// Resolve the file before publishing the repository. Its first write can
+	// then join the shared FIFO before trying to check out a connection.
+	queue   atomic.Pointer[writeQueue]
+	resolve chan struct{}
 }
 
 type scanner interface {
@@ -16,7 +23,14 @@ type scanner interface {
 }
 
 func New(database *sql.DB) *Repository {
-	return &Repository{db: database}
+	r := &Repository{db: database, resolve: make(chan struct{}, 1)}
+	if database != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), immediateTxAdmissionTimeout)
+		defer cancel()
+		// Cache only a successful lookup. A later write can retry a transient error.
+		_, _ = r.admissionQueue(ctx)
+	}
+	return r
 }
 
 func nullString(value string) any {
