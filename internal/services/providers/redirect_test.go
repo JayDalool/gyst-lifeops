@@ -142,3 +142,22 @@ func TestLoopbackFixtureSanity(t *testing.T) {
 		t.Fatalf("err=%v origin=%d target=%d", err, originHits, targetHits)
 	}
 }
+
+// GYST-217: a client from ClientWith must refuse redirects on its own, so no
+// caller can hold an unguarded client even without going through send.
+func TestClientWithRefusesRedirectsDirectly(t *testing.T) {
+	f := &redirectFixture{code: 302, location: "https://other.example/steal"}
+	c := ClientWith(f.client().Transport)
+	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/x", nil)
+	req.Header.Set("Authorization", "Bearer "+fictionalToken)
+	if resp, err := c.Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("redirect was followed or returned as an answer")
+	}
+	if len(f.seen) != 1 {
+		t.Fatalf("requests = %d, want 1", len(f.seen))
+	}
+	if ClientWith(nil) != nil {
+		t.Fatal("nil transport must give nil")
+	}
+}

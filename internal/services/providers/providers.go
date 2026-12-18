@@ -81,14 +81,16 @@ func (t refuseRedirects) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // ClientWith wraps a test transport for a provider; nil gives nil, which means
-// the provider's own client. It lives here so callers never build an http.Client.
+// the provider's own client. The result is already guarded (no redirect is ever
+// followed), so even a caller that used it directly could not replay a
+// credential (GYST-217). Only services/provider_sync.go may call it (guard test).
 func ClientWith(rt http.RoundTripper) *http.Client {
 	if rt == nil {
 		return nil
 	}
 	c := httpClient()
 	c.Transport = rt
-	return c
+	return guarded(c)
 }
 
 // guarded returns a copy of c that never follows a redirect. The caller's

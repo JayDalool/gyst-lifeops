@@ -46,7 +46,9 @@ func (p GitHub) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapsh
 	if err != nil {
 		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
 	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	// Split the escaped path: a decoded %2F would otherwise add a separator after
+	// validation. The name pattern has no %, so any escape is refused.
+	parts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
 	if !supportedGitHubPath(parts) || !validGitHubName(parts[0]) || !validGitHubName(parts[1]) ||
 		!githubNumber.MatchString(parts[3]) || strings.Trim(parts[3], "0") == "" {
 		return LinkSnapshot{}, fail("github", "invalid link", 0, ErrInvalidLink)
