@@ -234,9 +234,16 @@ func TestPanicLogLineHoldsTypeAtRouteReferenceOnly(t *testing.T) {
 	}
 }
 
+// The /static/ path is outside RequestLog, so it exercises the outer guard's own after-the-answer branch.
 func TestPanicAfterAnswerStartedClosesConnectionAndLogsOnce(t *testing.T) {
+	for _, path := range []string{"/boom-late", "/static/boom-late"} {
+		t.Run(path, func(t *testing.T) { panicAfterAnswerStarted(t, path) })
+	}
+}
+
+func panicAfterAnswerStarted(t *testing.T, path string) {
 	rig := newPanicRig(t, panicHandler(), true)
-	req, _ := http.NewRequest("GET", rig.srv.URL+"/boom-late", nil)
+	req, _ := http.NewRequest("GET", rig.srv.URL+path, nil)
 	resp, err := rig.srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +258,7 @@ func TestPanicAfterAnswerStartedClosesConnectionAndLogsOnce(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	lines := rig.lines(t)
-	if len(lines) != 1 || lines[0]["aborted"] != true || lines[0]["status"] != float64(200) {
+	if len(lines) != 1 || lines[0]["aborted"] != true || (path == "/boom-late" && lines[0]["status"] != float64(200)) {
 		t.Fatalf("log: %s", rig.logBuf.String())
 	}
 	if rig.errBuf.Len() != 0 {

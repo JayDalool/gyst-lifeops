@@ -659,3 +659,56 @@ func TestEnsureFreshSyncPanicFailsFast(t *testing.T) {
 		t.Fatalf("%d Sync calls, want 2", calls.Load())
 	}
 }
+
+// A second caller on the same panicking attempt is released at once too, and both agree on "failed".
+func TestEnsureFreshSyncPanicReleasesSecondCaller(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&syncWriter{w: &buf}, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	gate := make(chan struct{})
+	var calls atomic.Int64
+	slots := map[string]secretary.Syncer{secretary.SourceCalendar: {
+		LastSync: func() (time.Time, error) { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC), nil },
+		Sync:     func(context.Context) error { calls.Add(1); <-gate; panic("PLANTED-MARKER-fresh") },
+	}}
+	f := secretary.NewFreshener(slots, 30*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+	done := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			f.EnsureFresh(context.Background(), secretary.SourceCalendar)
+			done <- struct{}{}
+		}()
+	}
+	for i := 0; calls.Load() == 0 && i < 400; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // let both callers reach the wait
+	close(gate)
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a caller stayed blocked after the Sync panicked")
+		}
+	}
+	f.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("%d Sync calls for two callers", calls.Load())
+	}
+	if got := strings.Count(buf.String(), `"outcome":"failed"`); got != 1 {
+		t.Fatalf("%d failed lines, want 1 (the second caller shares the recorded decision): %s", got, buf.String())
+	}
+}
+
+// syncWriter lets the Sync goroutine and the callers log into one buffer.
+type syncWriter struct {
+	mu sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}

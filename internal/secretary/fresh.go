@@ -133,13 +133,13 @@ func (f *Freshener) inspect(source string) Freshness {
 	return st
 }
 
+// errSyncPanicked is the attempt's error when its Sync panicked; the freshness line then says "failed".
+var errSyncPanicked = errors.New("secretary: sync panicked")
+
 // attempt is one refresh of one source. It is reserved under the mutex before
 // the goroutine starts, so a repeated source in one call, or an overlapping
 // call, waits on it instead of starting a second refresh whose stale result
 // could overwrite a good one.
-// errSyncPanicked is the attempt's error when its Sync panicked; the freshness line then says "failed".
-var errSyncPanicked = errors.New("secretary: sync panicked")
-
 type attempt struct {
 	initial Freshness
 	start   time.Time
