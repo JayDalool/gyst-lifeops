@@ -88,6 +88,10 @@ func (r *Repository) ApplyNutritionFoodBatch(ctx context.Context, foods []models
 				return err
 			}
 			c.add(action)
+			// Every food of the batch, unchanged ones too (GYST-243).
+			if err := upsertFoodGroupTx(ctx, conn, f.Provider, f.ProviderID, f.FoodGroup); err != nil {
+				return err
+			}
 			switch action {
 			case importInsert:
 				if _, err := insertNutritionFoodTx(ctx, conn, f, 1, at, cur); err != nil {

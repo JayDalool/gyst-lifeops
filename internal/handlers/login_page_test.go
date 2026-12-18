@@ -175,7 +175,7 @@ func TestLoginBannerPerState(t *testing.T) {
 			if !strings.Contains(body, want) {
 				t.Errorf("banner opening is not %s", want)
 			}
-			if !strings.Contains(body, `<use href="/static/icons.svg?v=r7-6#i-`+s.icon+`"/>`) {
+			if !strings.Contains(body, `<use href="/static/icons.svg?v=r7-7#i-`+s.icon+`"/>`) {
 				t.Errorf("banner icon is not i-%s", s.icon)
 			}
 			sentence := "<b>" + strings.ReplaceAll(s.sentence, "'", "&#39;") + "</b>"

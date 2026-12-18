@@ -140,6 +140,16 @@
     if (text != null) n.textContent = text;
     return n;
   }
+  function foodTile(icon) {
+    var tpl = document.getElementById('food-pics');
+    if (!tpl || !tpl.content) return null;
+    var nodes = tpl.content.querySelectorAll('.hv3-food-pic');
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute('data-icon') === icon) return nodes[i].cloneNode(true);
+    }
+    var other = tpl.content.querySelector('.hv3-food-pic[data-group="other"]');
+    return other ? other.cloneNode(true) : null;
+  }
   function tag(text, warn) { return el('span', 'hv3-chip' + (warn ? ' warn' : ''), text); }
   var num = M.num; // pure maths, shared with the Go golden-table test
   var FIELDS = [['kcal', 'kcal'], ['protein_g', 'Protein g'], ['carbs_g', 'Carbs g'], ['fat_g', 'Fat g'], ['fiber_g', 'Fiber g']];
@@ -549,8 +559,15 @@
         var li = document.createElement('li');
         var b = el('button', 'hv3-cam-result');
         b.type = 'button';
-        b.appendChild(el('span', 'hv3-strong', m.name));
-        b.appendChild(el('span', 'hv3-s', m.source));
+        // GYST-243: the same category tile as the server draws, cloned from the
+        // page's hidden template (aria-hidden already, so the name is read once).
+        // No match, or no template, leaves the row without a tile, never broken.
+        var tile = foodTile(m.picture && m.picture.icon);
+        if (tile) b.appendChild(tile);
+        var copy = el('span', 'hv3-cam-copy');
+        copy.appendChild(el('span', 'hv3-strong', m.name));
+        copy.appendChild(el('span', 'hv3-s', m.source));
+        b.appendChild(copy);
         b.addEventListener('click', function () { choose(m); });
         li.appendChild(b); findList.appendChild(li);
       });

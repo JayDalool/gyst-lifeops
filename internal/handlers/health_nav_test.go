@@ -118,7 +118,7 @@ func TestHealthKeepsMainTabBarAndHasOneSwitcher(t *testing.T) {
 			if s.path == path {
 				want += ` aria-current="page"`
 			}
-			want += `><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-` + s.icon + `"/></svg><span>` + s.label + `</span></a>`
+			want += `><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-` + s.icon + `"/></svg><span>` + s.label + `</span></a>`
 			if !strings.Contains(sw, want) {
 				t.Errorf("%s: switcher lacks %s", name, want)
 			}
@@ -318,7 +318,7 @@ func TestHealthSummaryRowsAndBackLinks(t *testing.T) {
 	}
 	// 13B DD-15 (design review F6): a row's tile icon comes from round 7's sprite, as round 7 draws it.
 	for href, icon := range map[string]string{"/health/plan": "target", "/health/more": "more", "/health/coach": "sec"} {
-		want := `<span class="hv3-tile sm"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-` + icon + `"/></svg></span>`
+		want := `<span class="hv3-tile sm"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-` + icon + `"/></svg></span>`
 		if !strings.Contains(row(body, href), want) {
 			t.Errorf("Summary: the %s row's tile must draw the sprite's %s", href, icon)
 		}
@@ -494,8 +494,8 @@ func TestHealthNavStyles(t *testing.T) {
 // exact URL the helper emits; the new stylesheet is listed; the worker changes nowhere else.
 func TestHealthNavAssets(t *testing.T) {
 	m := regexp.MustCompile(`<use href="(/static/icons\.svg\?v=[\w.-]+)#i-\{\{\.\}\}"/>`).FindStringSubmatch(readTemplate(t, "ui_icons.html"))
-	if m == nil || m[1] != "/static/icons.svg?v=r7-6" {
-		t.Fatalf("vn.icon emits %v, want /static/icons.svg?v=r7-6", m)
+	if m == nil || m[1] != "/static/icons.svg?v=r7-7" {
+		t.Fatalf("vn.icon emits %v, want /static/icons.svg?v=r7-7", m)
 	}
 	layout := readTemplate(t, "layout.html")
 	cache, assets := shellAssets(t)
@@ -518,7 +518,7 @@ func TestHealthNavAssets(t *testing.T) {
 	// The stylesheet's bytes are pinned to the ?v it ships under. A changed file with the old pin leaves
 	// installed apps on a cached copy (GYST-179: the screen CSS shipped under hv3-12 until review caught
 	// it), so change the file, bump ?v in layout.html and SHELL, move CACHE, then update this pair.
-	const hv3Version, hv3Hash = "hv3-13", "df6c09e91b789063f1c2ccee77c26597506572c45a6d0ff005f09eb0e457fc30"
+	const hv3Version, hv3Hash = "hv3-14", "0bec95d592ca9cb14b8696643d3e1858a1c497125875b0fe47c5370405e6e446"
 	sum := sha256.Sum256([]byte(readStatic(t, "css/ui-health-v3.css")))
 	if got := hex.EncodeToString(sum[:]); got != hv3Hash {
 		t.Errorf("ui-health-v3.css changed (sha256 %s): bump ?v in layout.html and SHELL, move CACHE, and update hv3Version and hv3Hash here", got)
