@@ -98,10 +98,12 @@ func TestNewProjectArchivedRoadmapRefused(t *testing.T) {
 	h, database := cycleHandler(t)
 	rm := mustRoadmap(t, h, "Fictional Old Roadmap", true)
 	rec := serve(h, http.MethodPost, "/projects/new", url.Values{
-		"name": {"Orbit New"}, "status": {"active"}, "roadmap_id": {fmt.Sprint(rm.ID)},
+		"name": {"Orbit New Typed"}, "status": {"active"}, "roadmap_id": {fmt.Sprint(rm.ID)},
 	})
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("status %d, want 422", rec.Code)
+	body := rec.Body.String()
+	wantRefusal(t, rec.Code, body)
+	if !strings.Contains(body, "Orbit New Typed") {
+		t.Error("typed name not echoed")
 	}
 	if countProjects(t, database) != 0 {
 		t.Error("refused create wrote a project")
@@ -117,13 +119,40 @@ func TestEditProjectOtherArchivedRoadmapRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := serve(h, http.MethodPost, fmt.Sprintf("/projects/%d/edit", p.ID), url.Values{
-		"name": {"Orbit Edit"}, "status": {"active"}, "roadmap_id": {fmt.Sprint(old.ID)},
+		"name": {"Orbit Edit Typed"}, "status": {"active"}, "roadmap_id": {fmt.Sprint(old.ID)},
 	})
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("status %d, want 422", rec.Code)
+	body := rec.Body.String()
+	wantRefusal(t, rec.Code, body)
+	if !strings.Contains(body, "Orbit Edit Typed") {
+		t.Error("typed name not echoed")
+	}
+	// c4: the roadmap the form never offered is not named. This also reaches
+	// the roadmap reset in refuseEditProject: without it the render would add
+	// the posted archived roadmap as an "(archived)" option.
+	if strings.Contains(body, "Fictional Old Roadmap") {
+		t.Error("refusal names an archived roadmap the form never offered")
+	}
+	if !strings.Contains(body, "Fictional Live Roadmap") {
+		t.Error("form lost the saved roadmap choice")
 	}
 	if _, rid, _ := linkRow(t, h, p.ID); rid != live.ID {
 		t.Fatalf("roadmap_id = %d, want %d", rid, live.ID)
+	}
+}
+
+// The save path now looks the project up before checking links, so a missing
+// id must stay a plain 404 that writes nothing.
+func TestEditMissingProjectPostIs404AndWritesNothing(t *testing.T) {
+	h, database := cycleHandler(t)
+	before := countProjects(t, database)
+	rec := serve(h, http.MethodPost, "/projects/9999/edit", url.Values{
+		"name": {"Orbit Ghost"}, "status": {"active"}, "roadmap_id": {"9999"},
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	if countProjects(t, database) != before {
+		t.Error("404 save wrote a project")
 	}
 }
 
