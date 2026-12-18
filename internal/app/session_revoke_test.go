@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"lifeops-tracker/internal/services"
@@ -37,7 +38,7 @@ func TestStartupRevokesAllSessionsWhenHashChanges(t *testing.T) {
 	}
 	a.Close()
 
-	var logs bytes.Buffer
+	var logs lockedBuf
 	log.SetOutput(&logs)
 	defer log.SetOutput(os.Stderr)
 	b := startWith(t, dbPath, startHashB)
@@ -109,3 +110,17 @@ func TestStartupFailsClosedWhenFingerprintCannotBeStored(t *testing.T) {
 		t.Fatal("startup must fail when the new fingerprint cannot be stored")
 	}
 }
+
+// lockedBuf is a log sink the app's background loops can write while the test reads it. GYST-218: the loops
+// now log (a panic or an "ended" line) from their own goroutines, and a bare bytes.Buffer races under -race.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }

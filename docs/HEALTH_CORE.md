@@ -176,6 +176,28 @@ and the Coach and the Secretary's brief read the same field as aggregates only
 (counts and sums, no names, photos, ids or dates), present only when
 `items > 0`. A test fails when a new reader of `DayIntake` does not carry it.
 
+**Photo meals: what the AI said, and how far the saved meal is from it**
+(GYST-179, GYST-180). `nutrition_meal_items` keeps the AI's own numbers next to
+the saved ones: `ai_est_grams` and `ai_est_kcal`, `ai_est_protein_g`,
+`ai_est_carbs_g`, `ai_est_fat_g`, all REAL, NULL or within the range of the item
+column they mirror (grams and kcal up to 100,000; protein, carbs and fat up to
+10,000). They are NULL for hand-added items and for rows saved before the
+columns existed. `AddCameraMeal` is the only writer; it takes them from the
+estimate the server held for that review, never from a value the browser posts,
+and keeps them as the AI gave them whatever the owner edits afterwards.
+`Repository.AIAccuracyByWeek(from, to)` reads the live items of camera meals that
+have `ai_est_grams`, groups them by the Monday of the meal's `local_date`, and
+returns for grams, kcal, protein, carbs and fat the paired count, the bias (mean
+of saved minus estimate) and the mean absolute error; an average is nil, not 0,
+when no item that week has both numbers. It compares a saved value with the AI
+figure at the AI's own grams, so a grams edit also shows in the nutrient gaps.
+Nothing calls it yet; the tests are its only reader. `POST
+/health/nutrition/photo/confirm` takes an optional `portion` (the whole-meal
+slider: x0.5 to x2 in 5% steps; absent means x1; anything else is a 400). The
+grams it receives are already scaled by the page and the server does not scale
+them again; a portion other than x1 only stops the item's quantity provenance
+from being `ai_estimate`.
+
 **Saved photo foods and the AI mask** (GYST-241, part A of GYST-236). A food the
 owner saved from a photo review is a catalogue row of provider `user` with
 `provider_id` `photo:...`. Its AI numbers are named in `dataset_version`:

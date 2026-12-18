@@ -207,8 +207,8 @@ func BenchmarkGuard256KB(b *testing.B) {
 	}
 }
 
-// Soft target: 256 KB inside two seconds on the CI machine. The measured time
-// goes in the PR body; a slow runner only logs.
+// Hard limit: 256 KB inside ten seconds. The measured time is logged and goes
+// in the PR body; a slower run fails the test (GYST-258 fixed the comment).
 func TestGuard256KBTiming(t *testing.T) {
 	text := bigText(256 << 10)
 	start := time.Now()
@@ -219,6 +219,36 @@ func TestGuard256KBTiming(t *testing.T) {
 	t.Logf("Guard on 256 KB took %v", d)
 	if d > 10*time.Second {
 		t.Errorf("Guard on 256 KB took %v: that is not linear time", d)
+	}
+}
+
+// GYST-258: the 10 s check above is wall time on a shared runner. This one
+// checks growth: 4x the text may cost about 4x the time, 16x would be
+// quadratic. The best of three runs at each size keeps a noisy run from
+// failing it; the limit of 8 sits between linear and quadratic.
+func TestGuardGrowsLinearly(t *testing.T) {
+	best := func(n int) time.Duration {
+		text := bigText(n)
+		min := time.Duration(1<<63 - 1)
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			if secretary.Guard(text) {
+				t.Fatal("benign text hit")
+			}
+			if d := time.Since(start); d < min {
+				min = d
+			}
+		}
+		return min
+	}
+	small, large := best(16<<10), best(64<<10)
+	if small < time.Microsecond {
+		small = time.Microsecond
+	}
+	ratio := float64(large) / float64(small)
+	t.Logf("Guard 16 KB %v, 64 KB %v, ratio %.1f", small, large, ratio)
+	if ratio > 8 {
+		t.Errorf("64 KB took %.1fx as long as 16 KB: that is not linear time", ratio)
 	}
 }
 
