@@ -14,7 +14,9 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // GYST-218: a panic answers 500 with the normal error text and reference, logs the panic's type, code place,
@@ -42,17 +44,28 @@ func panicValue(kind string) {
 	panic(panicMarker)
 }
 
+// syncBuf is a bytes.Buffer the server's goroutine can write while the test reads: the race detector sees no
+// ordering across a network connection, so the test and the handler must not share a bare buffer.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+func (s *syncBuf) Len() int                    { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Len() }
+
 type panicRig struct {
 	srv    *httptest.Server
-	logBuf *bytes.Buffer
-	errBuf *bytes.Buffer // net/http's own ErrorLog: must stay empty
+	logBuf *syncBuf
+	errBuf *syncBuf // net/http's own ErrorLog: must stay empty
 }
 
 // newPanicRig serves handler under RequestLog and PanicGuard the way the app wires them: the guard outside,
 // RequestLog inside for the routes it wraps.
 func newPanicRig(t *testing.T, inner http.Handler, guarded bool) *panicRig {
 	t.Helper()
-	rig := &panicRig{logBuf: &bytes.Buffer{}, errBuf: &bytes.Buffer{}}
+	rig := &panicRig{logBuf: &syncBuf{}, errBuf: &syncBuf{}}
 	logger := slog.New(slog.NewJSONHandler(rig.logBuf, nil))
 	var h http.Handler = http.NewServeMux()
 	mux := http.NewServeMux()
@@ -232,6 +245,10 @@ func TestPanicAfterAnswerStartedClosesConnectionAndLogsOnce(t *testing.T) {
 	body, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 || string(body) != "partial" || readErr == nil {
 		t.Fatalf("status %d body %q readErr %v: want 200, cut body, closed connection", resp.StatusCode, body, readErr)
+	}
+	// The client can see the cut before the server goroutine has finished its log call; wait for the line.
+	for i := 0; i < 200 && rig.logBuf.Len() == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
 	}
 	lines := rig.lines(t)
 	if len(lines) != 1 || lines[0]["aborted"] != true || lines[0]["status"] != float64(200) {
