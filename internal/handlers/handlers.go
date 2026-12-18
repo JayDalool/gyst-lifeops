@@ -1298,16 +1298,6 @@ func (h *Handler) projects(w http.ResponseWriter, r *http.Request, segments []st
 func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		projects, err := h.Service.Repo.ListProjects(false)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-		roadmaps, err := h.Service.Repo.ListRoadmaps(false)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
 		newProject := models.Project{
 			Category:    "other",
 			Color:       "cyan",
@@ -1319,24 +1309,7 @@ func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 		if id, ok := parseID(r.URL.Query().Get("roadmap")); ok {
 			newProject.RoadmapID = id
 		}
-		defRoadmap, err := h.defaultRoadmap(roadmaps)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-		h.render(w, "project_form.html", ProjectFormData{
-			Page:           "projects",
-			Today:          h.Service.TodayString(),
-			Title:          "New Project",
-			Action:         "/projects/new",
-			Project:        newProject,
-			Projects:       projects,
-			Roadmaps:       roadmaps,
-			DefaultRoadmap: defRoadmap,
-			// A prefilled ?roadmap= that is not offered (archived) must not
-			// leave nothing selected, or the browser posts the first option.
-			SelectedRoadmapID: selectedRoadmapID(newProject.RoadmapID, roadmaps, nil, defRoadmap),
-		})
+		h.renderNewProject(w, newProject, nil, http.StatusOK)
 	case http.MethodPost:
 		project, err := projectFromRequest(r)
 		if err != nil {
@@ -1346,6 +1319,20 @@ func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 		if !formDatesOK(w, r, "start_date", "target_date") {
 			return
 		}
+		activeRoadmaps, err := h.Service.Repo.ListRoadmaps(false)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		refused, err := h.checkProjectLinks(&project, nil, activeRoadmaps)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		if len(refused) > 0 {
+			h.renderNewProject(w, project, linksRefusedBanner(refused), http.StatusUnprocessableEntity)
+			return
+		}
 		if err := h.Service.Repo.CreateProject(&project); err != nil {
 			serverError(w, err)
 			return
@@ -1353,6 +1340,91 @@ func (h *Handler) newProject(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("/projects/%d", project.ID), http.StatusSeeOther)
 	default:
 		methodNotAllowed(w)
+	}
+}
+
+// renderNewProject renders the new-project form for GET and for a refused
+// POST alike, so both show the same form (GYST-223).
+func (h *Handler) renderNewProject(w http.ResponseWriter, newProject models.Project, banner *UIBanner, status int) {
+	projects, err := h.Service.Repo.ListProjects(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	roadmaps, err := h.Service.Repo.ListRoadmaps(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	defRoadmap, err := h.defaultRoadmap(roadmaps)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if status != http.StatusOK {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+	}
+	h.render(w, "project_form.html", ProjectFormData{
+		Page:           "projects",
+		Today:          h.Service.TodayString(),
+		Title:          "New Project",
+		Action:         "/projects/new",
+		Project:        newProject,
+		Projects:       projects,
+		Roadmaps:       roadmaps,
+		Error:          banner,
+		DefaultRoadmap: defRoadmap,
+		// A prefilled ?roadmap= that is not offered (archived) must not
+		// leave nothing selected, or the browser posts the first option.
+		SelectedRoadmapID: selectedRoadmapID(newProject.RoadmapID, roadmaps, nil, defRoadmap),
+	})
+}
+
+// checkProjectLinks refuses a roadmap, parent or dependency that would fail
+// the foreign key (a hand-made POST, or a roadmap archived in another tab),
+// so the save answers a clear 422 and not a 500 (GYST-223). Refused fields are
+// reset on project: to the saved value on edit, else to none. saved is nil on
+// create. Archived roadmaps are refused on create; on edit only the project's
+// own roadmap stays accepted. An existing archived parent or dependency still
+// saves, as before. It returns the form labels of the refused fields.
+func (h *Handler) checkProjectLinks(project, saved *models.Project, activeRoadmaps []models.Roadmap) ([]string, error) {
+	var refused []string
+	var savedRoadmap, savedParent, savedDep int64
+	if saved != nil {
+		savedRoadmap, savedParent, savedDep = saved.RoadmapID, saved.ParentProjectID, saved.DependsOnProjectID
+	}
+	if id := project.RoadmapID; id != 0 && !roadmapListed(activeRoadmaps, id) && id != savedRoadmap {
+		refused = append(refused, "Roadmap")
+		project.RoadmapID = savedRoadmap
+	}
+	for _, link := range []struct {
+		label string
+		id    *int64
+		saved int64
+	}{
+		{"Parent project", &project.ParentProjectID, savedParent},
+		{"Depends on", &project.DependsOnProjectID, savedDep},
+	} {
+		if *link.id == 0 {
+			continue
+		}
+		if _, err := h.Service.Repo.ProjectByID(*link.id); errors.Is(err, sql.ErrNoRows) {
+			refused = append(refused, link.label)
+			*link.id = link.saved
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	return refused, nil
+}
+
+// linksRefusedBanner names only the field labels, never an id or a name, so a
+// refusal cannot reveal a project or roadmap the form does not offer.
+func linksRefusedBanner(labels []string) *UIBanner {
+	return &UIBanner{
+		State:   UIState{Kind: "warn", Word: "Not saved"},
+		Message: "A choice on this form is no longer available: " + strings.Join(labels, ", ") + ". Pick again and save.",
 	}
 }
 
@@ -1544,13 +1616,32 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request, id int64) 
 		if !formDatesOK(w, r, "start_date", "target_date") {
 			return
 		}
+		saved, err := h.Service.Repo.ProjectByID(id)
+		if err != nil {
+			notFoundOrError(w, err)
+			return
+		}
+		activeRoadmaps, err := h.Service.Repo.ListRoadmaps(false)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		refused, err := h.checkProjectLinks(&project, &saved, activeRoadmaps)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
 		project.ID = id
+		if len(refused) > 0 {
+			h.refuseEditProject(w, id, project, saved, linksRefusedBanner(refused))
+			return
+		}
 		if err := h.Service.Repo.UpdateProjectContext(r.Context(), &project); err != nil {
 			if errors.Is(err, repository.ErrProjectParentCycle) {
-				h.renderEditProject(w, id, project, &UIBanner{
+				h.refuseEditProject(w, id, project, saved, &UIBanner{
 					State:   UIState{Kind: "warn", Word: "Not saved"},
 					Message: "A project can't sit inside its own sub-project. Choose another parent, or None.",
-				}, http.StatusUnprocessableEntity)
+				})
 				return
 			}
 			serverError(w, err)
@@ -1560,6 +1651,40 @@ func (h *Handler) editProject(w http.ResponseWriter, r *http.Request, id int64) 
 	default:
 		methodNotAllowed(w)
 	}
+}
+
+// refuseEditProject re-renders the edit form with 422. A posted parent,
+// dependency or roadmap that the form never offered (not active, not the saved
+// link) goes back to the saved link first: renderEditProject would otherwise
+// add it as a "(archived)" option and name it (GYST-223).
+func (h *Handler) refuseEditProject(w http.ResponseWriter, id int64, project, saved models.Project, banner *UIBanner) {
+	projects, err := h.Service.Repo.ListProjects(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	roadmaps, err := h.Service.Repo.ListRoadmaps(false)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	offered := func(link, savedLink int64) int64 {
+		if link == 0 || link == savedLink {
+			return link
+		}
+		for _, p := range projects {
+			if p.Project.ID == link {
+				return link
+			}
+		}
+		return savedLink
+	}
+	project.ParentProjectID = offered(project.ParentProjectID, saved.ParentProjectID)
+	project.DependsOnProjectID = offered(project.DependsOnProjectID, saved.DependsOnProjectID)
+	if project.RoadmapID != 0 && project.RoadmapID != saved.RoadmapID && !roadmapListed(roadmaps, project.RoadmapID) {
+		project.RoadmapID = saved.RoadmapID
+	}
+	h.renderEditProject(w, id, project, banner, http.StatusUnprocessableEntity)
 }
 
 // renderEditProject shows the edit form for project (the saved row, or the
