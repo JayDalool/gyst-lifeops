@@ -118,22 +118,22 @@ func New(cfg Config) (*App, error) {
 	pushContext, cancelPush := context.WithCancel(context.Background())
 	// pushContext is cancelled by Close and drives every background loop.
 	var background sync.WaitGroup
-	spawn := func(run func(context.Context)) {
-		background.Add(1)
-		go func() {
-			defer background.Done()
-			run(pushContext)
-		}()
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
 	}
-	spawn(service.RunPushScheduler)
+	spawn := func(name string, run func(context.Context)) {
+		startLoop(pushContext, &background, logger, name, run)
+	}
+	spawn("push", service.RunPushScheduler)
 	// Synchronous, before the loop: it cannot race Close.
 	service.SweepSessionsAtStart()
-	spawn(service.RunSessionSweeper)
+	spawn("sessions", service.RunSessionSweeper)
 	service.PruneAuditAtStart(pushContext)
-	spawn(service.RunAuditPruneLoop)
+	spawn("audit", service.RunAuditPruneLoop)
 	if cfg.HevyAPIKey != "" {
 		service.Training = &services.TrainingSync{Provider: hevy.New(cfg.HevyAPIKey)}
-		spawn(service.RunTrainingSync)
+		spawn("training", service.RunTrainingSync)
 	}
 	webHandler := handlers.New(service, cfg.TemplateDir)
 	webHandler.AllowPublicFeeds = cfg.AllowPublicFeeds
@@ -154,15 +154,11 @@ func New(cfg Config) (*App, error) {
 	// The first look only sets the mark; it runs here, not in the goroutine, so it
 	// cannot race a caller that swaps the service clock right after New (GYST-256).
 	webHandler.Assistant.Prune()
-	spawn(webHandler.Assistant.RunPrune)
+	spawn("assistant-prune", webHandler.Assistant.RunPrune)
 	// The environment wins over Settings (GYST-169): when it names a provider
 	// or holds a provider key, saved settings are ignored and the form is off.
 	webHandler.AIEnvManaged = cfg.HealthAI.EnvManaged()
 	service.AIKeyPath = filepath.Join(filepath.Dir(cfg.DBPath), "ai_settings.key")
-	logger := cfg.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
 	webHandler.Logger = logger
 	webHandler.LogAutomationConfig()
 
@@ -204,8 +200,12 @@ func New(cfg Config) (*App, error) {
 	// favicon are matched above and so stay reachable while signed out.
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
-	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(mux)), cancel: cancelPush, service: service, background: &background}, nil
+	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background}, nil
 }
+
+// panicGuard is the outer panic guard of every route (GYST-218). It is a variable only so the tests can
+// build the same chain without it and compare the bytes of normal answers.
+var panicGuard = handlers.PanicGuard
 
 // HealthAIConfig is the Health Coach part of Config.
 type HealthAIConfig = config.HealthAI

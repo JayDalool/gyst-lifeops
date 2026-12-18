@@ -2,6 +2,7 @@ package secretary
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -136,6 +137,9 @@ func (f *Freshener) inspect(source string) Freshness {
 // the goroutine starts, so a repeated source in one call, or an overlapping
 // call, waits on it instead of starting a second refresh whose stale result
 // could overwrite a good one.
+// errSyncPanicked is the attempt's error when its Sync panicked; the freshness line then says "failed".
+var errSyncPanicked = errors.New("secretary: sync panicked")
+
 type attempt struct {
 	initial Freshness
 	start   time.Time
@@ -190,8 +194,20 @@ func (f *Freshener) EnsureFresh(ctx context.Context, sources ...string) map[stri
 			f.wg.Add(1)
 			go func() {
 				defer f.wg.Done()
+				// GYST-218: deferred so waiters wake on every path, a panic included; before, a panic
+				// here ended the process and left the waiters blocked for the whole budget.
+				defer close(at.done)
+				defer func() {
+					if recover() != nil { // the value is never logged: it can hold request text
+						at.err = errSyncPanicked
+						f.mu.Lock()
+						if f.flight[source] == at {
+							delete(f.flight, source)
+						}
+						f.mu.Unlock()
+					}
+				}()
 				at.err = slot.Sync(context.WithoutCancel(ctx))
-				close(at.done)
 			}()
 		}
 		f.mu.Unlock()

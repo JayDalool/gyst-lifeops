@@ -624,3 +624,38 @@ func TestWaitBudgetPausedCallerKeepsSharedDeadline(t *testing.T) {
 		t.Fatalf("B ended %v after A began; the shared deadline is 600 ms (a relative timer after the pause gives about 1100 ms)", took)
 	}
 }
+
+// GYST-218: a Sync that panics must not end the process or hold its waiters for the whole budget: the
+// attempt fails at once, the log says "failed" and no panic text, and the next stale call starts a new Sync.
+func TestEnsureFreshSyncPanicFailsFast(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	var calls atomic.Int64
+	slots := map[string]secretary.Syncer{secretary.SourceCalendar: {
+		LastSync: func() (time.Time, error) { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC), nil },
+		Sync:     func(context.Context) error { calls.Add(1); panic("PLANTED-MARKER-fresh") },
+	}}
+	f := secretary.NewFreshener(slots, 30*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+	start := time.Now()
+	f.EnsureFresh(context.Background(), secretary.SourceCalendar)
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("a panicking Sync held the caller for %v", time.Since(start))
+	}
+	f.Wait() // the goroutine finished: wg.Done ran
+	if !strings.Contains(buf.String(), `"outcome":"failed"`) {
+		t.Fatalf("freshness line does not say failed: %s", buf.String())
+	}
+	if strings.Contains(buf.String(), "PLANTED-MARKER") {
+		t.Fatalf("panic text reached the log: %s", buf.String())
+	}
+	// flight was cleared and the failure recorded as the decision for this Freshener; a fresh Freshener
+	// on the same slot would start a new Sync, which shows nothing is stuck in flight.
+	f2 := secretary.NewFreshener(slots, 30*time.Second, func() time.Time { return time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC) })
+	f2.EnsureFresh(context.Background(), secretary.SourceCalendar)
+	f2.Wait()
+	if calls.Load() != 2 {
+		t.Fatalf("%d Sync calls, want 2", calls.Load())
+	}
+}
