@@ -204,5 +204,6 @@ func mapCNF(src Source, rec []string, cols map[string]int, a *cnfAmounts, p *par
 	}
 	fast := field(rec, cols["CNF_Food_Group_Code"]) == cnfFastFoodGroup
 	row, reason := food(src, id, field(rec, cols["Food_Description_EN"]), fast, n, p)
+	row.FoodGroup = groupOf("cnf:", field(rec, cols["CNF_Food_Group_Code"]))
 	p.add(row, id, reason)
 }

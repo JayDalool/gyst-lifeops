@@ -125,7 +125,7 @@ var statePage = template.Must(template.New("state").Parse(`<!doctype html>
 <meta name="robots" content="noindex, nofollow">
 <script src="/static/js/theme.js?v=appearance-2"></script>
 <link rel="preload" href="/static/fonts/Geist-Variable.woff2?v=1.3.0" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-1">
+<link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-2">
 <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
 <link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1">
 <link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">
@@ -136,7 +136,7 @@ var statePage = template.Must(template.New("state").Parse(`<!doctype html>
 <main class="gyst-state-main">
 <p class="gyst-state-kicker">{{if .NotFound}}404 · Not found{{else}}Error{{end}}</p>
 <div class="gyst-state-card"><div class="gyst-state8"{{if not .NotFound}} role="alert"{{end}}>
-<span class="gyst-state8-icon"{{if not .NotFound}} data-state="crit"{{end}}><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-{{if .NotFound}}search{{else}}alert{{end}}"/></svg></span>
+<span class="gyst-state8-icon"{{if not .NotFound}} data-state="crit"{{end}}><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-{{if .NotFound}}search{{else}}alert{{end}}"/></svg></span>
 {{if .NotFound}}<h1 class="gyst-state8-title">Page not found</h1>
 <p class="gyst-state8-text">This link points to something that is not here. It may have been deleted or moved to the Archive.</p>
 <div class="gyst-state8-acts"><a class="gyst-state-btn" href="/today">Go to Today</a><a class="gyst-state-btn is-quiet" href="/more">All pages</a><a class="gyst-state-btn is-quiet" href="/archive">Archive</a></div>
@@ -150,10 +150,10 @@ var statePage = template.Must(template.New("state").Parse(`<!doctype html>
 </main>
 <div class="gyst-scope gyst-tabs">
   <nav aria-label="Primary" class="gyst-tabbar">
-    <a href="/today" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-home"/></svg><span>Today</span></a>
-    <a href="/tasks" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-tasks"/></svg><span>Tasks</span></a>
-    <a href="/health" data-sec="health"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-heart"/></svg><span>Health</span></a>
-    <a href="/more"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-6#i-all"/></svg><span>All</span></a>
+    <a href="/today" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-home"/></svg><span>Today</span></a>
+    <a href="/tasks" data-sec="plan"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-tasks"/></svg><span>Tasks</span></a>
+    <a href="/health" data-sec="health"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-heart"/></svg><span>Health</span></a>
+    <a href="/more"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-all"/></svg><span>All</span></a>
   </nav>
 </div>
 </body>

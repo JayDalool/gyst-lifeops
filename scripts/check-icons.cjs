@@ -65,6 +65,14 @@ const IDS = [
   'box',     // GYST-187: Archive
   'out',     // GYST-188: the signed-out banner of the sign-in page (round 7's drawing)
   'eye',     // GYST-188: the show-password button (round 7's drawing)
+  'cup',     // GYST-243: the drink icon of a food row (round 7's drawing)
+  'bowl',    // GYST-243: the "other" icon of a food row (round 7's drawing)
+  'carrot',  // GYST-243: the vegetable icon, GYST's own drawing (13B DD-15 exception, Jay 2026-12-12)
+  'meat',    // GYST-243: the meat icon, own drawing
+  'fish',    // GYST-243: the fish icon, own drawing
+  'milk',    // GYST-243: the dairy icon, own drawing
+  'grain',   // GYST-243: the grain icon, own drawing
+  'sweet',   // GYST-243: the sweet icon, own drawing
 ];
 
 // Round 7's sprite uses only these. Anything else (script, image, use, foreignObject, style, a, ...)
@@ -162,8 +170,8 @@ function main() {
   caught(checkTemplates({ 'ui_icons.html': (files['ui_icons.html'] || '').replace('/static/icons.svg', 'https://example.test/icons.svg') }), /must use href/, 'a sprite on another origin');
   assert.deepEqual(checkTemplates({ ...good, 'x.html': '{{template "vn.icon" "check"}}' }), [], 'self-test: a known icon name was refused');
   caught(checkTemplates({ ...good, 'login.html': '<use href="/static/icons.svg?v=old-1#i-eye"/>' }), /is not the helper's/, 'a stale sprite version on the sign-in page');
-  caught(checkTemplates({ ...good, 'login.html': '<use href="/static/icons.svg?v=r7-6#i-nope"/>' }), /"nope" is not in the sprite/, 'an unknown symbol on the sign-in page');
-  assert.deepEqual(checkTemplates({ ...good, 'login.html': '<use href="/static/icons.svg?v=r7-6#i-eye"/>' }), [], 'self-test: the sign-in page reference was refused');
+  caught(checkTemplates({ ...good, 'login.html': '<use href="/static/icons.svg?v=r7-7#i-nope"/>' }), /"nope" is not in the sprite/, 'an unknown symbol on the sign-in page');
+  assert.deepEqual(checkTemplates({ ...good, 'login.html': '<use href="/static/icons.svg?v=r7-7#i-eye"/>' }), [], 'self-test: the sign-in page reference was refused');
 
   for (const p of problems) console.error('FAIL ' + p);
   if (problems.length) return 1;

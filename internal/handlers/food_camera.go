@@ -14,6 +14,7 @@ import (
 
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -152,6 +153,9 @@ type photoMatch struct {
 	Source string           `json:"source"` // "My foods" or "database"
 	Per100 models.Nutrients `json:"per_100g"`
 	AI     map[string]bool  `json:"ai,omitempty"` // values the AI gave, by name
+	// Picture is set only in the find list (GYST-243, GYST-242 contract item 4):
+	// the review JSON keeps its bytes. food-camera.js clones the tile for Icon.
+	Picture *foodPicture `json:"picture,omitempty"`
 }
 
 type photoReviewItem struct {
@@ -590,15 +594,29 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]photoMatch, 0, photoFoodsResults)
+	var matched []services.FoodChoice
+	var keys []repository.FoodKey
 	for _, f := range found {
-		m, ok := matchOf(f) // only foods a gram row can be scaled from
-		if !ok {
+		if _, ok := matchOf(f); !ok { // only foods a gram row can be scaled from
 			continue
 		}
-		out = append(out, m)
-		if len(out) == photoFoodsResults {
+		matched = append(matched, f)
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+			keys = append(keys, k)
+		}
+		if len(matched) == photoFoodsResults {
 			break
 		}
+	}
+	pics := h.foodPictures(r.Context(), keys)
+	for _, f := range matched {
+		m, _ := matchOf(f)
+		pic := otherPicture()
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+			pic = pics.of(k)
+		}
+		m.Picture = &pic
+		out = append(out, m)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(out)

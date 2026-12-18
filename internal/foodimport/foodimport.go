@@ -29,6 +29,10 @@ import (
 // importer never migrates.
 const RequiredMigration = "20261116120000_nutrition_diary.sql"
 
+// RequiredGroupsMigration holds nutrition_food_groups, where each food's
+// published group is written (GYST-243).
+const RequiredGroupsMigration = "20261212100000_nutrition_food_groups.sql"
+
 // batchSize rows per write transaction keeps each one short under the server's
 // 5 s busy_timeout.
 const batchSize = 500
@@ -86,7 +90,7 @@ var (
 	// ErrWrongShape: the zip does not hold the files or fields this source has.
 	ErrWrongShape = errors.New("file is not the expected dataset")
 	// ErrMigrationMissing: the database lacks the diary migration.
-	ErrMigrationMissing = errors.New("database has not applied " + RequiredMigration)
+	ErrMigrationMissing = errors.New("database has not applied " + RequiredMigration + " and " + RequiredGroupsMigration)
 	// ErrArchiveBrake: the file would archive too much of the family. Nothing is
 	// written, in a dry run or an apply.
 	ErrArchiveBrake = errors.New("refusing: the file holds too little of the dataset already stored")
@@ -163,12 +167,14 @@ func Run(ctx context.Context, repo *repository.Repository, opt Options) (Result,
 		return res, err
 	}
 	res.HashOK = true
-	ok, err := repo.MigrationApplied(ctx, RequiredMigration)
-	if err != nil {
-		return res, err
-	}
-	if !ok {
-		return res, ErrMigrationMissing
+	for _, m := range []string{RequiredMigration, RequiredGroupsMigration} {
+		ok, err := repo.MigrationApplied(ctx, m)
+		if err != nil {
+			return res, err
+		}
+		if !ok {
+			return res, ErrMigrationMissing
+		}
 	}
 
 	p, err := parseData(data, opt.Source)
@@ -282,6 +288,17 @@ func food(src Source, providerID, description string, fastFood bool, n models.Nu
 		Provider: src.Provider, ProviderID: providerID, Name: name, NormalizedName: normalized,
 		Basis: "per_100g", Nutrients: n, DataProvenance: "database", DatasetVersion: src.DatasetVersion,
 	}, ""
+}
+
+// groupOf builds the stored group text: a prefix naming the dataset's own
+// scheme, then the group exactly as published. Nothing is stored for an empty
+// or over-long group (the table allows 120 characters); the food is then "other".
+func groupOf(prefix, group string) string {
+	group = strings.TrimSpace(group)
+	if group == "" || len([]rune(prefix+group)) > 120 {
+		return ""
+	}
+	return prefix + group
 }
 
 // checkRange mirrors the nutrition_foods CHECKs so a row the database would

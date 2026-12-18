@@ -1,3 +1,4 @@
+- [ ] GYST-243 · After deploy: run the 4 food imports again so database foods get icons · docs/DATA_SOURCES.md
 - [ ] GYST-205 · Read accounting note, close ticket on CC · https://github.com/JayDalool/gyst-lifeops/blob/master/docs/ACCOUNTING_SOURCE.md
 - [ ] GYST-256 · Confirm data-processing policies, then turn Secretary on in Settings · https://github.com/JayDalool/gyst-lifeops/issues/349
 - [ ] GYST-199 · Anthropic Console: set the monthly spend limit before ship · https://platform.claude.com/settings/spend-limits
