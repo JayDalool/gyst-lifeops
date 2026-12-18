@@ -92,6 +92,10 @@ var detectors = []detector{
 type prepared struct {
 	mapped, flat string
 	hasDigit     bool
+	// flatASCII and flatLower come from flat itself, the exact string every
+	// findKW regexp runs on (GYST-258); flatLower is set only when flatASCII.
+	flatASCII    bool
+	flatLower    string
 	stripped     string
 	strippedDone bool
 }
@@ -110,7 +114,21 @@ func prepare(text string) (*prepared, bool) {
 	}
 	mapped := foldRunes(text)
 	flat, _ := Clean(mapped, noCap)
-	return &prepared{mapped: mapped, flat: flat, hasDigit: strings.ContainsAny(flat, "0123456789")}, true
+	p := &prepared{mapped: mapped, flat: flat, hasDigit: strings.ContainsAny(flat, "0123456789")}
+	p.flatASCII = isASCII(flat)
+	if p.flatASCII {
+		p.flatLower = strings.ToLower(flat) // ASCII only: same length, same offsets
+	}
+	return p, true
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func foldRunes(s string) string {
@@ -151,16 +169,49 @@ type span struct{ s, e int }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 
-// kwRegexp compiles keyword alternatives (regexp fragments) for findKW.
-func kwRegexp(alts string) *regexp.Regexp { return regexp.MustCompile(`(?i)(?:` + alts + `)`) }
+// kwSet is a keyword regexp with the lowercase ASCII anchors that gate it
+// (GYST-258). The (?i) keyword regexps have no literal prefix, so Go scans
+// every byte, which under -race pushed TestGuard256KBTiming past its limit.
+// Every ASCII string the regexp can match contains at least one anchor, so
+// on ASCII text with none of them the regexp cannot match and is skipped.
+// A nil or empty anchor list always runs the regexp. A test walks each
+// regexp with regexp/syntax to prove the lists cover it.
+type kwSet struct {
+	re      *regexp.Regexp
+	anchors []string
+}
+
+// newKW compiles keyword alternatives (regexp fragments) with their anchors.
+func newKW(alts string, anchors ...string) *kwSet {
+	return &kwSet{re: regexp.MustCompile(`(?i)(?:` + alts + `)`), anchors: anchors}
+}
+
+// mayMatch is false only when the regexp provably cannot match p.flat. Text
+// with any non-ASCII byte always runs it: (?i) also folds U+212A (Kelvin) to k
+// and U+017F (long s) to s, which a lowercase ASCII search would miss.
+func (k *kwSet) mayMatch(p *prepared) bool {
+	if !p.flatASCII || len(k.anchors) == 0 {
+		return true
+	}
+	for _, a := range k.anchors {
+		if strings.Contains(p.flatLower, a) {
+			return true
+		}
+	}
+	return false
+}
 
 // findKW finds whole-word keyword matches: a match that starts or ends with a
 // letter or digit must not touch another letter or digit, so PIN misses
 // "spinning", SIN misses "business", OTP misses "hotpot" and PHIN misses
 // "dolphin", while an accented letter next to it is a letter like any other.
-func findKW(re *regexp.Regexp, text string) []span {
+func findKW(k *kwSet, p *prepared) []span {
+	if !k.mayMatch(p) {
+		return nil
+	}
+	text := p.flat
 	var out []span
-	for _, m := range re.FindAllStringIndex(text, -1) {
+	for _, m := range k.re.FindAllStringIndex(text, -1) {
 		s, e := m[0], m[1]
 		if s == e {
 			continue
@@ -236,7 +287,7 @@ func near(text string, kws, toks []span, max int, afterOnly bool) bool {
 
 var (
 	licenceGroups = regexp.MustCompile(`[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){3,5}`)
-	licenceKW     = kwRegexp(`licen[cs]e key|product key|serial number|activation code|registration key`)
+	licenceKW     = newKW(`licen[cs]e key|product key|serial number|activation code|registration key`, "licence key", "license key", "product key", "serial number", "activation code", "registration key")
 	keyTokenRe    = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9]`)
 )
 
@@ -255,7 +306,7 @@ func licenceKeyHit(p *prepared) bool {
 			return true
 		}
 	}
-	kws := findKW(licenceKW, p.flat)
+	kws := findKW(licenceKW, p)
 	if len(kws) == 0 {
 		return false
 	}
@@ -362,12 +413,12 @@ func privateKeyHit(p *prepared) bool { return pemRe.MatchString(p.flat) }
 // ---- password ---------------------------------------------------------------
 
 var (
-	passwordKW = kwRegexp(`password is|password:|pwd:|passcode is|passcode:|pin is|pin:|mot de passe ?:`)
+	passwordKW = newKW(`password is|password:|pwd:|passcode is|passcode:|pin is|pin:|mot de passe ?:`, "password", "pwd:", "passcode", "pin is", "pin:", "mot de passe")
 	valueAfter = regexp.MustCompile(`^ ?[^\s"]{4,}`)
 )
 
 func passwordHit(p *prepared) bool {
-	for _, k := range findKW(passwordKW, p.flat) {
+	for _, k := range findKW(passwordKW, p) {
 		if valueAfter.MatchString(p.flat[k.e:]) {
 			return true
 		}
@@ -377,10 +428,10 @@ func passwordHit(p *prepared) bool {
 
 // ---- otp --------------------------------------------------------------------
 
-var otpKW = kwRegexp(`verification code|security code|one[- ]time|otp|2fa|two[- ]factor|sign[- ]in code|log[- ]?in code|authentication code|code de v[ée]rification`)
+var otpKW = newKW(`verification code|security code|one[- ]time|otp|2fa|two[- ]factor|sign[- ]in code|log[- ]?in code|authentication code|code de v[ée]rification`, "code", "time", "otp", "2fa", "factor")
 
 func otpHit(p *prepared) bool {
-	kws := findKW(otpKW, p.flat)
+	kws := findKW(otpKW, p)
 	if len(kws) == 0 {
 		return false
 	}
@@ -390,13 +441,13 @@ func otpHit(p *prepared) bool {
 // ---- recovery_code ------------------------------------------------------------
 
 var (
-	recoveryKW   = kwRegexp(`recovery codes?|backup codes?|recovery keys?|recovery phrases?|seed phrases?`)
+	recoveryKW   = newKW(`recovery codes?|backup codes?|recovery keys?|recovery phrases?|seed phrases?`, "recovery code", "backup code", "recovery key", "recovery phrase", "seed phrase")
 	recoveryLine = regexp.MustCompile(`^[A-Za-z0-9-]{8,12}$`)
 	lineBreaks   = strings.NewReplacer(`\r\n`, "\n", `\n`, "\n", `\r`, "\n")
 )
 
 func recoveryCodeHit(p *prepared) bool {
-	if len(findKW(recoveryKW, p.flat)) > 0 {
+	if len(findKW(recoveryKW, p)) > 0 {
 		return true
 	}
 	// Five lines in a row that each hold one 8-12 character code. A JSON row
@@ -481,7 +532,7 @@ func cardHit(p *prepared) bool {
 // ---- bank -------------------------------------------------------------------
 
 var (
-	bankKW    = kwRegexp(`bank|transit|institution|routing|iban|swift|direct deposit|void cheque|num[ée]ro de compte`)
+	bankKW    = newKW(`bank|transit|institution|routing|iban|swift|direct deposit|void cheque|num[ée]ro de compte`, "bank", "transit", "institution", "routing", "iban", "swift", "deposit", "cheque", "compte")
 	transitRe = regexp.MustCompile(`[0-9]{5}-[0-9]{3}`)
 	ibanRe    = regexp.MustCompile(`[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}`)
 )
@@ -535,15 +586,15 @@ func bankHit(p *prepared) bool {
 	if ibanOK(p.flat) {
 		return true
 	}
-	kws := findKW(bankKW, p.flat)
+	kws := findKW(bankKW, p)
 	return len(kws) > 0 && near(p.flat, kws, digitRuns(p.flat, 7, 17), 80, false)
 }
 
 // ---- sin ----------------------------------------------------------------------
 
 var (
-	sinKW    = kwRegexp(`sin|social insurance|nas|assurance sociale`)
-	ssnKW    = kwRegexp(`ssn|social security`)
+	sinKW    = newKW(`sin|social insurance|nas|assurance sociale`, "sin", "social insurance", "nas", "assurance sociale")
+	ssnKW    = newKW(`ssn|social security`, "ssn", "social security")
 	sinSepRe = regexp.MustCompile(`[0-9]{3}[- ][0-9]{3}[- ][0-9]{3}`)
 	ssnRe    = regexp.MustCompile(`[0-9]{3}-[0-9]{2}-[0-9]{4}`)
 )
@@ -557,13 +608,13 @@ func sinHit(p *prepared) bool {
 			}
 		}
 	}
-	if kws := findKW(sinKW, p.flat); len(kws) > 0 {
+	if kws := findKW(sinKW, p); len(kws) > 0 {
 		toks := spansOf(p.flat, digitRun, func(s string) bool { return len(s) == 9 && luhnValid(s) })
 		if near(p.flat, kws, toks, 40, false) {
 			return true
 		}
 	}
-	if kws := findKW(ssnKW, p.flat); len(kws) > 0 {
+	if kws := findKW(ssnKW, p); len(kws) > 0 {
 		var toks []span
 		for _, m := range ssnRe.FindAllStringIndex(p.flat, -1) {
 			if notInDigits(p.flat, m[0], m[1]) {
@@ -578,13 +629,13 @@ func sinHit(p *prepared) bool {
 // ---- drivers_licence ----------------------------------------------------------
 
 var (
-	driversKW  = kwRegexp(`driver'?s? licen[cs]e|licen[cs]e number|dl#|permis de conduire`)
+	driversKW  = newKW(`driver'?s? licen[cs]e|licen[cs]e number|dl#|permis de conduire`, "driver", "licence number", "license number", "dl#", "permis de conduire")
 	idTokenRe  = regexp.MustCompile(`[A-Za-z0-9-]+`)
 	digitTokRe = regexp.MustCompile(`[A-Za-z0-9-]*[0-9][A-Za-z0-9-]*`)
 )
 
 func driversLicenceHit(p *prepared) bool {
-	kws := findKW(driversKW, p.flat)
+	kws := findKW(driversKW, p)
 	if len(kws) == 0 {
 		return false
 	}
@@ -595,14 +646,14 @@ func driversLicenceHit(p *prepared) bool {
 // ---- passport and health card (c7) ------------------------------------------------
 
 var (
-	passportKW   = kwRegexp(`passport`)
-	healthCardKW = kwRegexp(`health[- ]?card|phin`)
+	passportKW   = newKW(`passport`, "passport")
+	healthCardKW = newKW(`health[- ]?card|phin`, "health", "phin")
 )
 
 // keywordNearDigitToken is the c7 rule: the keyword counts only with a token
 // that holds a digit at most 40 characters away.
-func keywordNearDigitToken(p *prepared, re *regexp.Regexp) bool {
-	kws := findKW(re, p.flat)
+func keywordNearDigitToken(p *prepared, k *kwSet) bool {
+	kws := findKW(k, p)
 	return len(kws) > 0 && near(p.flat, kws, spansOf(p.flat, digitTokRe, nil), 40, false)
 }
 
