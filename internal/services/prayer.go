@@ -168,8 +168,16 @@ func (s *Service) PrayerTimes(date time.Time) (models.PrayerSchedule, error) {
 	}
 	location := s.Location()
 	localDate := date.In(location)
-	day := time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 12, 0, 0, 0, location)
-	jd := julianDay(localDate.Year(), localDate.Month(), localDate.Day())
+	return prayerSchedule(config, location, localDate.Year(), localDate.Month(), localDate.Day()), nil
+}
+
+// prayerSchedule is the pure calculation behind PrayerTimes (GYST-210): the
+// push scheduler's golden test runs it over a whole year without a database.
+func prayerSchedule(config models.PrayerConfig, location *time.Location, year int, month time.Month, dayOfMonth int) models.PrayerSchedule {
+	day := time.Date(year, month, dayOfMonth, 12, 0, 0, 0, location)
+	// A day past the month's end (tomorrow's Fajr) is normalised here, once.
+	year, month, dayOfMonth = day.Year(), day.Month(), day.Day()
+	jd := julianDay(year, month, dayOfMonth)
 	declination, equation := solarCoordinates(jd + 0.5)
 	noon := 720 - 4*config.Longitude - equation
 
@@ -188,30 +196,89 @@ func (s *Service) PrayerTimes(date time.Time) (models.PrayerSchedule, error) {
 	}
 
 	minutes := []float64{fajr, noon, asr, sunset, isha}
+	date := day.Format("2006-01-02")
 	times := make([]models.PrayerTime, 0, len(prayerNames))
 	for i, name := range prayerNames {
 		at := timeFromUTCMinutes(day, minutes[i]+float64(config.Adjustments[name]), location)
-		times = append(times, models.PrayerTime{Name: titlePrayer(name), Time: at.Format("3:04 PM"), At: at})
+		// Each time is UTC midnight plus minutes, so a summer Isha can land on
+		// the next local day (GYST-210). It stays on this schedule's date. Only
+		// a later day is "after midnight": a time pulled before the schedule's
+		// midnight (Fajr -120) must not wear that label.
+		times = append(times, models.PrayerTime{Name: titlePrayer(name), Time: at.Format("3:04 PM"), At: at, NextDay: at.Format("2006-01-02") > date})
 	}
-	return models.PrayerSchedule{Date: day.Format("2006-01-02"), Location: "Winnipeg", Times: times}, nil
+	return models.PrayerSchedule{Date: date, Location: "Winnipeg", Times: times}
 }
 
-// NextPrayer returns the next prayer strictly after now. After Isha it rolls to
-// tomorrow's Fajr in the configured timezone.
+// yesterdayOf is the calendar day before the local date of now. It is built
+// from the date, not by subtracting 24 hours, so a DST-change day still names
+// the right day (GYST-210).
+func yesterdayOf(now time.Time, location *time.Location) (int, time.Month, int) {
+	local := now.In(location)
+	y := time.Date(local.Year(), local.Month(), local.Day()-1, 12, 0, 0, 0, location)
+	return y.Year(), y.Month(), y.Day()
+}
+
+// IshaCarry is yesterday's Isha when it falls after local midnight, on today's
+// date, and the window it still belongs to the evening has not closed: now is
+// before today's Dhuhr (GYST-210). It is the one place Today, the tick guard
+// and the daily mission agree on which night an Isha row is for.
+type IshaCarry struct {
+	Date string // yesterday's schedule date, the day the Isha belongs to
+	Isha models.PrayerTime
+}
+
+func (s *Service) IshaCarry(now time.Time) (IshaCarry, bool, error) {
+	config, err := s.PrayerConfig()
+	if err != nil {
+		return IshaCarry{}, false, err
+	}
+	carry, ok := ishaCarry(config, s.Location(), now)
+	return carry, ok, nil
+}
+
+func ishaCarry(config models.PrayerConfig, location *time.Location, now time.Time) (IshaCarry, bool) {
+	local := now.In(location)
+	y, m, d := yesterdayOf(now, location)
+	yesterday := prayerSchedule(config, location, y, m, d)
+	isha := yesterday.Times[len(yesterday.Times)-1]
+	if !isha.NextDay {
+		return IshaCarry{}, false
+	}
+	today := prayerSchedule(config, location, local.Year(), local.Month(), local.Day())
+	if !local.Before(today.Times[1].At) {
+		return IshaCarry{}, false
+	}
+	return IshaCarry{Date: yesterday.Date, Isha: isha}, true
+}
+
+// NextPrayer returns the next prayer strictly after now: the earliest future
+// time of yesterday's and today's schedules, so an Isha after midnight is next
+// until it passes (GYST-210). After the last one it rolls to tomorrow's Fajr in
+// the configured timezone.
 func (s *Service) NextPrayer(now time.Time) (models.NextPrayer, error) {
-	schedule, err := s.PrayerTimes(now)
+	config, err := s.PrayerConfig()
 	if err != nil {
 		return models.NextPrayer{}, err
 	}
-	for _, prayer := range schedule.Times {
-		if prayer.At.After(now) {
-			return models.NextPrayer{Prayer: prayer, Remaining: prayer.At.Sub(now)}, nil
+	location := s.Location()
+	local := now.In(location)
+	y, m, d := yesterdayOf(now, location)
+	var best *models.PrayerTime
+	for _, schedule := range []models.PrayerSchedule{
+		prayerSchedule(config, location, y, m, d),
+		prayerSchedule(config, location, local.Year(), local.Month(), local.Day()),
+	} {
+		for i := range schedule.Times {
+			prayer := schedule.Times[i]
+			if prayer.At.After(now) && (best == nil || prayer.At.Before(best.At)) {
+				best = &prayer
+			}
 		}
 	}
-	tomorrow, err := s.PrayerTimes(now.AddDate(0, 0, 1))
-	if err != nil {
-		return models.NextPrayer{}, err
+	if best != nil {
+		return models.NextPrayer{Prayer: *best, Remaining: best.At.Sub(now)}, nil
 	}
+	tomorrow := prayerSchedule(config, location, local.Year(), local.Month(), local.Day()+1)
 	prayer := tomorrow.Times[0]
 	return models.NextPrayer{Prayer: prayer, Remaining: prayer.At.Sub(now), Tomorrow: true}, nil
 }

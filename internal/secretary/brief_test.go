@@ -651,3 +651,15 @@ func TestDayBriefHidesSensitiveTitles(t *testing.T) {
 		})
 	}
 }
+
+// GYST-210 c2: the brief's next prayer agrees with get_prayer_times.
+func TestDayBriefNextPrayerIshaAfterMidnight(t *testing.T) {
+	e := secretarytest.New(t)
+	e.SetNow(time.Date(2026, 6, 22, 0, 5, 0, 0, e.Svc.Location()))
+	cat := briefCatalogue(t, e, secretarytest.FakeHealth{}, secretarytest.FakeCalendar{N: 0, SyncedAt: e.Svc.Now()})
+	_, m := build(t, cat, "today")
+	n := m["prayer"].(map[string]any)["next"].(map[string]any)
+	if n["name"] != "Isha" || n["time"] != "00:20" || n["date"] != "2026-06-22" {
+		t.Fatalf("brief next at 00:05: %v", n)
+	}
+}

@@ -1,4 +1,6 @@
-- [ ] GYST-214 · Prayer save: no console error; scroll kept; note cache name lifeops-shell-v102-chart-labels-form-shadow, 19:00 boundary, page open past midnight · https://github.com/JayDalool/gyst-lifeops/issues/3
+- [ ] GYST-214 · Prayer save: no console error; scroll kept; note cache name lifeops-shell-v107-chart-labels-form-shadow-device-alerts, 19:00 boundary, page open past midnight · https://github.com/JayDalool/gyst-lifeops/issues/3
+- [ ] GYST-210 · Today near midnight in June: Isha next, "after midnight" label, tick lands on last evening
+- [ ] GYST-185 · iPhone PWA: Alerts Off, other device still alerts
 - [ ] GYST-233 · Chart x labels never touch, last kept: Analytics, Monthly, Goal history; 320 and 390
 - [ ] GYST-243 · Food rows show a category icon: search, diary, My foods, camera find; light and dark
 - [ ] GYST-184 · Settings Data card: last backup time, result, Late, 390 and 1280 wide
