@@ -44,6 +44,10 @@ type Service struct {
 	// calendarAfterReads is a test seam run after the calendar's project data
 	// reads and before the privacy lookup. Nil in production.
 	calendarAfterReads func()
+
+	// pushScheduleFor is a test seam for the push scheduler's schedule reads
+	// (GYST-210 t12). Nil in production: PrayerTimes.
+	pushScheduleFor func(time.Time) (models.PrayerSchedule, error)
 }
 
 type DailyStat struct {
@@ -306,6 +310,35 @@ func (s *Service) DailyMission() (models.DailyMissionData, error) {
 		return models.DailyMissionData{}, err
 	}
 	return buildDailyMission(today, trackerItems, logs), nil
+}
+
+// TodayMission is DailyMission for the Today page: between midnight and Dhuhr
+// the Isha row is last evening's (GYST-210 c6). Only that row's date and
+// status change; the scores stay the calendar-day values every other reader
+// of DailyMission sees (tech-review pin), so the page and the tick's JSON agree.
+func (s *Service) TodayMission() (models.DailyMissionData, error) {
+	mission, err := s.DailyMission()
+	if err != nil {
+		return mission, err
+	}
+	carry, ok, err := s.IshaCarry(s.Now())
+	if err != nil || !ok {
+		return mission, err
+	}
+	logs, err := s.Repo.TrackerLogsBetween(carry.Date, carry.Date)
+	if err != nil {
+		return mission, err
+	}
+	byDate := trackerStatusMap(logs)
+	items := append([]models.TrackerStatusView(nil), mission.PrayerItems...)
+	for i, view := range items {
+		if view.Item.Key == "prayer_isha" {
+			items[i].Date = carry.Date
+			items[i].Status = trackerStatus(view.Item, carry.Date, byDate)
+		}
+	}
+	mission.PrayerItems = items
+	return mission, nil
 }
 
 func (s *Service) BodyRhythmChart() (models.ChartData, error) {

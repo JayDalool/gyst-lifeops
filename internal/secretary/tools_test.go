@@ -947,3 +947,25 @@ func TestPassportReminderRowHidden(t *testing.T) {
 		t.Errorf("the reminder row must be hidden and nothing else: %s", out)
 	}
 }
+
+// GYST-210 c2: between midnight and a summer Isha, the Secretary's next prayer
+// is Isha on that date, not the following Fajr; a time after midnight says so.
+func TestGetPrayerTimesIshaAfterMidnight(t *testing.T) {
+	e := secretarytest.New(t)
+	e.SetNow(time.Date(2026, 6, 22, 0, 5, 0, 0, e.Svc.Location()))
+	m := run(t, catalogue(t, e), "get_prayer_times", `{"date":"today"}`)
+	n := m["next"].(map[string]any)
+	if n["name"] != "Isha" || n["time"] != "00:20" || n["date"] != "2026-06-22" {
+		t.Fatalf("next at 00:05: %v", n)
+	}
+	// A day's own Isha past midnight reads 00:xx; next_day says it is not
+	// early that day.
+	m = run(t, catalogue(t, e), "get_prayer_times", `{"date":"2026-06-23"}`)
+	isha := m["times"].([]any)[4].(map[string]any)
+	if isha["name"] != "Isha" || !strings.HasPrefix(isha["time"].(string), "00:") || isha["next_day"] != true {
+		t.Fatalf("Isha entry: %v", isha)
+	}
+	if fajr := m["times"].([]any)[0].(map[string]any); fajr["next_day"] != nil {
+		t.Fatalf("Fajr flagged next_day: %v", fajr)
+	}
+}

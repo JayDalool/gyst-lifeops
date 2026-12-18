@@ -11,6 +11,7 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"lifeops-tracker/internal/config"
+	"lifeops-tracker/internal/models"
 )
 
 // PushConfig is the VAPID trio, injected at construction (s.Push).
@@ -36,16 +37,54 @@ func (s *Service) RunPushScheduler(ctx context.Context) {
 	}
 }
 
-func (s *Service) sendDuePrayerPushes(ctx context.Context, config PushConfig, now time.Time) {
-	schedule, err := s.PrayerTimes(now)
-	if err != nil {
-		return
-	}
-	for _, prayer := range schedule.Times {
-		if now.Before(prayer.At) || now.Sub(prayer.At) >= 2*time.Minute {
-			continue
+// duePrayer names a prayer whose push window is open, under the date of the
+// schedule it belongs to: that date is the claim key and the tag, so a summer
+// Isha after midnight stays claimed under the evening it belongs to.
+type duePrayer struct{ Date, Name string }
+
+// duePrayers is the pure window test over yesterday's and today's schedules
+// (GYST-210): a time is due from its moment for two minutes. An earlier
+// schedule is only ever due for its Isha when that crossed midnight (the plan's
+// pin): any other prayer, even an adjusted Maghrib past midnight, keeps the
+// delivery it had before, and a 23:59 Isha keeps its two-minute window (the
+// year golden pins this).
+func duePrayers(now time.Time, schedules ...models.PrayerSchedule) []duePrayer {
+	var due []duePrayer
+	for _, schedule := range schedules {
+		for _, prayer := range schedule.Times {
+			if now.Before(prayer.At) || now.Sub(prayer.At) >= 2*time.Minute {
+				continue
+			}
+			if schedule.Date != now.In(prayer.At.Location()).Format("2006-01-02") && !(prayer.NextDay && prayer.Name == "Isha") {
+				continue
+			}
+			due = append(due, duePrayer{Date: schedule.Date, Name: prayer.Name})
 		}
-		s.sendPrayerPush(ctx, config, schedule.Date, prayer.Name)
+	}
+	return due
+}
+
+func (s *Service) sendDuePrayerPushes(ctx context.Context, config PushConfig, now time.Time) {
+	scheduleFor := s.pushScheduleFor
+	if scheduleFor == nil {
+		scheduleFor = s.PrayerTimes
+	}
+	var schedules []models.PrayerSchedule
+	// Yesterday first so a failure of either schedule leaves the other's
+	// pushes going; the log line carries no date, time or endpoint.
+	y, m, d := yesterdayOf(now, s.Location())
+	if schedule, err := scheduleFor(time.Date(y, m, d, 12, 0, 0, 0, s.Location())); err != nil {
+		slog.Warn("prayer push schedule unavailable", "event", "push.schedule_failed", "which", "previous day")
+	} else {
+		schedules = append(schedules, schedule)
+	}
+	if schedule, err := scheduleFor(now); err != nil {
+		slog.Warn("prayer push schedule unavailable", "event", "push.schedule_failed", "which", "today")
+	} else {
+		schedules = append(schedules, schedule)
+	}
+	for _, prayer := range duePrayers(now, schedules...) {
+		s.sendPrayerPush(ctx, config, prayer.Date, prayer.Name)
 	}
 }
 
