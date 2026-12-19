@@ -49,6 +49,13 @@ const (
 	AuditActionNutritionFoodUpdate  = "nutrition.food.update"
 	AuditActionNutritionFoodArchive = "nutrition.food.archive"
 
+	// Integration credential store (GYST-201). Detail is a fixed word, never an
+	// id, scope or value; the target is "credential:<integration>".
+	AuditActionCredentialCreated = "credential.created"
+	AuditActionCredentialRotated = "credential.rotated"
+	AuditActionCredentialRevoked = "credential.revoked"
+	AuditActionCredentialDenied  = "credential.denied"
+
 	AuditActorHuman   = "human"
 	AuditActorMachine = "machine"
 	AuditActorSystem  = "system"
@@ -82,6 +89,8 @@ var auditActions = map[string]bool{
 	AuditActionNutritionFoodUpdate: true, AuditActionNutritionFoodArchive: true,
 	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true, AuditActionAIUsageCorrect: true,
 	AuditActionSecretaryOn: true, AuditActionSecretaryOff: true,
+	AuditActionCredentialCreated: true, AuditActionCredentialRotated: true,
+	AuditActionCredentialRevoked: true, AuditActionCredentialDenied: true,
 }
 
 var (

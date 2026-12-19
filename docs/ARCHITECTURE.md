@@ -705,3 +705,39 @@ resolves the Coach provider on each request: the environment (`Handler.Coach`,
 Save and remove go through `POST /settings/ai` with the password re-entered,
 the same-origin guard, a 16 KB body cap and the sign-in throttle. Details and
 the restore steps are in `docs/HEALTH_COACH.md`.
+
+## Credential store (GYST-201 K1)
+
+Tokens GYST stores for integrations (OAuth refresh tokens, OAuth client
+secrets, later the AI key) live in `integration_credentials`, with one
+`integration_gates` row per integration (state `on` or `revoked`, an epoch that
+only goes up by one). Rows are never deleted. Server tokens that stay in the
+environment (Hevy, GitHub, Jira, Slack, push) have no kind and can't be rows.
+
+- **One key file per credential:** `data/credentials/<integration>.<key_id>.key`,
+  32 random bytes, 0600, `O_EXCL`, the file and then the folder fsynced before
+  the row commits. The folder is 0700, ours, not a link. The key is never in
+  the database, a backup, the image, the environment or the repo, so a backup
+  holds ciphertext without a key. Missing, short, loose, linked or wrong key, a
+  changed blob or row, a loose folder: fail closed ("Connect again"); a key is
+  never made for a row that exists.
+- **Sealing:** AES-256-GCM (`internal/sealbox`, stdlib only), random 12-byte
+  nonce per seal, associated data = length-prefixed `gyst:credential:v1`, uid,
+  integration, kind, account, scope profile, key id, then the generation. A
+  `sealbox.Secret` prints `[redacted]` through fmt, JSON, slog and errors;
+  only `sealbox` and `services/credentials.go` may call `Reveal` (a guard test).
+- **Revoke is final** because deleting the key file is final: the gate
+  statement clears every ciphertext of the integration in SQL (trigger), and
+  every key file named for that integration is then deleted by name
+  (`RemoveKeyFilesOf`). A later restore of an older database brings back
+  ciphertext with no key. Not covered: a copy of the whole data folder taken
+  earlier, and disk remnants. Only the provider's own revoke ends those.
+- **Refresh** commits generation +1 under the same key before the new access
+  token is used; zero rows updated (a revoke or another writer won) drops it.
+  **Rotation** re-seals under a new key file, then deletes the old one; run it
+  with the server stopped.
+- **Not built in K1:** the gate check at every request, the marker files that
+  keep an environment-held integration revoked after a restore, the scoped
+  transport, the revoke service and the Settings page (K2, K3), the AI key move
+  (K5). Nothing calls the store yet. The AI key keeps its own file
+  (`ai_settings.key`) and now shares the file rules of `internal/sealbox`.
