@@ -86,9 +86,14 @@ N1, N5 and S28 are superseded; S14 and S4 are superseded in part. They stay coun
   replaced "client IDs and secrets come from the environment file"; see
   [ADR 0017](../../adr/0017-integrations-foundation.md).)
 - Each account's **refresh token**, or its IMAP app password, is encrypted in
-  the main database (AES-256-GCM, the same pattern as the AI key, with the
-  data key in a `0600` file beside the database). Refresh tokens are never
-  kept in environment variables or the repository.
+  the main database (AES-256-GCM, the same pattern as the AI key), each under
+  its own 32-byte key file in `data/credentials/` (`0600`, folder `0700`,
+  never in the database, a backup or the environment), so deleting that one
+  file on revoke means a restored older backup cannot open it again. Refresh
+  tokens are never kept in environment variables or the repository.
+  (Amended 2026-12-19: the key layout is GYST-201's accepted credential store,
+  which replaced one shared data key file beside the database; see
+  [ADR 0017](../../adr/0017-integrations-foundation.md).)
 - Access tokens stay in memory. Connecting, reconnecting and removing an
   account need the GYST password again.
 
