@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"database/sql"
 	"errors"
 	"go/ast"
@@ -178,7 +180,8 @@ func TestInboxStoresOnlyAHash(t *testing.T) {
 	}
 	var h string
 	env.DB.QueryRow(`SELECT event_hash FROM job_webhook_events`).Scan(&h)
-	if len(h) != 64 || h != WebhookEventHash("probe_src", marker) {
+	sum := sha256.Sum256([]byte("probe_src\x00" + marker))
+	if len(h) != 64 || h != hex.EncodeToString(sum[:]) {
 		t.Fatalf("hash %q", h)
 	}
 }
