@@ -1,3 +1,4 @@
+- [ ] GYST-200 · Settings > Data > Background jobs; open the list; 390 and 1280, light and dark
 - [ ] GYST-210 · Today near midnight in June: Isha next, "after midnight" label, tick lands on last evening
 - [ ] GYST-185 · iPhone PWA: Alerts Off, other device still alerts
 - [ ] GYST-233 · Chart x labels never touch, last kept: Analytics, Monthly, Goal history; 320 and 390
