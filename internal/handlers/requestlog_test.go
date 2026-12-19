@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -34,7 +35,13 @@ type logRig struct {
 func newLogRig(t *testing.T) *logRig {
 	t.Helper()
 	database := migratedTestDB(t)
-	h := New(services.New(repository.New(database)), "../../web/templates")
+	svc := services.New(repository.New(database))
+	// GYST-264: the layout stamps a minute-granular "loaded at" time on every
+	// page, so two back-to-back GETs differed whenever the minute rolled over
+	// between them. Freeze the clock at the instant the rig is built.
+	frozen := svc.Clock.Now()
+	svc.Clock.Now = func() time.Time { return frozen }
+	h := New(svc, "../../web/templates")
 	hash, err := bcrypt.GenerateFromPassword([]byte(testPassword), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)

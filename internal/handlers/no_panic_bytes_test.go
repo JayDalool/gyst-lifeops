@@ -58,6 +58,24 @@ func answerBytes(w *httptest.ResponseRecorder) string {
 	return b.String()
 }
 
+// firstDiffLine returns the first pair of lines that differ, in full.
+func firstDiffLine(a, b string) (string, string) {
+	al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+	for i := 0; i < len(al) || i < len(bl); i++ {
+		var x, y string
+		if i < len(al) {
+			x = al[i]
+		}
+		if i < len(bl) {
+			y = bl[i]
+		}
+		if x != y {
+			return x, y
+		}
+	}
+	return "", ""
+}
+
 func TestRequestLogPanicDeferChangesNoNormalAnswer(t *testing.T) {
 	rig := newLogRig(t)
 	cookie := rig.signIn(t)
@@ -74,7 +92,9 @@ func TestRequestLogPanicDeferChangesNoNormalAnswer(t *testing.T) {
 				return answerBytes(w)
 			}
 			if want, got := get(oldH), get(rig.server); want != got {
-				t.Errorf("GET %s (%s) differs:\n--- before\n%.300s\n--- after\n%.300s", p, accept, want, got)
+				// GYST-264: name the differing line in full, not the first 300 bytes.
+				wl, gl := firstDiffLine(want, got)
+				t.Errorf("GET %s (%s) differs:\n--- before (first differing line)\n%s\n--- after (first differing line)\n%s", p, accept, wl, gl)
 			}
 		}
 	}
