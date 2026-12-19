@@ -249,6 +249,10 @@ func (m *Mark) ReadLocked() (MarkState, uint64, func(), error) {
 	if err != nil {
 		return MarkState{}, 0, nil, err
 	}
+	// Leftover temp files are removed only under the flock: a writer's temp
+	// file exists only while it holds the flock, so none that is live is lost
+	// (a test found the start check deleting a running writer's temp file).
+	m.RemoveStaleTemps()
 	s, err := m.Read()
 	if err != nil {
 		unlock()
@@ -285,7 +289,6 @@ type SendsGate struct {
 // the two reads can only make the database look ahead of the file, which is
 // normal and never a false hold.
 func StartCheck(ctx context.Context, repo *repository.Repository, mark *Mark, now time.Time, fresh bool) (SendsGate, error) {
-	mark.RemoveStaleTemps()
 	file, lockIno, unlock, err := mark.ReadLocked()
 	if errors.Is(err, ErrMarkLockBusy) {
 		return SendsGate{Reason: ClosedLockBusy}, nil

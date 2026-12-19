@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -397,3 +398,74 @@ func TestMarkHoldIsOneTransaction(t *testing.T) {
 }
 
 var _ = sql.ErrNoRows
+
+// C2, the running side: a sender commits and marks continuously while the
+// start check runs 300 times. The check reads the file first, so a sender that
+// lands between the two reads only makes the database look ahead, which is
+// normal. Reading the database first turns this into a false hold.
+func TestMarkStartCheckAgainstContinuousSender(t *testing.T) {
+	f := newEngineFixture(t)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 1; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			tok := token()
+			id, _, err := f.Repo.EnqueueJob(context.Background(), repository.JobSpec{Kind: "probe.effect", Lane: "normal", Class: "effect", DedupeKey: "cs:" + strconv.Itoa(i),
+				Origin: "service", Due: f.At, Now: f.At, Expires: f.At.Add(time.Hour), Effects: []repository.EffectSpec{{Key: "cs:" + strconv.Itoa(i) + ":1", Adapter: "fake", ClientKey: token()}}})
+			if err != nil {
+				continue
+			}
+			_ = id
+			cj, _ := f.Repo.ClaimJob(context.Background(), f.At, "normal", []string{"probe.effect"}, time.Hour, tok)
+			if cj == nil {
+				continue
+			}
+			eff, err := f.Repo.BeginSend(context.Background(), cj.ID, tok, f.At)
+			if err != nil {
+				continue
+			}
+			if err := f.Mark.Raise(f.Gate.ID, eff.Seq); err != nil { // waits for the flock the start check holds
+				t.Errorf("mark raise failed beside a start check: %v", err)
+				return
+			}
+			f.Repo.SettleEffect(context.Background(), eff.ID, tok, "sent", "ok", f.At)
+			f.Repo.FinishEffectJob(context.Background(), cj.ID, tok, f.At)
+		}
+	}()
+	for round := 0; round < 300 || n1(f.DB, `SELECT effect_seq FROM job_state`) < 40; round++ {
+		if round > 5000 {
+			close(stop)
+			wg.Wait()
+			t.Fatal("the sender never got going")
+		}
+		time.Sleep(3 * time.Millisecond) // lets the sender take the flock between checks
+		g := f.start(t, f.At, false)
+		if g.Held || !g.Open {
+			close(stop)
+			wg.Wait()
+			t.Fatalf("round %d: false hold %+v", round, g)
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
+// A crash between the temp file's fsync and the rename leaves a temp file; the next start removes it.
+func TestMarkStartRemovesLeftoverTempFiles(t *testing.T) {
+	env := newJobsEnv(t)
+	tmp := env.Mark.Path() + "." + newMarkID() + ".tmp"
+	os.WriteFile(tmp, []byte("junk"), 0o600)
+	if g := env.start(t, time.Unix(1796020100, 0), false); !g.Open {
+		t.Fatalf("%+v", g)
+	}
+	if _, err := os.Stat(tmp); err == nil {
+		t.Fatal("leftover temp file still there")
+	}
+}

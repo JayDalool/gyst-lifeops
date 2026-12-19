@@ -423,8 +423,8 @@ func TestJobEngineClosedGateRunsOnlyDBWork(t *testing.T) {
 	if st, _ := f.jobState(iid); st != "done" {
 		t.Fatalf("DB-only job %s", st)
 	}
-	if st, _ := f.jobState(eid); st != "ready" || f.P.total() != 0 {
-		t.Fatalf("effect job %s requests %d with sends closed", st, f.P.total())
+	if st, _ := f.jobState(eid); st != "ready" || f.P.total() != 0 || n1(f.DB, `SELECT attempts FROM jobs WHERE id=?`, eid) != 0 {
+		t.Fatalf("effect job %s requests %d with sends closed (it must not even be claimed)", st, f.P.total())
 	}
 }
 
@@ -459,6 +459,24 @@ func TestJobLostOwnerChangesNothing(t *testing.T) {
 	}
 	if st, _ := f.jobState(id); st != "running" {
 		t.Fatalf("the new owner's job is %s", st)
+	}
+}
+
+// A settle with another claim's token changes nothing, even on a sending row.
+func TestJobSettleNeedsTheSendingClaim(t *testing.T) {
+	f := newEngineFixture(t)
+	f.effectJob(t, 1)
+	tok := token()
+	j, _ := f.Repo.ClaimJob(f.ctx, f.At, "normal", []string{"probe.effect"}, 30*time.Second, tok)
+	eff, err := f.Repo.BeginSend(f.ctx, j.ID, tok, f.At)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.Repo.SettleEffect(f.ctx, eff.ID, token(), "sent", "ok", f.At); err != nil || ok {
+		t.Fatalf("settled by another token: ok=%v err=%v", ok, err)
+	}
+	if ok, err := f.Repo.SettleEffect(f.ctx, eff.ID, tok, "sent", "ok", f.At); err != nil || !ok {
+		t.Fatalf("settle by the owner: ok=%v err=%v", ok, err)
 	}
 }
 
