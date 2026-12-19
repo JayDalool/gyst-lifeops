@@ -256,3 +256,21 @@ func TestJobConcurrentReconcileCountsOneCheck(t *testing.T) {
 		t.Fatalf("checks = %d, want 1", c)
 	}
 }
+
+// The claim itself: two callers that read the same check count get one claim.
+func TestJobEffectCheckIsClaimedOnce(t *testing.T) {
+	f := newEngineFixture(t)
+	f.P.status.Store(500)
+	id := f.effectJob(t, 1)
+	f.run(t)
+	var eid int64
+	f.DB.QueryRow(`SELECT id FROM job_effects WHERE job_id=?`, id).Scan(&eid)
+	first, err1 := f.Repo.RecordEffectCheck(f.ctx, eid, 0)
+	second, err2 := f.Repo.RecordEffectCheck(f.ctx, eid, 0)
+	if err1 != nil || err2 != nil || !first || second {
+		t.Fatalf("claims %v %v (errors %v %v), want true false", first, second, err1, err2)
+	}
+	if c := n1(f.DB, `SELECT checks FROM job_effects WHERE id=?`, eid); c != 1 {
+		t.Fatalf("checks = %d, want 1", c)
+	}
+}
