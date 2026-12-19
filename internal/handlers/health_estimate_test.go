@@ -437,3 +437,33 @@ func TestCoachPromptAndSecretaryTextsSayAIEstimate(t *testing.T) {
 		}
 	}
 }
+
+// GYST-195: the Coach and the Secretary brief aggregate from the same per-value
+// decision as the diary row. A typed kcal whose number equals the rescaled
+// estimate at the stored 0.1 g grams is not an AI estimate; the kept protein is.
+func TestEstimateCoachAggregateReadsThePerValueDecision(t *testing.T) {
+	h, _ := diaryHandlerWithSyncedDay(t)
+	est := &models.Nutrients{Kcal: estCP(1000), ProteinG: estCP(40)}
+	// grams 50.04 display kcal 500.4 and protein 20.0; the owner types kcal 500.
+	if _, err := h.Service.AddCameraMeal(context.Background(), services.DiaryActor{}, services.CameraMeal{IdempotencyKey: strings.Repeat("c", 32), MealSlot: "dinner", Decide: true,
+		Items: []services.CameraItem{{Name: "Test stew", Grams: 50.04, AIEstGrams: estCP(100), AIEstNutrients: est, Nutrients: models.Nutrients{Kcal: estCP(500), ProteinG: estCP(20)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	view := estTodayView(t, h)
+	ai, ok := coachToday(HealthData{Today: view})["calories_kcal"].(map[string]any)["ai_estimated"].(map[string]any)
+	if !ok || ai["items"] != 1 || ai["kcal"] != nil || ai["protein_g"] != "20" {
+		t.Fatalf("coach ai_estimated: %v", ai)
+	}
+	b, _ := briefOf(t, h).BriefHealth()
+	if b.FoodAIEstimatedKcal != nil || b.FoodAIEstimatedProteinG == nil || *b.FoodAIEstimatedProteinG != "20" {
+		t.Fatalf("brief estimate fields: kcal %v protein %v", b.FoodAIEstimatedKcal, b.FoodAIEstimatedProteinG)
+	}
+	// The same item through the diary row agrees.
+	items, err := h.Service.ListDiaryItems(h.Service.TodayString())
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items %d, %v", len(items), err)
+	}
+	if e := items[0].Estimated(); e.Kcal || !e.ProteinG {
+		t.Fatalf("row label %+v disagrees with the aggregate", e)
+	}
+}
