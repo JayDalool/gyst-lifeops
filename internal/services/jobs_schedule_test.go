@@ -81,6 +81,7 @@ func TestSlotRunsWithItsSteps(t *testing.T) {
 	f.Clk.Set(time.Date(2026, 12, 1, 6, 0, 10, 0, loc))
 	f.R.Start(context.Background())
 	waitForJobs(t, "slot and steps done", func() bool {
+		f.Tk.Fire() // the scheduler may enqueue after the workers' first look: a tick is what makes them look again
 		return n1(f.DB, `SELECT count(*) FROM jobs WHERE kind IN ('recon.six_hour','recon.effects','recon.training','recon.freshness') AND state='done'`) == 4
 	})
 	var origin string
