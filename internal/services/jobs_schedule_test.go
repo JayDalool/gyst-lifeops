@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"lifeops-tracker/internal/clock"
+	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 )
 
@@ -237,6 +238,27 @@ func TestJobsPruneBoundaries(t *testing.T) {
 	}
 }
 
+// The webhook ids in prune: a key is never freed while its job is open or younger than 30 days.
+func TestJobsPruneWebhookIDs(t *testing.T) {
+	f, loc, _ := newSlotFixture(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, loc)
+	openJob := f.enqueue(t, 1, "lane.normal", repository.LaneNormal, repository.ClassInternal, now.Add(-100*24*time.Hour))
+	ins := func(hash string, at time.Time, job any) {
+		if _, err := f.DB.Exec(`INSERT INTO job_webhook_events (source, event_hash, event_at, received_at, job_id) VALUES ('s', ?, ?, ?, ?)`, strings.Repeat(hash, 64), clock.FormatInstant(at), clock.FormatInstant(at), job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ins("a", now.Add(-31*24*time.Hour), nil)     // old, no job: pruned
+	ins("b", now.Add(-31*24*time.Hour), openJob) // old but its job is open: kept
+	ins("c", now.Add(-29*24*time.Hour), nil)     // young: kept
+	if _, ev, err := f.Repo.PruneJobs(context.Background(), now, SlotKind); err != nil || ev != 1 {
+		t.Fatalf("pruned %d events: %v", ev, err)
+	}
+	if n1(f.DB, `SELECT count(*) FROM job_webhook_events WHERE event_hash IN (?, ?)`, strings.Repeat("b", 64), strings.Repeat("c", 64)) != 2 {
+		t.Fatal("a key was freed while its job was open or younger than 30 days")
+	}
+}
+
 // The typed training errors keep the user's texts.
 func TestTrainingErrorsAreTypedAndTextsUnchanged(t *testing.T) {
 	s := testService(t)
@@ -247,7 +269,26 @@ func TestTrainingErrorsAreTypedAndTextsUnchanged(t *testing.T) {
 	if msg, ok := UserMessage(err); !ok || msg != "Hevy is not connected" {
 		t.Fatalf("text %q ok=%v", msg, ok)
 	}
+	// running and too soon, with their texts
+	s.Training = &TrainingSync{Provider: emptyTraining{}}
+	s.Training.mu.Lock()
+	err = s.SyncTraining(context.Background())
+	s.Training.mu.Unlock()
+	if msg, _ := UserMessage(err); !errors.Is(err, ErrTrainingRunning) || msg != "A training sync is already running" {
+		t.Fatalf("running: %v %q", err, msg)
+	}
+	if err := s.SyncTraining(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	err = s.SyncTraining(context.Background())
+	if msg, _ := UserMessage(err); !errors.Is(err, ErrTrainingWait) || msg != "Please wait one minute before syncing again" {
+		t.Fatalf("wait: %v %q", err, msg)
+	}
 }
+
+type emptyTraining struct{}
+
+func (emptyTraining) Fetch(context.Context) ([]models.TrainingEntry, error) { return nil, nil }
 
 // c5: the lane code imports no AI, meter or HTTP client package, so a critical job
 // cannot depend on them.
