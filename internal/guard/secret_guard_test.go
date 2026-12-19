@@ -79,3 +79,35 @@ func TestRevealGuardSeesAPlantedCall(t *testing.T) {
 		t.Fatal("a planted Reveal call was not seen")
 	}
 }
+
+// The allowlist entry for internal/services/ai_key_move.go (K5) is a protected
+// control: it exists for ONE Reveal that hands the saved AI key to the provider
+// client. This test pins that: the file holds exactly one call, and a second
+// call in any other file, or a second in that file, is caught by the same
+// detector the guard uses.
+func TestAIKeyMoveEntryIsOneRevealAndASecondIsCaught(t *testing.T) {
+	const allowed = "internal/services/ai_key_move.go"
+	if !revealAllowed[allowed] {
+		t.Fatalf("%s is not in the allowlist: this test names the entry", allowed)
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filepath.Join("..", "..", allowed), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(revealCallers(fset, f)); n != 1 {
+		t.Fatalf("%s has %d Reveal calls; the entry allows exactly one", allowed, n)
+	}
+	// The detector sees a Reveal in code that is not in the list.
+	src := "package x\nfunc f(s interface{ Reveal() []byte }) { _ = s.Reveal() }\n"
+	g, err := parser.ParseFile(token.NewFileSet(), "other.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revealCallers(token.NewFileSet(), g)) != 1 {
+		t.Fatal("the detector missed a Reveal call")
+	}
+	if revealAllowed["internal/services/other.go"] || revealAllowed["internal/handlers/ai_settings.go"] {
+		t.Fatal("an unrelated file is allowed")
+	}
+}
