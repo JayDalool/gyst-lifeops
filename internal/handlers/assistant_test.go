@@ -100,6 +100,7 @@ func newSecFixture(t *testing.T, replies ...string) *secFixture {
 		WithContentCheck(assistant.ContentCheck).WithSendBoundary(assistant.SendBoundary)
 	// The rate gap reads this clock: each call to it is 10 seconds after the last.
 	h.Assistant = assistant.New(env.Svc.Repo, func() time.Time { f.clk = f.clk.Add(10 * time.Second); return f.clk })
+	h.Assistant.Approvals = h.Approvals
 	f.cookie = signIn(t, h)
 	return f
 }

@@ -164,7 +164,24 @@ func (r *Repository) SetTaskChecklistStatus(taskID, itemID int64, status string)
 	return err
 }
 
+// CreateTask inserts a task and syncs its reminder in one transaction.
 func (r *Repository) CreateTask(task *models.Task) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := r.CreateTaskTx(tx, task); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CreateTaskTx is CreateTask on the caller's transaction (GYST-269): a confirmed
+// Secretary proposal writes the task, its reminder and its audit rows in the one
+// transaction that also flips the approval row, so nothing else waits on the
+// write lock and a failure leaves no half-made task. Nothing here commits.
+func (r *Repository) CreateTaskTx(tx *sql.Tx, task *models.Task) error {
 	task.Category = clean(task.Category, "personal")
 	task.Priority = clean(task.Priority, "medium")
 	task.Status = clean(task.Status, "pending")
@@ -174,7 +191,7 @@ func (r *Repository) CreateTask(task *models.Task) error {
 		task.StarsReward = xp.TaskReward(task.Priority)
 	}
 
-	res, err := r.db.Exec(`INSERT INTO tasks
+	res, err := tx.Exec(`INSERT INTO tasks
 		(title, description, category, priority, status, due_date, repeat_type, reminder_time,
 		 stars_reward, proof_required, proof_type, proof_url, proof_path)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -199,7 +216,7 @@ func (r *Repository) CreateTask(task *models.Task) error {
 	if err != nil {
 		return err
 	}
-	return r.syncTaskReminder(task.ID)
+	return syncTaskReminderTx(tx, task.ID)
 }
 
 func (r *Repository) UpdateTask(task *models.Task) error {
@@ -512,20 +529,28 @@ func (r *Repository) TaskCompletionsBetween(startDate, endDate string) ([]models
 }
 
 func (r *Repository) syncTaskReminder(taskID int64) error {
-	task, err := r.TaskByID(taskID)
-	if err != nil {
-		return err
-	}
-
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM reminders WHERE source_type = 'task' AND source_id = ?`, taskID); err != nil {
-		tx.Rollback()
+	defer tx.Rollback()
+	if err := syncTaskReminderTx(tx, taskID); err != nil {
 		return err
 	}
+	return tx.Commit()
+}
 
+// syncTaskReminderTx reads the task through tx, not the pool: inside an open
+// transaction the pool cannot see the uncommitted row, and a second Begin would
+// wait the whole busy timeout on the first one's write lock (GYST-269).
+func syncTaskReminderTx(tx *sql.Tx, taskID int64) error {
+	task, err := scanTask(tx.QueryRow(fmt.Sprintf(`SELECT %s FROM tasks WHERE id = ?`, taskColumns), taskID))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM reminders WHERE source_type = 'task' AND source_id = ?`, taskID); err != nil {
+		return err
+	}
 	if task.ReminderTime != "" && task.DueDate != "" && task.ArchivedAt == "" {
 		if _, err := tx.Exec(`INSERT INTO reminders
 			(source_type, source_id, title, reminder_date, reminder_time)
@@ -535,10 +560,8 @@ func (r *Repository) syncTaskReminder(taskID int64) error {
 			task.DueDate,
 			task.ReminderTime,
 		); err != nil {
-			tx.Rollback()
 			return err
 		}
 	}
-
-	return tx.Commit()
+	return nil
 }
