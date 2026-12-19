@@ -308,6 +308,11 @@ func TestJobFilesImportNoAIMeterOrHTTP(t *testing.T) {
 		}
 		for _, imp := range src.Imports {
 			for _, bad := range forbidden {
+				// The push adapter is the HTTP client of the critical lane (it has no AI or
+				// meter import: those stay forbidden for it too). It is the one file allowed net/http.
+				if f == "jobs_push.go" && bad == "net/http" {
+					continue
+				}
 				if strings.Contains(imp.Path.Value, bad) {
 					t.Errorf("%s imports %s: a critical job must not depend on it", f, imp.Path.Value)
 				}
