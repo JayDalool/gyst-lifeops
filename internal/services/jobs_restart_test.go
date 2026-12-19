@@ -103,16 +103,20 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	env := newJobsEnv(t)
 	env.DB.SetMaxOpenConns(4)
 	p := newJobsProvider(t, func() time.Duration { return 1500 * time.Millisecond })
-	e := NewJobEngine(env.Repo, env.Mark, time.Now, 600*time.Millisecond) // renewal every 200 ms
+	// Real time plus an offset the test moves forward once the lock is back, so a
+	// job waiting out its retry backoff (1 minute and more) is due again.
+	var skew atomic.Int64
+	clk := func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
+	e := NewJobEngine(env.Repo, env.Mark, clk, 600*time.Millisecond) // renewal every 200 ms
 	e.SetGate(env.Gate)
 	e.RegisterAdapter(&fakeAdapter{url: p.srv.URL, client: &http.Client{Timeout: 5 * time.Second}})
 	probeKinds(t, e, time.Minute)
-	now := time.Now()
+	now := clk()
 	for i := 1; i <= 4; i++ {
 		addProbeJob(t, env.Repo, i, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, now, now.Add(time.Hour))
 		addProbeJob(t, env.Repo, 100+i, "probe.internal", repository.LaneNormal, repository.ClassInternal, 0, now, now)
 	}
-	// Another connection holds the write lock while the sends are out.
+	// Another connection holds the write lock past the 5 s busy timeout while the sends are out.
 	holder, err := env.DB.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -136,12 +140,13 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	if _, err := holder.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(1400 * time.Millisecond)
+	time.Sleep(5800 * time.Millisecond) // past the 5 s busy timeout: renewals and settles fail, not just wait
 	holder.ExecContext(context.Background(), `ROLLBACK`)
 	holder.Close()
 	end := time.Now().Add(40 * time.Second)
 	for time.Now().Before(end) && n1(env.DB, `SELECT count(*) FROM jobs WHERE state IN ('ready','running')`) > 0 {
-		time.Sleep(200 * time.Millisecond)
+		skew.Add(int64(3 * time.Minute)) // retries wait 1, 5, 30 min: every pass makes the next due
+		time.Sleep(300 * time.Millisecond)
 	}
 	stop()
 	for w := 0; w < 4; w++ {
