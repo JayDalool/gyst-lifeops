@@ -552,7 +552,7 @@
     var key = "lifeops-scroll:" + window.location.pathname;
     document.addEventListener("submit", function (event) {
       var form = event.target;
-      if (!form || (form.method || "").toLowerCase() !== "post") return;
+      if (!form || typeof form.getAttribute !== "function" || (form.getAttribute("method") || "").toLowerCase() !== "post") return;
       try {
         sessionStorage.setItem(key, String(window.scrollY));
       } catch (err) {
