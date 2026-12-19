@@ -518,7 +518,7 @@ func TestHealthNavAssets(t *testing.T) {
 	// The stylesheet's bytes are pinned to the ?v it ships under. A changed file with the old pin leaves
 	// installed apps on a cached copy (GYST-179: the screen CSS shipped under hv3-12 until review caught
 	// it), so change the file, bump ?v in layout.html and SHELL, move CACHE, then update this pair.
-	const hv3Version, hv3Hash = "hv3-14", "0bec95d592ca9cb14b8696643d3e1858a1c497125875b0fe47c5370405e6e446"
+	const hv3Version, hv3Hash = "hv3-15", "0cb5c2ffef28d75f4458d9841dda2da0355ceeeffc88e7d58de63eaf8ac43d82"
 	sum := sha256.Sum256([]byte(readStatic(t, "css/ui-health-v3.css")))
 	if got := hex.EncodeToString(sum[:]); got != hv3Hash {
 		t.Errorf("ui-health-v3.css changed (sha256 %s): bump ?v in layout.html and SHELL, move CACHE, and update hv3Version and hv3Hash here", got)

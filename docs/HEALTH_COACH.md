@@ -171,7 +171,9 @@ screen shows the result; saving a reviewed meal is described in
   AI's macros are discarded; an unmatched food shows the estimate prefilled,
   labelled "AI estimate" and editable, and it is held server-side per review.
   Saving it unedited stores `ai_est_*` and nutrition provenance `ai_estimate`;
-  any edit makes the item `user` and leaves `ai_est_*` as the AI gave them. The
+  any edit makes the item `user` and leaves `ai_est_*` as the AI gave them. A
+  per-value decision stored at confirmation (`ai_kept_*`, GYST-195) comes first;
+  rows without one use the rule. The
   disclosure is per value (`models.EstimateHolds`, one rule for the day total,
   the diary rows and the review): a value that still equals the estimate scaled
   to the saved grams (rounded to 0.1 like the script) is still an estimate. An
