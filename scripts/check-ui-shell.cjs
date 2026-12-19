@@ -1087,6 +1087,27 @@ async function deviceAlertChecks() {
   w.deleteReply = () => ({ok: true, status: 204}); const R2 = w.tab(); await flush();
   assert.equal(w.rows.size, 0, 'the retried DELETE removed the row'); assert.equal(w.sub, null, 'then the subscription went'); assert.match(status(R2.rows[0]), /off on this device/); assert.equal(w.marker, undefined);
 
+  // GYST-262 c2: a 401 or 500 reply to the reload retry (not a thrown DELETE) must also keep the subscription and the row.
+  for (const code of [401, 500]) {
+    w = world(); w.sub = w.mkSub('https://push.example/device-a'); w.rows.add('https://push.example/device-a'); w.marker = 'off'; w.deleteReply = () => ({ok: false, status: code});
+    const F1 = w.tab(); await flush();
+    assert.equal(deletes(w).length, 1, code + ': one DELETE retried'); assert.equal(w.unsubscribeCount, 0, code + ': no unsubscribe');
+    assert.ok(w.sub && w.rows.size === 1, code + ': the subscription and the row both survive'); assert.equal(w.marker, 'off');
+    assert.match(status(F1.rows[0]), /^Not confirmed/); assert.match(note(F1.rows[0]), /Alerts may still arrive\. Reload to retry cleanup\./);
+    w.deleteReply = () => ({ok: true, status: 204}); const F2 = w.tab(); await flush();
+    assert.match(status(F2.rows[0]), /off on this device/); assert.equal(w.rows.size, 0); assert.equal(w.sub, null);
+  }
+
+  // GYST-262 c1: On fails before any subscription exists, then Off. The stale 'pending' marker must go, so every later load says Off.
+  for (const [label, setup] of [['subscribe throws', w => { w.holdSubscribe = Promise.resolve(); w.subscribeFails = true; }], ['vapid key 404', w => { w.vapidOk = false; }]]) {
+    w = world(); setup(w); t = w.tab(); await flush(); onBtn(t.rows[0]).fire('click'); await flush();
+    assert.equal(w.marker, 'pending', label); assert.equal(w.sub, null, label);
+    const before = deletes(w).length; offBtn(t.rows[0]).fire('click'); await flush();
+    assert.equal(deletes(w).length, before, label + ': no DELETE, nothing was posted'); assert.equal(w.unsubscribeCount, 0);
+    assert.equal(w.marker, undefined, label + ': the pending marker is cleared'); assert.match(status(t.rows[0]), /off on this device/);
+    for (let i = 0; i < 2; i++) { const L = w.tab(); await flush(); assert.match(status(L.rows[0]), /off on this device/, label + ': reload ' + i + ' shows Off'); }
+  }
+
   // Round 2 c2: the fallback lease expires while A's POST is held. B takes the lock, its DELETE lands, its unsubscribe fails.
   // A's late POST re-adds the row and A's cleanup fails. The row and the subscription survive, so no tab may say Off.
   w = world(); w.holdPost = new Promise(r => { release = r; }); w.clockNow = Date.parse('2027-03-01T10:00:00Z');
