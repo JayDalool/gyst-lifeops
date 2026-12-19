@@ -190,5 +190,10 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 		rows.Close()
 		t.Fatal("VACUOUS: the busy lock cost no lease and no send")
 	}
+	// A send the lock cut off is unknown (it may have gone out), never "not sent":
+	// not_sent would let a later run send it again.
+	if n := n1(env.DB, `SELECT count(*) FROM job_effects WHERE state IN ('not_sent','planned')`); n != 0 {
+		t.Fatalf("%d effects were recovered as not sent or still planned after a lost lease", n)
+	}
 	jobsReport(t, env.DB, p, "busy lock")
 }
