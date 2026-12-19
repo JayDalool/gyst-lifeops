@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -41,28 +43,29 @@ func (d *fakeAlertDevice) payloads() []string {
 }
 
 // decryptWebPush opens an RFC 8291 aes128gcm message with the device's own keys,
-// so a test sees the plaintext that left the send boundary.
-func decryptWebPush(t *testing.T, body []byte, key *ecdh.PrivateKey, auth []byte) string {
-	t.Helper()
+// so a test sees the plaintext that left the send boundary. It returns an error
+// and never calls t.Fatal: it runs in httptest handler goroutines, where FailNow
+// is not allowed (GYST-262).
+func decryptWebPush(body []byte, key *ecdh.PrivateKey, auth []byte) (string, error) {
 	if len(body) < 21 {
-		t.Fatalf("push body too short: %d bytes", len(body))
+		return "", fmt.Errorf("push body too short: %d bytes", len(body))
 	}
 	salt, idLen := body[:16], int(body[20])
 	if len(body) < 21+idLen {
-		t.Fatalf("push body header truncated")
+		return "", errors.New("push body header truncated")
 	}
 	asPub, err := ecdh.P256().NewPublicKey(body[21 : 21+idLen])
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	secret, err := key.ECDH(asPub)
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	info := append(append([]byte("WebPush: info\x00"), key.PublicKey().Bytes()...), asPub.Bytes()...)
 	ikm, err := hkdf.Key(sha256.New, secret, auth, string(info), 32)
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	cek, _ := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: aes128gcm\x00", 16)
 	nonce, _ := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: nonce\x00", 12)
@@ -70,15 +73,15 @@ func decryptWebPush(t *testing.T, body []byte, key *ecdh.PrivateKey, auth []byte
 	gcm, _ := cipher.NewGCM(block)
 	plain, err := gcm.Open(nil, nonce, body[21+idLen:], nil)
 	if err != nil {
-		t.Fatalf("payload did not decrypt with the device's keys: %v", err)
+		return "", fmt.Errorf("payload did not decrypt with the device's keys: %w", err)
 	}
 	for len(plain) > 0 && plain[len(plain)-1] == 0 {
 		plain = plain[:len(plain)-1]
 	}
 	if len(plain) == 0 || plain[len(plain)-1] != 2 {
-		t.Fatalf("missing final padding delimiter")
+		return "", errors.New("missing final padding delimiter")
 	}
-	return string(plain[:len(plain)-1])
+	return string(plain[:len(plain)-1]), nil
 }
 
 func (d *fakeAlertDevice) hits() int {
@@ -109,7 +112,12 @@ func addFakeAlertDevice(t *testing.T, s *Service, d *fakeAlertDevice) (endpoint 
 	rand.Read(authSecret)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		plain := decryptWebPush(t, raw, key, authSecret)
+		plain, err := decryptWebPush(raw, key, authSecret)
+		if err != nil {
+			t.Errorf("fake push server: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		d.mu.Lock()
 		d.arrived = append(d.arrived, time.Now())
 		d.bodies = append(d.bodies, plain)
@@ -261,5 +269,59 @@ func TestPrayerAlertTimingNotDelayedByOffOrSlowDevice(t *testing.T) {
 	}
 	if rowsN != 3 {
 		t.Fatalf("delivery rows = %d, want 3 (b, c, slow)", rowsN)
+	}
+}
+
+// GYST-262 c3: the helper reports a bad body as an error. It used to call t.Fatalf,
+// which is not allowed from the httptest handler goroutine that runs it.
+func TestDecryptWebPushReportsBadBodies(t *testing.T) {
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSecret := make([]byte, 16)
+	rand.Read(authSecret)
+
+	// A real body, produced by the same library the sender uses.
+	var good []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		good, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	priv, pub, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := webpush.SendNotification([]byte("fictional-payload"), &webpush.Subscription{
+		Endpoint: srv.URL + "/fictional-decrypt",
+		Keys: webpush.Keys{
+			P256dh: base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
+			Auth:   base64.RawURLEncoding.EncodeToString(authSecret),
+		},
+	}, &webpush.Options{Subscriber: "mailto:test@push.example", VAPIDPublicKey: pub, VAPIDPrivateKey: priv, TTL: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got, err := decryptWebPush(good, key, authSecret); err != nil || got != "fictional-payload" {
+		t.Fatalf("happy path: %q, %v", got, err)
+	}
+
+	flipped := append([]byte(nil), good...)
+	flipped[len(flipped)-1] ^= 0xff
+	badSender := append([]byte(nil), good...)
+	for i := 21; i < 21+int(good[20]); i++ {
+		badSender[i] = 0
+	}
+	for name, body := range map[string][]byte{
+		"too short":          good[:10],
+		"truncated header":   good[:25],
+		"bad sender key":     badSender,
+		"flipped ciphertext": flipped,
+	} {
+		if got, err := decryptWebPush(body, key, authSecret); err == nil || got != "" {
+			t.Errorf("%s: want an error and no text, got %q, %v", name, got, err)
+		}
 	}
 }
