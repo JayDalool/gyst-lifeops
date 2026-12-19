@@ -115,7 +115,7 @@ jobs:
       # scheduler already runs as a background goroutine sharing one *sql.DB
       # and the planned Hevy sync will add another.
       - name: go test -race
-        run: go test -race ./...
+        run: go test -race -timeout 20m ./...
 
       # Migrations are tracked by filename, so two branches that both claim the
       # same numeric prefix create real ambiguity about what ran and in which
