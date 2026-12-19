@@ -47,6 +47,9 @@ type Anthropic struct {
 	noFallback   bool
 	contentCheck func(string) error
 	boundary     SendBoundary
+	// onRefusedInput is told which tool's input the content check refused, so the
+	// owner of that tool can write its one audit row (GYST-269 S16). Optional.
+	onRefusedInput func(ctx context.Context, tool string)
 }
 
 // SendBoundary runs before every request of a tool loop, innermost before the
@@ -75,6 +78,26 @@ func (a *Anthropic) WithoutFallback() *Anthropic {
 func (a *Anthropic) WithContentCheck(check func(string) error) *Anthropic {
 	a.contentCheck = check
 	return a
+}
+
+// WithRefusedToolInput sets a hook that runs when the content check refuses a
+// tool's input. It gets the tool name only, never the input.
+func (a *Anthropic) WithRefusedToolInput(fn func(ctx context.Context, tool string)) *Anthropic {
+	a.onRefusedInput = fn
+	return a
+}
+
+// noteRefusedInputs calls the hook for each tool_use block whose own input the
+// content check refuses.
+func (a *Anthropic) noteRefusedInputs(ctx context.Context, resp *anthropic.BetaMessage) {
+	if a.onRefusedInput == nil || a.contentCheck == nil {
+		return
+	}
+	for _, block := range resp.Content {
+		if b, ok := block.AsAny().(anthropic.BetaToolUseBlock); ok && a.contentCheck(b.JSON.Input.Raw()) != nil {
+			a.onRefusedInput(ctx, b.Name)
+		}
+	}
 }
 
 // WithSendBoundary installs b ahead of the meter for every request.
@@ -305,6 +328,7 @@ func (a *Anthropic) Respond(ctx context.Context, req Request) (Response, error) 
 		// The Secretary's content check runs on the reply before any of it is sent
 		// back, run or shown (GYST-256): a hit here costs no further request.
 		if err := a.checkReply(resp); err != nil {
+			a.noteRefusedInputs(ctx, resp)
 			return Response{}, err
 		}
 		messages = append(messages, resp.ToParam())

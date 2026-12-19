@@ -194,6 +194,15 @@ func (r *Repository) ProjectWithProgress(id int64) (models.ProjectWithProgress, 
 }
 
 func (r *Repository) CreateProject(project *models.Project) error {
+	return r.createProject(r.db, project)
+}
+
+// CreateProjectTx is CreateProject on the caller's transaction (GYST-269).
+func (r *Repository) CreateProjectTx(tx *sql.Tx, project *models.Project) error {
+	return r.createProject(tx, project)
+}
+
+func (r *Repository) createProject(db execer, project *models.Project) error {
 	if err := checkDates(project.StartDate, project.TargetDate); err != nil {
 		return err
 	}
@@ -202,7 +211,7 @@ func (r *Repository) CreateProject(project *models.Project) error {
 	project.ProjectKind = cleanProjectKind(project.ProjectKind)
 	project.Color = cleanProjectColor(project.Color)
 
-	res, err := r.db.Exec(`INSERT INTO projects
+	res, err := db.Exec(`INSERT INTO projects
 		(parent_project_id, name, description, category, project_kind, status, start_date, target_date, notes,
 		 unlock_notes, depends_on_project_id, auto_unlock, roadmap_id, color)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (`+dashboardRoadmapIDSQL+`)), ?)`,

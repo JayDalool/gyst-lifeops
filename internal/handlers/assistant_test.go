@@ -95,11 +95,10 @@ func newSecFixture(t *testing.T, replies ...string) *secFixture {
 	h.Ledger = f.ledger
 	meter := &spendmeter.Meter{Ledger: f.ledger, Next: f.net}
 	h.Meter = meter
-	h.SecretaryProvider = healthcoach.NewAnthropic("test-only-key-fictional", healthcoach.DefaultAnthropicModel, meter).
-		WithSpendLabel(healthcoach.SecretaryLabel).WithoutFallback().
-		WithContentCheck(assistant.ContentCheck).WithSendBoundary(assistant.SendBoundary)
+	h.SecretaryProvider = h.newSecretaryProvider("test-only-key-fictional", meter)
 	// The rate gap reads this clock: each call to it is 10 seconds after the last.
 	h.Assistant = assistant.New(env.Svc.Repo, func() time.Time { f.clk = f.clk.Add(10 * time.Second); return f.clk })
+	h.Assistant.Approvals = h.Approvals
 	f.cookie = signIn(t, h)
 	return f
 }
