@@ -26,6 +26,10 @@ func TestNewStartsNoJobLane(t *testing.T) {
 	if a.Engine() != nil {
 		t.Fatal("New started the job engine; only Start may, after the listener")
 	}
+	// the admin page reads this: closed, with its own reason, until Start has run
+	if g := a.jobs.Gate(); g.Open || g.Reason != "not_started" {
+		t.Fatalf("before Start the page gate is %+v", g)
+	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(cfg.DBPath), "jobs.mark")); err == nil {
 		t.Fatal("New touched jobs.mark")
 	}
@@ -40,7 +44,7 @@ func TestStartOpensSendsOnANewDatabaseAndCloseIsBounded(t *testing.T) {
 	if err := a.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if a.Engine() == nil || !a.Engine().Gate().Open {
+	if a.Engine() == nil || !a.Engine().Gate().Open || !a.jobs.Gate().Open {
 		t.Fatalf("a new database must open sends: %+v", a.Engine())
 	}
 	t0 := time.Now()

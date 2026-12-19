@@ -133,6 +133,7 @@ func New(cfg Config) (*App, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger}
 	spawn := func(name string, run func(context.Context)) {
 		startLoop(pushContext, &background, logger, name, run)
 	}
@@ -148,6 +149,7 @@ func New(cfg Config) (*App, error) {
 	}
 	webHandler := handlers.New(service, cfg.TemplateDir)
 	webHandler.AllowPublicFeeds = cfg.AllowPublicFeeds
+	webHandler.Jobs = jobs // the admin page reads the gate; before Start it says the runner has not started
 	webHandler.HealthSyncToken = cfg.HealthSyncToken
 	webHandler.N8NEventToken = cfg.N8NEventToken
 	webHandler.N8NWorkflows = cfg.N8NWorkflows
@@ -211,7 +213,6 @@ func New(cfg Config) (*App, error) {
 	// favicon are matched above and so stay reachable while signed out.
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
-	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger}
 	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, jobs: jobs}, nil
 }
 

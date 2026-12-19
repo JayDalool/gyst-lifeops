@@ -106,7 +106,7 @@ func TestJobsPageNeedsSignIn(t *testing.T) {
 
 func TestJobsPageIsReadOnly(t *testing.T) {
 	h, d, c := jobsHandler(t)
-	addJob(t, d, 1, "reconcile.slot", "internal", "schedule", "failed", "error", 0)
+	addJob(t, d, 1, "recon.six_hour", "internal", "schedule", "failed", "error", 0)
 	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
 		if rec := jobsReq(t, h, c, m, "/settings/jobs"); rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s: %d, want 405", m, rec.Code)
@@ -143,8 +143,8 @@ func TestJobsPageIsReadOnly(t *testing.T) {
 func TestJobsPageStatesAndFixedTexts(t *testing.T) {
 	h, d, c := jobsHandler(t)
 	h.Jobs = fakeGate{services.SendsGate{Open: true}}
-	addJob(t, d, 1, "reconcile.slot", "internal", "catch_up", "done", "", 3)
-	addJob(t, d, 2, "reconcile.slot", "internal", "schedule", "done", "", 0)
+	addJob(t, d, 1, "recon.six_hour", "internal", "catch_up", "done", "", 3)
+	addJob(t, d, 2, "recon.six_hour", "internal", "schedule", "done", "", 0)
 	addJob(t, d, 3, "probe.x", "effect", "service", "unknown", "unknown_effect", 0)
 	addJob(t, d, 4, "probe.x", "internal", "service", "held", "restored", 0)
 	addJob(t, d, 5, "probe.x", "internal", "service", "failed", "weird_stored_word", 0)

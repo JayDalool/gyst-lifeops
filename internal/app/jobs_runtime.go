@@ -111,3 +111,14 @@ func (j *jobsRuntime) close() {
 		j.lock = nil
 	}
 }
+
+// Gate is the page's view of the start check: closed with "not_started" until
+// Start has run.
+func (j *jobsRuntime) Gate() services.SendsGate {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.engine == nil {
+		return services.SendsGate{Reason: "not_started"}
+	}
+	return j.engine.Gate()
+}

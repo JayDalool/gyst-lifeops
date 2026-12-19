@@ -19,7 +19,7 @@ import (
 // many it stands in for.
 
 // SlotKind is the job kind of the six-hour run.
-const SlotKind = "recon.six_hour"
+const SlotKind = repository.SlotKind
 
 var slotHours = []int{0, 6, 12, 18}
 

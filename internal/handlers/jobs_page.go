@@ -53,11 +53,11 @@ var jobCodeText = map[string]string{
 }
 
 var jobKindText = map[string]string{
-	repository.SlotKind:   "Six-hour check",
-	"reconcile.effects":   "Check unknown sends",
-	"reconcile.training":  "Training sync",
-	"reconcile.freshness": "Stored data check",
-	"jobs.prune":          "Clean up old job rows",
+	repository.SlotKind: "Six-hour check",
+	"recon.effects":     "Check unknown sends",
+	"recon.training":    "Training sync",
+	"recon.freshness":   "Stored data check",
+	"jobs.prune":        "Clean up old job rows",
 }
 
 var jobOriginText = map[string]string{"schedule": "On time", "catch_up": "Caught up after downtime", "service": "Started by the app", "webhook": "Started by an event"}

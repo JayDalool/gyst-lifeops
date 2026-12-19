@@ -11,7 +11,7 @@ import (
 // counts and instants only: no id, no subject, no dedupe key, no effect key.
 
 // SlotKind is the six-hour reconciliation job's kind (J2 registers it).
-const SlotKind = "reconcile.slot"
+const SlotKind = "recon.six_hour"
 
 // JobRow is one line of the page.
 type JobRow struct {
