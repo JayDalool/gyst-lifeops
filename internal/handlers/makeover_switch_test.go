@@ -786,7 +786,7 @@ func TestMakeoverAssetVersions(t *testing.T) {
 	}
 	for _, a := range []string{
 		"/static/css/styles.css?v=aurora-1.failtoast-1", "/static/css/ui-tokens.css?v=aurora-2", "/static/css/ui-accents.css?v=aurora-1",
-		"/static/css/ui-pins.css?v=aurora-1", "/static/css/ui-health-v3.css?v=hv3-14.zoom-1",
+		"/static/css/ui-pins.css?v=aurora-1", "/static/css/ui-health-v3.css?v=hv3-14.zoom-3",
 		"/static/css/ui-galaxy.css?v=galaxywin-4", geistURL,
 	} {
 		if !strings.Contains(layout, `"`+a+`"`) {

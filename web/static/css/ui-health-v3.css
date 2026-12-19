@@ -464,7 +464,11 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 /* Steps + weight */
 .hv3-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--vn-s3); }
 /* GYST-265: at 200% zoom (188px) two tiles leave 40px of content each, less than the title plus its 44px link. */
-@media (max-width: 239px) { .hv3-duo { grid-template-columns: minmax(0, 1fr); } }
+/* GYST-265 review: the same 188px pass for the macro cards and the sync chip (the checklist head is further down, after its base rules). */
+@media (max-width: 239px) {
+  .hv3-duo, .hv3-macs { grid-template-columns: minmax(0, 1fr); }
+  .hv3-cstate, .hv3-mac-note { white-space: normal; max-width: 100%; }
+}
 .hv3-tile-card { display: grid; gap: var(--vn-s2); align-content: start; padding: var(--vn-s3) var(--vn-s4); min-width: 0; }
 .hv3-tile-h { display: flex; align-items: center; justify-content: space-between; gap: var(--vn-s2); min-height: 32px; }
 .hv3-tile-h .hv3-k { font-size: var(--vn-t-foot); font-weight: 650; }
@@ -484,6 +488,8 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 .hv3-cl2-badge { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--vn-surface-2); color: var(--vn-ink-3); }
 .hv3-cl2-badge.done { background: var(--vn-ok); color: #fff; }
 .hv3-cl2-badge .gyst-icon { width: 18px; height: 18px; }
+/* GYST-265 review: after the base rules, so it wins; the badge is aria-hidden and decorative. */
+@media (max-width: 239px) { .hv3-cl2-h { grid-template-columns: minmax(0, 1fr) auto; } .hv3-cl2-badge { display: none; } }
 .hv3-cl2-h h2 { font: 650 var(--vn-t-body)/1.25 var(--vn-font-display); }
 .hv3-cl2-h a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--vn-ink-3); }
 .hv3-cl2 .hv3-bar i { background: var(--vn-ok); }
