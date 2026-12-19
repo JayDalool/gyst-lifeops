@@ -66,7 +66,10 @@ func (h *Handler) approvalAction(w http.ResponseWriter, r *http.Request, segment
 		return
 	}
 	// GET and every other method: 405, no write, no audit row.
-	if !postGuard(w, r, "POST") {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		methodNotAllowed(w)
 		return
 	}
 	id, err := strconv.ParseInt(segments[1], 10, 64)
@@ -77,6 +80,18 @@ func (h *Handler) approvalAction(w http.ResponseWriter, r *http.Request, segment
 	ingress, _, _ := loginClient(r)
 	token := sessionToken(r)
 	actor := approvals.Actor{Ref: services.SessionActorRef(token), SessionRef: services.SessionActorRef(token), Ingress: ingress, RequestID: requestIDFrom(r.Context())}
+	// Same-origin is checked here, by this route itself:
+	// this route is the boundary and does not lean on a shared helper. A refusal
+	// writes its one audit row (plan test 5).
+	if requireSameOrigin(w, r) {
+		h.Approvals.Refuse(r.Context(), id, "cross_origin", actor)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
 	// Authenticated() serves every route with no session when auth is off
 	// (middleware.go), so this route checks for itself: auth off refuses, and
 	// otherwise the cookie must name a live session right now.
@@ -88,11 +103,6 @@ func (h *Handler) approvalAction(w http.ResponseWriter, r *http.Request, segment
 	if err := h.Service.ValidateSession(token); err != nil {
 		h.Approvals.Refuse(r.Context(), id, "signed_out", actor)
 		h.renderAssistant(w, r, http.StatusUnauthorized, "", approvals.ErrNoSession.Error())
-		return
-	}
-	// Same-origin again, here and not only in postGuard: this route is the
-	// boundary and must not depend on a helper another change could loosen.
-	if requireSameOrigin(w, r) {
 		return
 	}
 	origin := h.Approvals.Origin(r.Context(), id)

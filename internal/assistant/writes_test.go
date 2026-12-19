@@ -302,4 +302,7 @@ func TestRefusedProposalChangesOnlyAuditChatLedger(t *testing.T) {
 	if r.count(`SELECT COUNT(*) FROM approval_requests`) != approvals.MaxPending {
 		t.Fatal("a refused proposal left a row")
 	}
+	if got := r.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'approval.refuse' AND detail LIKE '%reason=cap_pending%'`); got != 1 {
+		t.Fatalf("cap_pending refusal rows = %d, want exactly 1", got)
+	}
 }

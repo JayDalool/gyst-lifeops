@@ -161,6 +161,9 @@ func TestApprovalHandlerChecksOriginItself(t *testing.T) {
 	if rec.Code != http.StatusForbidden || f.tasks() != 0 || f.status(id) != "pending" {
 		t.Fatalf("cross-origin direct call = %d", rec.Code)
 	}
+	if f.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'approval.refuse' AND detail LIKE '%reason=cross_origin%'`) != 1 {
+		t.Fatal("no single cross_origin refusal row")
+	}
 }
 
 // Test 5: every deny case creates nothing; each with a row and a decision writes one refusal.
@@ -203,6 +206,9 @@ func TestConfirmDenyCases(t *testing.T) {
 			f.exec(`UPDATE approval_requests SET status = 'dismissed' WHERE id = ?`, id)
 			return f.hash(id), nil
 		}},
+		// Through the front door the sign-in middleware refuses a cross-site POST before the
+		// route runs, so it writes no approval.refuse row (plan test 5 deviation, in the PR).
+		// The route itself writes one: TestApprovalHandlerChecksOriginItself.
 		{"cross-origin", http.StatusForbidden, false, func(f *secFixture, id int64) (string, func(*http.Request)) {
 			return f.hash(id), func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }
 		}},
@@ -409,5 +415,26 @@ func TestAuditRowsOfDismissRefuseProjectHoldNoTitle(t *testing.T) {
 	if f.count(`SELECT COUNT(*) FROM audit_events WHERE detail LIKE '%balloons%' OR detail LIKE '%lantern%' OR target_ref LIKE '%balloons%' OR target_ref LIKE '%lantern%'`) != 0 ||
 		strings.Contains(f.logs.String(), "balloons") || strings.Contains(f.logs.String(), "lantern") {
 		t.Fatal("a title reached the audit log or the logs")
+	}
+}
+
+// Test 7 through the live wiring: the provider is built by secretaryProvider()
+// from the environment key, not by the fixture, so removing the refusal hook from
+// newSecretaryProvider fails this test.
+func TestGuardHitWritesRefusalThroughLiveProviderWiring(t *testing.T) {
+	f := newSecFixture(t, proposeTask("Pay "+secCard), secText("never read"))
+	f.on()
+	f.h.SecretaryProvider = nil
+	f.h.AIEnvManaged = true
+	f.h.AIEnvAnthropicKey = "test-only-key-fictional"
+	f.ask("suggest a task")
+	if f.net.count() == 0 {
+		t.Fatal("the live provider never sent a request")
+	}
+	if f.count(`SELECT COUNT(*) FROM approval_requests`) != 0 || f.tasks() != 0 {
+		t.Fatal("a guard hit stored a proposal or a task")
+	}
+	if got := f.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'approval.refuse' AND detail LIKE '%reason=guard%'`); got != 1 {
+		t.Fatalf("guard refusal rows = %d, want 1", got)
 	}
 }
