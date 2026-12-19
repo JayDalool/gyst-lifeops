@@ -98,6 +98,13 @@ private key and webhook secret, provider token, n8n per-workflow webhook secrets
 live in the environment/secret file with `0600` permissions, never in the database
 and never in page output.
 
+**Exception (integrations, Jay's decision of 2026-12-19):** OAuth client IDs and
+secrets for connected accounts are entered on the Integrations page and stored
+encrypted in the credential vault, like the AI key. Refresh tokens are always
+encrypted. Only the preview instance may read them from a Jay-only `0600` file.
+This supersedes ADR 0008 for OAuth clients only; see ADR 0017 (integrations
+foundation).
+
 ### D.2 Lifecycle
 
 | Step | Rule |
