@@ -698,8 +698,9 @@ Summary remains the M1 preview. See [the contract](HEALTH_CORE.md) for details.
 `ai_settings` (one row) holds the provider, the chat and photo model names, and
 the API key as AES-256-GCM ciphertext and nonce. The provider is the AAD, so a
 ciphertext can't be moved to another provider. The 32-byte data key lives in
-`ai_settings.key` beside the SQLite file (0600, created O_EXCL on first save),
-not in the database, so backups carry ciphertext only. `Handler.coach()`
+`ai_settings.key` beside the SQLite file (a regular file, never a link, 0600,
+owned by the server's user, root in Docker; created O_EXCL on first save, the
+file and folder fsynced), not in the database, so backups carry ciphertext only. `Handler.coach()`
 resolves the Coach provider on each request: the environment (`Handler.Coach`,
 `AIEnvManaged`) wins, otherwise `Service.AIEffective()` decrypts the saved key.
 Save and remove go through `POST /settings/ai` with the password re-entered,

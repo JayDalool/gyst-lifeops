@@ -33,22 +33,23 @@ type credEnv struct {
 	audit []string
 }
 
-var (
-	credTemplateOnce sync.Once
-	credTemplatePath string
-)
+// drop closes the database and deletes the folder now: a 200-round loop must
+// not keep 200 copies of a migrated database until the test ends.
+func (e *credEnv) drop() {
+	e.db.Close()
+	os.RemoveAll(e.dbDir)
+}
 
-// credTemplate migrates one database and every test copies it: migrating all
-// files per test is what makes the 200-round race slow under -race.
-func credTemplate(t *testing.T) string {
+// credTemplate holds one migrated database in memory: migrating all files per
+// test is what makes the 200-round race slow under -race, and a template file
+// left in /tmp would leak. The first test builds it in its own temp folder.
+var credTemplateBytes []byte
+
+func credTemplate(t *testing.T) []byte {
 	t.Helper()
-	credTemplateOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "credtmpl")
-		if err != nil {
-			t.Fatal(err)
-		}
-		credTemplatePath = filepath.Join(dir, "t.db")
-		d, err := db.Open(credTemplatePath)
+	if credTemplateBytes == nil {
+		p := filepath.Join(t.TempDir(), "t.db")
+		d, err := db.Open(p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,25 +58,30 @@ func credTemplate(t *testing.T) string {
 		}
 		d.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 		d.Close()
-	})
-	return credTemplatePath
+		if credTemplateBytes, err = os.ReadFile(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return credTemplateBytes
 }
 
 func newCredEnv(t *testing.T) *credEnv {
 	t.Helper()
-	dbDir := t.TempDir()
-	raw, err := os.ReadFile(credTemplate(t))
+	tmpl := credTemplate(t)
+	dbDir, err := os.MkdirTemp("", "credenv")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dbDir, "c.db"), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dbDir, "c.db"), tmpl, 0o600); err != nil {
+		os.RemoveAll(dbDir)
 		t.Fatal(err)
 	}
 	d, err := db.Open(filepath.Join(dbDir, "c.db"))
 	if err != nil {
+		os.RemoveAll(dbDir)
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() { d.Close(); os.RemoveAll(dbDir) })
 	e := &credEnv{db: d, repo: repository.New(d), dbDir: dbDir, dir: filepath.Join(dbDir, "credentials")}
 	e.store = &CredentialStore{Repo: e.repo, Dir: e.dir, Now: func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) },
 		Audit: func(_ context.Context, action, target string) { e.audit = append(e.audit, action+" "+target) }}
@@ -426,6 +432,7 @@ func TestRefreshRevokeRace(t *testing.T) {
 		if refreshErr != nil && !errors.Is(refreshErr, repository.ErrCredentialConflict) && !errors.Is(refreshErr, ErrCredentialStore) {
 			t.Fatalf("round %d: %v", i, refreshErr)
 		}
+		e.drop()
 	}
 	if refreshFirst < 10 || revokeFirst < 10 {
 		t.Fatalf("one order dominated: refresh first %d, revoke first %d", refreshFirst, revokeFirst)
@@ -656,6 +663,7 @@ func TestTwoStoresConnectAtOnceLeaveOneKeyAndOneRow(t *testing.T) {
 		if n := keyNames(t, e.dir); len(n) != 1 || n[0] != "google_calendar."+o.Row.KeyID+".key" {
 			t.Fatalf("round %d: key files %v", round, n)
 		}
+		e.drop()
 	}
 }
 
@@ -702,5 +710,6 @@ func TestTwoStoresRefreshAtOnceExactlyOneWins(t *testing.T) {
 		if err != nil || string(got.Secret.Reveal()) != vals[winner] || got.Row.Generation != 2 {
 			t.Fatalf("round %d: stored value is not the winner's: %v gen %d", round, err, got.Row.Generation)
 		}
+		e.drop()
 	}
 }

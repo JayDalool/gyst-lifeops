@@ -334,7 +334,7 @@ func (c *CredentialStore) Rotate(ctx context.Context, integration, kind, account
 
 // SweepReport lists what Sweep found. Orphans are listed, never deleted.
 type SweepReport struct {
-	Deleted []KeyFile // key files named by a revoked row (or by an old key of a live one)
+	Deleted []KeyFile // key files named by a revoked row
 	Orphans []KeyFile // key files named by no row
 	Missing []KeyFile // active rows whose key file is gone: "Connect again"
 }

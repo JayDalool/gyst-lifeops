@@ -3,7 +3,6 @@ package db
 import (
 	"database/sql"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,18 +131,18 @@ func credCases() []credCase {
 	}
 }
 
-var credTemplate string
+// credTemplate holds one migrated database in memory (not a leftover file in
+// /tmp): the first test builds it in its own temp folder, which Go removes.
+var credTemplate []byte
 
 // credDB returns a fresh copy of a fully migrated database.
-func credDB(t *testing.T) *sql.DB {
+// done closes it and deletes its folder at once: a loop of hundreds of cases
+// must not hold hundreds of copies until the test ends.
+func credDB(t *testing.T) (d *sql.DB, done func()) {
 	t.Helper()
-	if credTemplate == "" {
-		dir, err := os.MkdirTemp("", "credtmpl")
-		if err != nil {
-			t.Fatal(err)
-		}
-		credTemplate = filepath.Join(dir, "t.db")
-		d, err := Open(credTemplate)
+	if credTemplate == nil {
+		p := filepath.Join(t.TempDir(), "t.db")
+		d, err := Open(p)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,27 +153,27 @@ func credDB(t *testing.T) *sql.DB {
 			t.Fatal(err)
 		}
 		d.Close()
+		if credTemplate, err = os.ReadFile(p); err != nil {
+			t.Fatal(err)
+		}
 	}
-	dst := filepath.Join(t.TempDir(), "c.db")
-	in, err := os.Open(credTemplate)
+	dir, err := os.MkdirTemp("", "credcase")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := os.Create(dst)
+	dst := filepath.Join(dir, "c.db")
+	if err := os.WriteFile(dst, credTemplate, 0o600); err != nil {
+		os.RemoveAll(dir)
+		t.Fatal(err)
+	}
+	d, err = Open(dst)
 	if err != nil {
+		os.RemoveAll(dir)
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		t.Fatal(err)
-	}
-	in.Close()
-	out.Close()
-	d, err := Open(dst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { d.Close() })
-	return d
+	done = func() { d.Close(); os.RemoveAll(dir) }
+	t.Cleanup(done)
+	return d, done
 }
 
 func runCredCase(d *sql.DB, c credCase) (int, error) {
@@ -193,8 +192,9 @@ func runCredCase(d *sql.DB, c credCase) (int, error) {
 func TestCredentialSQLRules(t *testing.T) {
 	refused, allowed := 0, 0
 	for _, c := range credCases() {
-		d := credDB(t)
+		d, done := credDB(t)
 		at, err := runCredCase(d, c)
+		done()
 		if (err == nil) != c.ok || (err != nil && at != len(c.steps)-1) || (err != nil && err.Error() == "no row touched") {
 			t.Errorf("WRONG %s: step %d, %v", c.name, at, err)
 			continue
@@ -209,7 +209,7 @@ func TestCredentialSQLRules(t *testing.T) {
 		t.Fatalf("too few cases ran: refused=%d allowed=%d", refused, allowed)
 	}
 	// The one gate statement leaves no secret behind.
-	d := credDB(t)
+	d, _ := credDB(t)
 	if _, err := runCredCase(d, credCase{steps: []string{credGate, credRow(credUIDA, credKeyA, credAcctA), credRow(credUIDB, credKeyB, credAcctB), credRevoke}}); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestCredentialSQLRules(t *testing.T) {
 
 // Every trigger must carry at least one case: dropping it must turn a case red.
 func TestCredentialTriggersEachMatter(t *testing.T) {
-	d0 := credDB(t)
+	d0, done0 := credDB(t)
 	rows, err := d0.Query(`SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'credential_%' ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
@@ -233,13 +233,14 @@ func TestCredentialTriggersEachMatter(t *testing.T) {
 		names = append(names, s)
 	}
 	rows.Close()
+	done0()
 	if len(names) != 11 {
 		t.Fatalf("expected 11 credential triggers, found %d: %v", len(names), names)
 	}
 	for _, tr := range names {
 		changed := 0
 		for _, c := range credCases() {
-			d := credDB(t)
+			d, done := credDB(t)
 			if _, err := d.Exec("DROP TRIGGER " + tr); err != nil {
 				t.Fatal(err)
 			}
@@ -253,6 +254,7 @@ func TestCredentialTriggersEachMatter(t *testing.T) {
 					changed++
 				}
 			}
+			done()
 		}
 		if changed == 0 {
 			t.Errorf("trigger %s carries no case", tr)
