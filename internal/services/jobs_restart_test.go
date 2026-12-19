@@ -1,0 +1,162 @@
+package services
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"lifeops-tracker/internal/repository"
+)
+
+// GYST-200 code review items 2, 4 and 5.
+
+// Item 2: an unknown send is asked about at 1 minute, not at the next
+// six-hour slot. The slot job and its steps are already done and the clock is
+// one minute past the send; a tick must make the query job.
+func TestJobUnknownRecheckRunsOnTheTickNotTheSlot(t *testing.T) {
+	f, loc, _ := newSlotFixture(t)
+	f.P.status.Store(500)
+	f.E.RegisterAdapter(&fakeAdapter{url: f.P.srv.URL, query: func(repository.Effect) (QueryAnswer, error) { return QueryFound, nil }})
+	f.Clk.Set(time.Date(2026, 12, 1, 7, 0, 0, 0, loc))
+	f.R.Start(context.Background())
+	waitForJobs(t, "slot and steps done", func() bool {
+		f.Tk.Fire()
+		return n1(f.DB, `SELECT count(*) FROM jobs WHERE kind IN ('recon.six_hour','recon.effects','recon.training','recon.freshness') AND state='done'`) == 4
+	})
+	id := addProbeJob(t, f.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, f.Clk.Now(), f.Clk.Now().Add(10*time.Hour))
+	waitForJobs(t, "the send went out and ended unknown", func() bool {
+		f.Tk.Fire()
+		return effectStateOf(f.DB, id) == "unknown"
+	})
+	f.Clk.Add(30 * time.Second)
+	for i := 0; i < 20; i++ { // not due yet: no recheck job
+		f.Tk.Fire()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := n1(f.DB, `SELECT count(*) FROM jobs WHERE dedupe_key LIKE 'recon.effects.recheck:%'`); n != 0 {
+		t.Fatalf("%d recheck jobs before the 1 minute mark", n)
+	}
+	f.Clk.Add(40 * time.Second)
+	waitForJobs(t, "the 1 minute check resolved the effect", func() bool {
+		f.Tk.Fire()
+		return effectStateOf(f.DB, id) == "sent"
+	})
+	if n1(f.DB, `SELECT count(*) FROM jobs WHERE dedupe_key LIKE 'recon.effects.recheck:%'`) == 0 {
+		t.Fatal("the answer did not come from a recheck job")
+	}
+	if f.P.total() != 1 {
+		t.Fatalf("%d requests, want 1", f.P.total())
+	}
+}
+
+// Item 5: a panic that is caught in the scheduler or in a worker does not end
+// it. The scheduler panics once, then the six-hour job still runs; a worker
+// panics once in every lane, then a job of each lane still runs.
+func TestJobSchedulerAndWorkersRestartAfterPanic(t *testing.T) {
+	old := PanicRestartDelay
+	PanicRestartDelay = 5 * time.Millisecond
+	defer func() { PanicRestartDelay = old }()
+	f, loc, _ := newSlotFixture(t)
+	var schedPanics, workerPanics atomic.Int32
+	f.R.Point = func(p string) {
+		switch p {
+		case "scheduler_tick":
+			if schedPanics.Add(1) == 1 {
+				panic("scheduler bug")
+			}
+		case "worker_tick":
+			if workerPanics.Add(1) <= int32(len(LaneSizes)) {
+				panic("worker bug")
+			}
+		}
+	}
+	f.Clk.Set(time.Date(2026, 12, 1, 6, 0, 10, 0, loc))
+	t0 := f.Clk.Now()
+	ids := []int64{}
+	for i, lane := range []string{repository.LaneCritical, repository.LaneNormal, repository.LaneAI} {
+		ids = append(ids, f.enqueue(t, i, "lane."+lane, lane, repository.ClassInternal, t0))
+	}
+	f.R.Start(context.Background())
+	waitForJobs(t, "the six-hour job and the lane jobs ran after the panics", func() bool {
+		f.Tk.Fire()
+		for _, id := range ids {
+			if f.state(id) != "done" {
+				return false
+			}
+		}
+		return n1(f.DB, `SELECT count(*) FROM jobs WHERE kind='recon.six_hour' AND state='done'`) == 1
+	})
+	if schedPanics.Load() < 2 || workerPanics.Load() <= int32(len(LaneSizes)) {
+		t.Fatalf("VACUOUS: scheduler ticks %d, worker ticks %d", schedPanics.Load(), workerPanics.Load())
+	}
+}
+
+// Item 4 (GATE J2-3): the write lock is busy for longer than the lease, so
+// renewals fail. The effect is sent once, nothing doubles, and no job stays
+// open once the lock is back.
+func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long")
+	}
+	env := newJobsEnv(t)
+	env.DB.SetMaxOpenConns(4)
+	p := newJobsProvider(t, func() time.Duration { return 1500 * time.Millisecond })
+	e := NewJobEngine(env.Repo, env.Mark, time.Now, 600*time.Millisecond) // renewal every 200 ms
+	e.SetGate(env.Gate)
+	e.RegisterAdapter(&fakeAdapter{url: p.srv.URL, client: &http.Client{Timeout: 5 * time.Second}})
+	probeKinds(t, e, time.Minute)
+	now := time.Now()
+	for i := 1; i <= 4; i++ {
+		addProbeJob(t, env.Repo, i, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, now, now.Add(time.Hour))
+		addProbeJob(t, env.Repo, 100+i, "probe.internal", repository.LaneNormal, repository.ClassInternal, 0, now, now)
+	}
+	// Another connection holds the write lock while the sends are out.
+	holder, err := env.DB.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	for w := 0; w < 4; w++ {
+		go func() {
+			defer func() { recover(); done <- struct{}{} }()
+			for ctx.Err() == nil {
+				if ok, _ := e.ClaimAndRun(ctx, repository.LaneNormal); !ok {
+					time.Sleep(30 * time.Millisecond)
+				}
+			}
+		}()
+	}
+	// Wait until sends are in flight, then keep the lock past two leases.
+	if !pollUntil(5*time.Second, func() bool { return n1(env.DB, `SELECT count(*) FROM job_effects WHERE state='sending'`) > 0 }) {
+		t.Fatal("VACUOUS: no send in flight")
+	}
+	if _, err := holder.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1400 * time.Millisecond)
+	holder.ExecContext(context.Background(), `ROLLBACK`)
+	holder.Close()
+	end := time.Now().Add(40 * time.Second)
+	for time.Now().Before(end) && n1(env.DB, `SELECT count(*) FROM jobs WHERE state IN ('ready','running')`) > 0 {
+		time.Sleep(200 * time.Millisecond)
+	}
+	stop()
+	for w := 0; w < 4; w++ {
+		<-done
+	}
+	if _, doubled := p.counts(); doubled != 0 {
+		t.Fatalf("%d keys reached the provider twice", doubled)
+	}
+	if open := n1(env.DB, `SELECT count(*) FROM jobs WHERE state IN ('ready','running')`); open != 0 {
+		t.Fatalf("%d jobs stuck open after the lock came back", open)
+	}
+	if twice := n1(env.DB, `SELECT count(*) FROM (SELECT job_id FROM probe_runs GROUP BY job_id HAVING count(*)>1)`); twice != 0 {
+		t.Fatalf("%d DB-only jobs ran twice", twice)
+	}
+	var _ sql.NullString
+	jobsReport(t, env.DB, p, "busy lock")
+}

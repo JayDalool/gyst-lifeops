@@ -419,6 +419,22 @@ func unknownCheckDue(checks int, age time.Duration) bool {
 	return checks < len(schedule) && age >= schedule[checks]
 }
 
+// UnknownCheckDue reports whether any effect in doubt is due for a provider
+// query now. The runner asks it on every tick so the 1, 5 and 30 minute checks
+// happen on time and not only at the next six-hour slot (GYST-200 code review).
+func (e *JobEngine) UnknownCheckDue(ctx context.Context) (bool, error) {
+	rows, err := e.repo.UnknownEffects(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, eff := range rows {
+		if unknownCheckDue(eff.Checks, e.now().Sub(eff.SendingAt)) && e.adapter(eff.Adapter) != nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // ReconcileUnknown asks each adapter that can about each due effect in doubt.
 // Found: sent. Absent: not_sent 'absent' (no new attempt, ever). A query
 // error keeps it unknown and counts one check. Before an answer is written

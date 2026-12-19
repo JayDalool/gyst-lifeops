@@ -6,9 +6,12 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"lifeops-tracker/internal/clock"
 )
 
 // immediateTxAdmissionTimeout bounds queue wait plus connection checkout
@@ -22,6 +25,10 @@ var ErrWriteQueueTimeout = fmt.Errorf("write queue: %w", context.DeadlineExceede
 
 // ErrNestedImmediateTx: the body asked for a second immediate transaction on
 // the same database while holding the first one, which would wait on itself.
+// SlowTxLimit is how long one write transaction may hold the lock before it
+// is logged (GYST-200 J2-3).
+const SlowTxLimit = 200 * time.Millisecond
+
 var ErrNestedImmediateTx = errors.New("nested immediate transaction on the same database")
 
 // writeQueues is shared by every Repository and pool that opens the same
@@ -177,6 +184,16 @@ func (r *Repository) immediateTx(ctx context.Context, fn func(conn *sql.Conn) er
 		}
 		return err
 	}
+	// GYST-200 GATE J2-3: the write lock is held from here to the end. A
+	// transaction over the slow limit is logged (fixed text and a count, never
+	// SQL), because the 60 s claim bound holds only while the steady writers
+	// stay short. Runs on every exit, so a rolled-back long one is seen too.
+	held := clock.System().Now()
+	defer func() {
+		if d := time.Since(held); d > SlowTxLimit {
+			slog.Warn("slow write transaction", "event", "db.slow_tx", "ms", d.Milliseconds())
+		}
+	}()
 	// A caller who cancelled during BEGIN gets the cancel before the body runs.
 	if err := ctx.Err(); err != nil {
 		return err

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,9 @@ type JobRunner struct {
 	// Loc is the application zone; when set the runner also makes the
 	// six-hour slot job and the daily prune job (at start and on every tick).
 	Loc *time.Location
+	// Point is the test hook (a panic in it is how the restart tests stop the
+	// scheduler or a worker); nil in production.
+	Point func(string)
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -85,15 +89,50 @@ func (r *JobRunner) Start(ctx context.Context) {
 // on every tick. EnsureSlot is idempotent by dedupe key.
 func (r *JobRunner) scheduler(ctx context.Context) {
 	defer r.wg.Done()
+	r.supervise(ctx, "scheduler", func() { r.schedulerLoop(ctx) })
+}
+
+// PanicRestartDelay is the pause before a panicked scheduler or worker starts
+// again. A var so tests do not wait.
+var PanicRestartDelay = time.Second
+
+// supervise runs body and, when it panics, logs type and place only and starts
+// it again (GYST-200 code review: a caught panic used to end the scheduler or
+// worker for the life of the process, so no six-hour job or claim ever ran
+// again). It returns when body returns normally or ctx ends.
+func (r *JobRunner) supervise(ctx context.Context, name string, body func()) {
+	for ctx.Err() == nil {
+		if !r.runGuarded(name, body) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(PanicRestartDelay):
+		}
+	}
+}
+
+// runGuarded reports whether body panicked.
+func (r *JobRunner) runGuarded(name string, body func()) (panicked bool) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			typ, at := panicsafe.Describe(rec)
-			slog.Error("job scheduler panicked", "event", "jobs.scheduler_panic", "type", typ, "at", at)
+			slog.Error("job "+name+" panicked and restarts", "event", "jobs."+name+"_panic", "type", typ, "at", at)
+			panicked = true
 		}
 	}()
+	body()
+	return false
+}
+
+func (r *JobRunner) schedulerLoop(ctx context.Context) {
 	ticks, stop := r.ticker()
 	defer stop()
 	for {
+		if r.Point != nil {
+			r.Point("scheduler_tick")
+		}
 		now := r.e.now()
 		if _, _, err := EnsureSlot(ctx, r.e.repo, r.Loc, now); err != nil && ctx.Err() == nil {
 			slog.Warn("job slot not made", "event", "jobs.slot_failed")
@@ -103,11 +142,27 @@ func (r *JobRunner) scheduler(ctx context.Context) {
 			DedupeKey: "jobs.prune:" + day, Origin: "schedule", Due: now, Now: now}); err != nil && ctx.Err() == nil {
 			slog.Warn("job prune not made", "event", "jobs.prune_failed")
 		}
+		r.enqueueUnknownRecheck(ctx, now)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks:
 		}
+	}
+}
+
+// enqueueUnknownRecheck makes a provider-query job when an effect in doubt is
+// due for its 1, 5 or 30 minute check, at most one per minute (the dedupe key),
+// so the check does not wait for the six-hour slot. It makes no row when
+// nothing is due, so an idle server writes nothing here.
+func (r *JobRunner) enqueueUnknownRecheck(ctx context.Context, now time.Time) {
+	due, err := r.e.UnknownCheckDue(ctx)
+	if err != nil || !due {
+		return
+	}
+	if _, _, err := r.e.repo.EnqueueJob(ctx, repository.JobSpec{Kind: ReconEffectsKind, Lane: repository.LaneNormal, Class: repository.ClassRead,
+		DedupeKey: "recon.effects.recheck:" + strconv.FormatInt(now.Unix()/60, 10), Origin: "schedule", Due: now, Now: now}); err != nil && ctx.Err() == nil {
+		slog.Warn("job recheck not made", "event", "jobs.recheck_failed")
 	}
 }
 
@@ -153,17 +208,18 @@ func (r *JobRunner) Close(d time.Duration) bool {
 // and the old one retires when its job finally returns (N11).
 func (r *JobRunner) worker(ctx context.Context, lane string) {
 	defer r.wg.Done()
-	defer func() {
-		if rec := recover(); rec != nil {
-			typ, at := panicsafe.Describe(rec)
-			slog.Error("job worker panicked", "event", "jobs.worker_panic", "lane", lane, "type", typ, "at", at)
-		}
-	}()
+	r.supervise(ctx, "worker", func() { r.workerLoop(ctx, lane) })
+}
+
+func (r *JobRunner) workerLoop(ctx context.Context, lane string) {
 	ticks, stop := r.ticker()
 	defer stop()
 	replaced := false
 	for {
 		for { // drain: claim until nothing is due
+			if r.Point != nil {
+				r.Point("worker_tick")
+			}
 			ran, stuck := r.runOne(ctx, lane)
 			if stuck {
 				if !replaced && ctx.Err() == nil {
