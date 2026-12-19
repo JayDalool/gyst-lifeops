@@ -116,11 +116,28 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 		addProbeJob(t, env.Repo, i, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, now, now.Add(time.Hour))
 		addProbeJob(t, env.Repo, 100+i, "probe.internal", repository.LaneNormal, repository.ClassInternal, 0, now, now)
 	}
-	// Another connection holds the write lock past the 5 s busy timeout while the sends are out.
+	// Another connection takes the write lock the moment the first sending row is
+	// committed (the repository hook runs right after that commit) and keeps it
+	// past the 5 s busy timeout, so the renewals and the settles of the sends in
+	// flight fail instead of waiting.
 	holder, err := env.DB.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	var once atomic.Bool
+	released := make(chan struct{})
+	env.Repo.SetJobsHook(func(p string) {
+		if p == "after_sending_commit" && once.CompareAndSwap(false, true) {
+			if _, err := holder.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
+				t.Error(err)
+			}
+			time.AfterFunc(7*time.Second, func() {
+				holder.ExecContext(context.Background(), `ROLLBACK`)
+				holder.Close()
+				close(released)
+			})
+		}
+	})
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	for w := 0; w < 4; w++ {
@@ -133,16 +150,14 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 			}
 		}()
 	}
-	// Wait until sends are in flight, then keep the lock past two leases.
-	if !pollUntil(5*time.Second, func() bool { return n1(env.DB, `SELECT count(*) FROM job_effects WHERE state='sending'`) > 0 }) {
+	if !once.Load() && !pollUntil(5*time.Second, once.Load) {
 		t.Fatal("VACUOUS: no send in flight")
 	}
-	if _, err := holder.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
-		t.Fatal(err)
+	select {
+	case <-released:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the lock was never released")
 	}
-	time.Sleep(5800 * time.Millisecond) // past the 5 s busy timeout: renewals and settles fail, not just wait
-	holder.ExecContext(context.Background(), `ROLLBACK`)
-	holder.Close()
 	end := time.Now().Add(40 * time.Second)
 	for time.Now().Before(end) && n1(env.DB, `SELECT count(*) FROM jobs WHERE state IN ('ready','running')`) > 0 {
 		skew.Add(int64(3 * time.Minute)) // retries wait 1, 5, 30 min: every pass makes the next due
@@ -163,8 +178,17 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	}
 	// Not vacuous: the busy lock must have cost at least one lease, or renewals
 	// never failed and the test proved nothing.
-	if n1(env.DB, `SELECT coalesce(sum(attempts),0) FROM jobs`) <= n1(env.DB, `SELECT count(*) FROM jobs`) {
-		t.Fatal("VACUOUS: no lease ran out while the lock was busy")
+	if n1(env.DB, `SELECT coalesce(sum(attempts),0) FROM jobs`) <= n1(env.DB, `SELECT count(*) FROM jobs`) &&
+		n1(env.DB, `SELECT count(*) FROM job_effects WHERE state='unknown'`) == 0 {
+		rows, _ := env.DB.Query(`SELECT id, kind, state, attempts, failures, coalesce(code,'') FROM jobs ORDER BY id`)
+		for rows.Next() {
+			var id, at, fa int
+			var k, st, c string
+			rows.Scan(&id, &k, &st, &at, &fa, &c)
+			t.Logf("job %d %s %s attempts=%d failures=%d code=%s", id, k, st, at, fa, c)
+		}
+		rows.Close()
+		t.Fatal("VACUOUS: the busy lock cost no lease and no send")
 	}
 	jobsReport(t, env.DB, p, "busy lock")
 }
