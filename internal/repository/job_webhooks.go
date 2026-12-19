@@ -68,19 +68,3 @@ func (r *Repository) AcceptWebhookEvent(ctx context.Context, spec WebhookSpec) (
 	}
 	return jobID, accepted, err
 }
-
-// PruneWebhookEvents deletes events received before cutoff (webhook ids are kept
-// 30 days). A key is never freed while a producer can still make it again:
-// the caller passes a cutoff older than the provider's replay window.
-func (r *Repository) PruneWebhookEvents(ctx context.Context, cutoff time.Time) (int64, error) {
-	var n int64
-	err := r.immediateTx(ctx, func(conn *sql.Conn) error {
-		res, err := conn.ExecContext(ctx, `DELETE FROM job_webhook_events WHERE received_at < ?`, clock.FormatInstant(cutoff))
-		if err != nil {
-			return err
-		}
-		n, _ = res.RowsAffected()
-		return nil
-	})
-	return n, err
-}

@@ -127,7 +127,18 @@ func (r *JobRunner) Close(d time.Duration) bool {
 		cancel()
 	}
 	done := make(chan struct{})
-	go func() { r.wg.Wait(); close(done) }()
+	go func() {
+		// Same panic rule as the other job goroutines (GYST-200 review LOW): type
+		// and place only. done is closed either way so Close still returns.
+		defer func() {
+			if rec := recover(); rec != nil {
+				typ, at := panicsafe.Describe(rec)
+				slog.Error("job close panicked", "event", "jobs.close_panic", "type", typ, "at", at)
+			}
+			close(done)
+		}()
+		r.wg.Wait()
+	}()
 	select {
 	case <-done:
 		return true

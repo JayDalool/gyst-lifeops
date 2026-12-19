@@ -31,7 +31,7 @@
 
 <section class="card mt-24 settings-card" id="jobs-sends">
   <h2 class="section-title">Sends</h2>
-  {{if .SendsOpen}}<p>Sends are open.{{if .Held}} The data was restored: open send jobs were held, not sent. They are listed under Needs a look.{{end}}</p>
+  {{if .SendsOpen}}<p>Sends are open.{{if .Held}} The data was restored: open send jobs were held and will not be sent again. A send that may have gone out before the restore is listed under Needs a look.{{end}}</p>
   {{else}}<p><strong>{{.ClosedText}}</strong></p><p class="meta">Jobs that only change GYST's own data still run.</p>{{end}}
 </section>
 

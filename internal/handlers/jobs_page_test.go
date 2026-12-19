@@ -204,7 +204,7 @@ func TestJobsPageEmptyAndClosedStates(t *testing.T) {
 		t.Error("unknown reason must fall back to a fixed sentence")
 	}
 	h.Jobs = fakeGate{services.SendsGate{Open: true, Held: true}}
-	if got := jobsReq(t, h, c, http.MethodGet, "/settings/jobs").Body.String(); !strings.Contains(got, "held, not sent") {
+	if got := jobsReq(t, h, c, http.MethodGet, "/settings/jobs").Body.String(); !strings.Contains(got, "will not be sent again") {
 		t.Error("held restore not explained")
 	}
 }

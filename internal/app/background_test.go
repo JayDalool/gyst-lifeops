@@ -158,7 +158,9 @@ func TestEveryGoStatementIsGuarded(t *testing.T) {
 		"internal/secretary/fresh.go (*Freshener).EnsureFresh": true,
 		// GYST-200: the lease renewal goroutine recovers and logs type and place only.
 		"internal/services/jobs_engine.go (*JobEngine).Process": true,
-		// GYST-200 J2: lane workers, the slot scheduler and the job goroutine each recover and log type and place only.
+		// GYST-200 J2: each entry names a whole function, so the test cannot tell WHICH go statement in it is
+		// guarded; reviewers check by reading. Every goroutine they start recovers and logs type and place only:
+		// Start -> scheduler, spawn -> worker, Close -> its wait goroutine, runOne -> the job goroutine.
 		"internal/services/jobs_runner.go (*JobRunner).Start":  true,
 		"internal/services/jobs_runner.go (*JobRunner).spawn":  true,
 		"internal/services/jobs_runner.go (*JobRunner).Close":  true,

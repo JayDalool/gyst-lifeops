@@ -33,7 +33,7 @@ var jobStateText = map[string]string{
 var jobCodeText = map[string]string{
 	"":               "",
 	"crash":          "The app stopped while it was sending. GYST does not know if it went out.",
-	"restored":       "The data was restored while this was open. It is held, not sent.",
+	"restored":       "The data was restored while this was open. Open sends were held and are not sent again; any send that may have gone out before is listed under Needs a look.",
 	"unknown_effect": "A send may or may not have gone out. It is never sent again by itself.",
 	"lost":           "The job kept losing its worker and was stopped.",
 	"panic":          "The job hit an internal error.",
