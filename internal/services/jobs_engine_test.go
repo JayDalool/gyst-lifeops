@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -629,4 +630,94 @@ func TestJobAIJobsAreEffectJobs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// GYST-200 c4 (engine part, fake provider; the push adapter is J4): a real
+// HTTP timeout after the request left makes the effect unknown; a later
+// provider query over HTTP resolves it, and nothing is ever sent again. The
+// "arrived" case answers found (job done), the "lost" case answers absent
+// (not sent, job failed, still not re-sent).
+func TestJobEngineTimeoutThenProviderQueryNeverResends(t *testing.T) {
+	for _, tc := range []struct{ name, arrives, eff, job string }{
+		{"arrived", "yes", "sent", "done"},
+		{"lost", "no", "not_sent", "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			arrived := map[string]int{}
+			queries := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				k := r.URL.Query().Get("k")
+				switch r.URL.Path {
+				case "/send":
+					if tc.arrives == "yes" {
+						mu.Lock()
+						arrived[k]++
+						mu.Unlock()
+					}
+					time.Sleep(400 * time.Millisecond) // longer than the client's timeout
+				case "/query":
+					mu.Lock()
+					queries++
+					n := arrived[k]
+					mu.Unlock()
+					if n == 0 {
+						w.WriteHeader(404)
+					}
+				}
+			}))
+			defer srv.Close()
+			f := newEngineFixture(t)
+			ad := &fakeAdapter{url: srv.URL, client: &http.Client{Timeout: 80 * time.Millisecond}}
+			ad.query = func(e repository.Effect) (QueryAnswer, error) {
+				resp, err := http.Get(srv.URL + "/query?k=" + e.Client)
+				if err != nil {
+					return 0, err
+				}
+				resp.Body.Close()
+				if resp.StatusCode == 404 {
+					return QueryAbsent, nil
+				}
+				return QueryFound, nil
+			}
+			f.E.RegisterAdapter(ad)
+			id := f.effectJob(t, 1)
+			f.run(t)
+			if st := effectStateOf(f.DB, id); st != "unknown" {
+				t.Fatalf("after the timeout the effect is %q, want unknown", st)
+			}
+			f.At = f.At.Add(61 * time.Second)
+			if n, _ := f.E.ReconcileUnknown(f.ctx); n != 1 {
+				t.Fatalf("checks made = %d, want 1", n)
+			}
+			js, _ := f.jobState(id)
+			if st := effectStateOf(f.DB, id); st != tc.eff || js != tc.job {
+				t.Fatalf("after the query: effect %s job %s, want %s %s", st, js, tc.eff, tc.job)
+			}
+			for i := 0; i < 5; i++ { // restarts and days later: never sent again
+				f.At = f.At.Add(26 * time.Hour)
+				f.run(t)
+				f.E.ReconcileUnknown(f.ctx)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if tc.arrives == "yes" && arrived[f.clientKeyOf(t, id)] != 1 {
+				t.Fatalf("provider saw the key %d times, want 1", arrived[f.clientKeyOf(t, id)])
+			}
+			if queries != 1 {
+				t.Fatalf("provider queried %d times, want 1 (a resolved effect is not asked again)", queries)
+			}
+		})
+	}
+}
+
+func effectStateOf(d *sql.DB, jobID int64) (s string) {
+	d.QueryRow(`SELECT state FROM job_effects WHERE job_id = ?`, jobID).Scan(&s)
+	return
+}
+
+func (f *engineFixture) clientKeyOf(t *testing.T, jobID int64) (k string) {
+	t.Helper()
+	f.DB.QueryRow(`SELECT client_key FROM job_effects WHERE job_id = ?`, jobID).Scan(&k)
+	return
 }
