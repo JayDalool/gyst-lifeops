@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"math/rand"
 	"testing"
@@ -124,49 +125,72 @@ func TestCameraKeptWriterCases(t *testing.T) {
 // Every stored 1 must also hold under the old rule at the stored grams, so the
 // previous binary labels it too after a rollback; a label is lost only where the
 // posted value differs from the displayed one.
+// Still 1000 random reviews, saved 20 to a meal (the per-meal cap): one write
+// per review made this the slowest test in the package and, with -race, pushed
+// the package over CI's 10-minute limit (GYST-195). Each case is found again by
+// its own name, so no case is checked against another's row.
 func TestCameraKeptPropertyOverManyReviews(t *testing.T) {
 	s, _ := diaryService(t)
 	rng := rand.New(rand.NewSource(195))
-	for i := 0; i < 1000; i++ {
-		places := []float64{10, 100, 1000}[rng.Intn(3)]
-		grams := math.Round((0.05+rng.Float64()*400)*places) / places
-		if grams <= 0 {
-			continue
-		}
-		est := nut(float64(50+rng.Intn(900)), float64(1+rng.Intn(50)), float64(1+rng.Intn(80)), float64(1+rng.Intn(40)))
-		shown := RoundNutrients(CameraScale(*est, grams, 100))
-		posted := models.Nutrients{Kcal: shown.Kcal, ProteinG: shown.ProteinG, CarbsG: shown.CarbsG, FatG: shown.FatG}
-		typed := [4]bool{rng.Intn(3) == 0, rng.Intn(3) == 0, rng.Intn(3) == 0, rng.Intn(3) == 0}
-		for f, p := range []**float64{&posted.Kcal, &posted.ProteinG, &posted.CarbsG, &posted.FatG} {
-			if typed[f] {
-				v := math.Round(**p/1) + 0.0
-				if v == **p {
-					v += 1
+	type reviewCase struct {
+		typed [4]bool
+		grams float64
+	}
+	for batch := 0; batch < 50; batch++ {
+		var items []CameraItem
+		cases := map[string]reviewCase{}
+		for n := 0; n < maxCameraItems; n++ {
+			i := batch*maxCameraItems + n
+			places := []float64{10, 100, 1000}[rng.Intn(3)]
+			grams := math.Round((0.05+rng.Float64()*400)*places) / places
+			if grams <= 0 {
+				continue
+			}
+			est := nut(float64(50+rng.Intn(900)), float64(1+rng.Intn(50)), float64(1+rng.Intn(80)), float64(1+rng.Intn(40)))
+			shown := RoundNutrients(CameraScale(*est, grams, 100))
+			posted := models.Nutrients{Kcal: shown.Kcal, ProteinG: shown.ProteinG, CarbsG: shown.CarbsG, FatG: shown.FatG}
+			typed := [4]bool{rng.Intn(3) == 0, rng.Intn(3) == 0, rng.Intn(3) == 0, rng.Intn(3) == 0}
+			for f, p := range []**float64{&posted.Kcal, &posted.ProteinG, &posted.CarbsG, &posted.FatG} {
+				if typed[f] {
+					v := math.Round(**p/1) + 0.0
+					if v == **p {
+						v += 1
+					}
+					*p = &v
 				}
-				*p = &v
+			}
+			name := fmt.Sprintf("Prop %d", i)
+			cases[name] = reviewCase{typed: typed, grams: grams}
+			items = append(items, CameraItem{Name: name, Grams: grams, AIEstGrams: cp(100), AIEstNutrients: est, Nutrients: posted})
+		}
+		got := keptSave(t, s, true, items...)
+		seen := 0
+		for _, it := range got {
+			c, ok := cases[it.Name]
+			if !ok {
+				continue
+			}
+			seen++
+			e := it.Estimated()
+			labelled := [4]bool{e.Kcal, e.ProteinG, e.CarbsG, e.FatG}
+			old := models.EstimatedValues{
+				Kcal:     models.EstimateHolds(it.Kcal, it.AIEstKcal, *it.Grams, *it.AIEstGrams),
+				ProteinG: models.EstimateHolds(it.ProteinG, it.AIEstProteinG, *it.Grams, *it.AIEstGrams),
+				CarbsG:   models.EstimateHolds(it.CarbsG, it.AIEstCarbsG, *it.Grams, *it.AIEstGrams),
+				FatG:     models.EstimateHolds(it.FatG, it.AIEstFatG, *it.Grams, *it.AIEstGrams),
+			}
+			oldL := [4]bool{old.Kcal, old.ProteinG, old.CarbsG, old.FatG}
+			for f := range labelled {
+				if labelled[f] == c.typed[f] {
+					t.Fatalf("%s field %d: labelled %v but typed %v (grams %v)", it.Name, f, labelled[f], c.typed[f], c.grams)
+				}
+				if labelled[f] && !oldL[f] {
+					t.Fatalf("%s field %d labelled but not under the old rule", it.Name, f)
+				}
 			}
 		}
-		got := keptSave(t, s, true, CameraItem{Name: "Prop", Grams: grams, AIEstGrams: cp(100), AIEstNutrients: est, Nutrients: posted})
-		if len(got) == 0 {
-			continue
-		}
-		it := got[len(got)-1]
-		e := it.Estimated()
-		labelled := [4]bool{e.Kcal, e.ProteinG, e.CarbsG, e.FatG}
-		old := models.EstimatedValues{
-			Kcal:     models.EstimateHolds(it.Kcal, it.AIEstKcal, *it.Grams, *it.AIEstGrams),
-			ProteinG: models.EstimateHolds(it.ProteinG, it.AIEstProteinG, *it.Grams, *it.AIEstGrams),
-			CarbsG:   models.EstimateHolds(it.CarbsG, it.AIEstCarbsG, *it.Grams, *it.AIEstGrams),
-			FatG:     models.EstimateHolds(it.FatG, it.AIEstFatG, *it.Grams, *it.AIEstGrams),
-		}
-		oldL := [4]bool{old.Kcal, old.ProteinG, old.CarbsG, old.FatG}
-		for f := range labelled {
-			if labelled[f] == typed[f] {
-				t.Fatalf("review %d field %d: labelled %v but typed %v (grams %v)", i, f, labelled[f], typed[f], grams)
-			}
-			if labelled[f] && !oldL[f] {
-				t.Fatalf("review %d field %d labelled but not under the old rule", i, f)
-			}
+		if seen != len(cases) {
+			t.Fatalf("batch %d: read back %d of %d saved reviews", batch, seen, len(cases))
 		}
 	}
 }
