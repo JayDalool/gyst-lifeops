@@ -44,7 +44,7 @@ type Profile struct {
 
 var (
 	segmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-	queryKeyPat    = regexp.MustCompile(`^[a-z_]{1,32}$`)
+	queryKeyPat    = regexp.MustCompile(`^[A-Za-z_]{1,32}$`)
 	hostPattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 )
 

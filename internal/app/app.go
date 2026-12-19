@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/config"
@@ -18,6 +19,7 @@ import (
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/providers/hevy"
 	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/sealbox"
 	"lifeops-tracker/internal/services"
 	"lifeops-tracker/internal/spendmeter"
 	"lifeops-tracker/internal/tzdb"
@@ -115,6 +117,23 @@ func New(cfg Config) (*App, error) {
 			log.Printf("audit write failed: session.revoked_all")
 		}
 	}
+	// The integration gate (GYST-201 K2): markers and gate rows are read before
+	// any loop starts, so a restored older database can't bring a revoked
+	// integration back. A failure stops startup rather than run ungated.
+	credDir := filepath.Join(filepath.Dir(cfg.DBPath), "credentials")
+	credStore := &services.CredentialStore{Repo: repo, Dir: credDir, Now: service.Now}
+	gate, err := services.NewIntegrations(repo, credStore, services.GatedIntegrations...)
+	if err != nil {
+		database.Close()
+		return nil, fmt.Errorf("integration gate: %w", err)
+	}
+	gate.Now = service.Now
+	gate.Actor = repository.AuditEvent{ActorType: services.AuditActorHuman, ActorRef: "owner", Ingress: services.AuditIngressInternal}
+	if _, err := gate.Start(context.Background()); err != nil {
+		database.Close()
+		return nil, fmt.Errorf("integration gate start: %w", err)
+	}
+	service.Gate = gate
 	pushContext, cancelPush := context.WithCancel(context.Background())
 	// pushContext is cancelled by Close and drives every background loop.
 	var background sync.WaitGroup
@@ -132,7 +151,16 @@ func New(cfg Config) (*App, error) {
 	service.PruneAuditAtStart(pushContext)
 	spawn("audit", service.RunAuditPruneLoop)
 	if cfg.HevyAPIKey != "" {
-		service.Training = &services.TrainingSync{Provider: hevy.New(cfg.HevyAPIKey)}
+		hevyKey := cfg.HevyAPIKey
+		hevyHTTP, herr := services.NewScopedClient(gate, services.HevyProfile(), func(context.Context) (sealbox.Secret, error) {
+			return sealbox.NewSecret([]byte(hevyKey)), nil
+		}, nil)
+		if herr != nil {
+			database.Close()
+			return nil, fmt.Errorf("hevy client: %w", herr)
+		}
+		hevyHTTP.Timeout = 20 * time.Second
+		service.Training = &services.TrainingSync{Provider: hevy.NewScoped(hevyHTTP)}
 		spawn("training", service.RunTrainingSync)
 	}
 	webHandler := handlers.New(service, cfg.TemplateDir)

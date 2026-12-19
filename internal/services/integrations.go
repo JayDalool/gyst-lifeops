@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -54,6 +55,7 @@ type Integrations struct {
 	known   map[string]bool
 	latched map[string]bool
 	pending map[string]bool // revokes whose marker or commit failed
+	actors  map[string]repository.AuditEvent
 	next    int
 	cancels map[string]map[int]context.CancelFunc
 }
@@ -62,7 +64,7 @@ type Integrations struct {
 // pattern as the gate table.
 func NewIntegrations(repo *repository.Repository, store *CredentialStore, names ...string) (*Integrations, error) {
 	m := &Integrations{Repo: repo, Store: store, Dir: store.Dir, known: map[string]bool{}, latched: map[string]bool{},
-		pending: map[string]bool{}, cancels: map[string]map[int]context.CancelFunc{}}
+		pending: map[string]bool{}, actors: map[string]repository.AuditEvent{}, cancels: map[string]map[int]context.CancelFunc{}}
 	for _, n := range names {
 		if !integrationNamePattern.MatchString(n) {
 			return nil, ErrCredentialInvalid
@@ -191,6 +193,11 @@ type RevokeResult struct {
 // rows, audit), key files. Any step that fails leaves access off and the
 // revoke pending; RetryPending finishes it.
 func (m *Integrations) Revoke(ctx context.Context, integration string) (RevokeResult, error) {
+	return m.RevokeAs(ctx, integration, m.Actor)
+}
+
+// RevokeAs is Revoke with the actor of the audit row (the signed-in session).
+func (m *Integrations) RevokeAs(ctx context.Context, integration string, actor repository.AuditEvent) (RevokeResult, error) {
 	var res RevokeResult
 	if !m.known[integration] {
 		return res, ErrIntegrationUnknown
@@ -199,6 +206,7 @@ func (m *Integrations) Revoke(ctx context.Context, integration string) (RevokeRe
 	res.Latched = true
 	m.mu.Lock()
 	m.pending[integration] = true
+	m.actors[integration] = actor
 	m.mu.Unlock()
 	return m.finishRevoke(ctx, integration, res)
 }
@@ -210,7 +218,12 @@ func (m *Integrations) finishRevoke(ctx context.Context, integration string, res
 	}
 	res.Marker = true
 	at := m.nowInstant()
-	ev := m.Actor
+	m.mu.Lock()
+	ev, haveActor := m.actors[integration]
+	m.mu.Unlock()
+	if !haveActor {
+		ev = m.Actor
+	}
 	ev.Action, ev.Outcome, ev.Detail = AuditActionCredentialRevoked, AuditOutcomeSuccess, "revoked"
 	ev.TargetRef = "credential:" + integration
 	if err := validateAudit(ev); err != nil {
@@ -285,6 +298,11 @@ func (m *Integrations) Start(ctx context.Context) (SweepReport, error) {
 // first, the marker is removed after, the latch is cleared last: a crash
 // between leaves it revoked.
 func (m *Integrations) TurnOn(ctx context.Context, integration string) error {
+	return m.TurnOnAs(ctx, integration, m.Actor)
+}
+
+// TurnOnAs is TurnOn with the actor of the audit row.
+func (m *Integrations) TurnOnAs(ctx context.Context, integration string, actor repository.AuditEvent) error {
 	if !m.known[integration] {
 		return ErrIntegrationUnknown
 	}
@@ -299,7 +317,7 @@ func (m *Integrations) TurnOn(ctx context.Context, integration string) error {
 		return ErrRevokeUnfinished
 	}
 	at := m.nowInstant()
-	ev := m.Actor
+	ev := actor
 	ev.Action, ev.Outcome, ev.Detail = AuditActionCredentialCreated, AuditOutcomeSuccess, "turned_on"
 	ev.TargetRef = "credential:" + integration
 	if err := validateAudit(ev); err != nil {
@@ -316,4 +334,38 @@ func (m *Integrations) TurnOn(ctx context.Context, integration string) error {
 	delete(m.latched, integration)
 	m.mu.Unlock()
 	return nil
+}
+
+// Names lists the registered integrations, sorted.
+func (m *Integrations) Names() []string {
+	out := make([]string, 0, len(m.known))
+	for n := range m.known {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// State is what the Settings page may show about one integration.
+type IntegrationState struct {
+	Name    string
+	Gate    string // "on" or "revoked"
+	Pending bool   // revoked here, local steps not finished yet
+}
+
+// States reads every registered integration's gate. A read error shows as
+// revoked: when the gate can't be read it is off.
+func (m *Integrations) States(ctx context.Context) []IntegrationState {
+	var out []IntegrationState
+	for _, n := range m.Names() {
+		st := IntegrationState{Name: n, Gate: "revoked"}
+		if m.Allowed(ctx, n) == nil {
+			st.Gate = "on"
+		}
+		m.mu.Lock()
+		st.Pending = m.pending[n]
+		m.mu.Unlock()
+		out = append(out, st)
+	}
+	return out
 }
