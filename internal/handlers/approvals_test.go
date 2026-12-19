@@ -309,6 +309,12 @@ func TestGuardHitInProposalStoresNothing(t *testing.T) {
 	if f.count(`SELECT COUNT(*) FROM approval_requests`) != 0 || f.tasks() != 0 {
 		t.Fatal("a guard hit stored a proposal or a task")
 	}
+	if got := f.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'approval.refuse' AND detail LIKE '%reason=guard%'`); got != 1 {
+		t.Fatalf("guard refusal rows = %d, want 1", got)
+	}
+	if f.count(`SELECT COUNT(*) FROM audit_events WHERE detail LIKE '%4111%' OR target_ref LIKE '%4111%'`) != 0 || strings.Contains(f.logs.String(), "4111") {
+		t.Fatal("the fixture text reached the audit log or the logs")
+	}
 	if strings.Contains(f.page(), secCard) {
 		t.Fatal("the card number reached the page")
 	}
@@ -380,5 +386,28 @@ func TestProjectConfirm(t *testing.T) {
 	}
 	if f.count(`SELECT COUNT(*) FROM projects WHERE name = 'Example garden plan' AND project_kind = 'main' AND target_date = '2027-03-01'`) != 1 {
 		t.Fatal("project fields wrong")
+	}
+}
+
+// Test 8 (rest): dismiss, refuse and project-create rows carry no title either.
+func TestAuditRowsOfDismissRefuseProjectHoldNoTitle(t *testing.T) {
+	proj := secMsg("tool_use", `[`+secToolInput("tu_1", "propose_project", `{"name":"Example lantern festival"}`)+`]`)
+	f := newSecFixture(t, proposeTask(balloons), secText("ok"), proj, secText("ok"))
+	f.on()
+	id, _ := f.proposed(balloons)
+	f.confirm(id, strings.Repeat("0", 64)) // refuse: wrong hash
+	f.do(http.MethodPost, fmt.Sprintf("/approvals/%d/dismiss", id), url.Values{})
+	pid, phash := f.proposed("")
+	if code := f.confirm(pid, phash); code != http.StatusSeeOther {
+		t.Fatalf("project confirm = %d", code)
+	}
+	for _, a := range []string{"approval.refuse", "approval.dismiss", "secretary.project.create", "approval.confirm"} {
+		if f.count(`SELECT COUNT(*) FROM audit_events WHERE action = ?`, a) != 1 {
+			t.Errorf("want exactly one %s row", a)
+		}
+	}
+	if f.count(`SELECT COUNT(*) FROM audit_events WHERE detail LIKE '%balloons%' OR detail LIKE '%lantern%' OR target_ref LIKE '%balloons%' OR target_ref LIKE '%lantern%'`) != 0 ||
+		strings.Contains(f.logs.String(), "balloons") || strings.Contains(f.logs.String(), "lantern") {
+		t.Fatal("a title reached the audit log or the logs")
 	}
 }

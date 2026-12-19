@@ -44,3 +44,18 @@ func (p proposer) Propose(ctx context.Context, kind string, payload []byte, tain
 func (p proposer) Refuse(ctx context.Context, kind, reason string) {
 	p.a.RefuseProposal(ctx, kind, "secretary", reason)
 }
+
+// RefusedToolInput is the provider's hook for a tool input the content check
+// refused (S16). For a propose tool it writes the one approval.refuse row; no
+// approval row exists and nothing is created. Any other tool is ignored.
+func (s *Service) RefusedToolInput(ctx context.Context, tool string) {
+	if s == nil || s.Approvals == nil {
+		return
+	}
+	switch tool {
+	case "propose_task":
+		s.Approvals.RefuseProposal(ctx, "task.create", "secretary", "guard")
+	case "propose_project":
+		s.Approvals.RefuseProposal(ctx, "project.create", "secretary", "guard")
+	}
+}

@@ -247,7 +247,13 @@ func TestProposalWritesOnlyApprovalRows(t *testing.T) {
 	if got := fmt.Sprint(secretarytest.Changed(before, secretarytest.DumpTables(t, r.env.DB))); got != "[ai_spend_ledger approval_requests assistant_turns audit_events]" {
 		t.Fatalf("a proposal changed %s", got)
 	}
-	// A question with no proposal and a pending row in the table updates no approval row.
+	// An expired pending row sits in the table too: asking never writes it (expiry
+	// is worked out on read).
+	if _, err := r.env.DB.Exec(`INSERT INTO approval_requests (agent, kind, origin, payload, payload_hash, idem_key, tainted, status, created_at, expires_at)
+		VALUES ('secretary', 'task.create', 'chat', '{}', ?, ?, 1, 'pending', ?, ?)`,
+		strings.Repeat("a", 64), strings.Repeat("b", 64), clock.FormatInstant(r.env.Svc.Now().Add(-2*time.Hour)), clock.FormatInstant(r.env.Svc.Now().Add(-90*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
 	rowBefore := rowOf(r, `SELECT id||'|'||status||'|'||payload_hash FROM approval_requests`)
 	before = secretarytest.DumpTables(t, r.env.DB)
 	if _, err := r.ask("anything else"); err != nil {
@@ -261,5 +267,39 @@ func TestProposalWritesOnlyApprovalRows(t *testing.T) {
 	}
 	if r.count(`SELECT COUNT(*) FROM tasks`) != 0 {
 		t.Fatal("a task exists before Confirm")
+	}
+}
+
+// A refused proposal (the pending cap) writes no approval row: only the chat,
+// the ledger and one refusal audit row change.
+func TestRefusedProposalChangesOnlyAuditChatLedger(t *testing.T) {
+	use := `{"type":"tool_use","id":"tu_1","name":"propose_task","input":{"title":"Buy 40 example balloons"}}`
+	r := newRig(t, msg("tool_use", `[`+use+`]`), text("It was not saved."))
+	r.on()
+	appr := &approvals.Service{Repo: r.env.Svc.Repo, Audit: r.env.Svc, Guard: func(b []byte) error { return nil },
+		Enabled: func(string) bool { return true }, Now: func() time.Time { return r.env.Svc.Now() }}
+	for _, a := range r.env.Svc.SecretaryActions() {
+		appr.Register(a)
+	}
+	r.svc.Approvals = appr
+	for i := 0; i < approvals.MaxPending; i++ {
+		if _, err := appr.Propose(context.Background(), approvals.ProposeInput{Agent: "secretary", Kind: "task.create", Origin: "chat",
+			Payload: []byte(`{"title":"Example errand"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat, err := secretary.New(secretary.Deps{Service: r.env.Svc, Health: r.hlth, Budget: time.Second, Proposer: r.svc.Proposer()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := secretarytest.DumpTables(t, r.env.DB)
+	if _, err := r.svc.Ask(context.Background(), assistant.Input{Question: "suggest one", Provider: r.prov, Catalogue: cat}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(secretarytest.Changed(before, secretarytest.DumpTables(t, r.env.DB))); got != "[ai_spend_ledger assistant_turns audit_events]" {
+		t.Fatalf("a refused proposal changed %s", got)
+	}
+	if r.count(`SELECT COUNT(*) FROM approval_requests`) != approvals.MaxPending {
+		t.Fatal("a refused proposal left a row")
 	}
 }

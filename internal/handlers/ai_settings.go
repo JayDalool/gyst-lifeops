@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -121,7 +122,8 @@ func (h *Handler) secretaryProvider() assistant.Provider {
 		WithSpendLabel(healthcoach.SecretaryLabel).
 		WithoutFallback().
 		WithContentCheck(assistant.ContentCheck).
-		WithSendBoundary(assistant.SendBoundary)
+		WithSendBoundary(assistant.SendBoundary).
+		WithRefusedToolInput(func(ctx context.Context, tool string) { h.Assistant.RefusedToolInput(ctx, tool) })
 	h.secretaryKey, h.secretaryBuilt = key, built
 	return built
 }
