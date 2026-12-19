@@ -109,3 +109,47 @@ func TestCameraKeptDropOneFieldFallsBackToOldRule(t *testing.T) {
 		})
 	}
 }
+
+// GYST-195 review F1: the "left as shown" test is exact to float noise (1e-6),
+// not to the review's 0.1 step. A typed 500.35 against a displayed 500.4 differs
+// by 0.05, inside the server's 0.11 accept window, and is the owner's number:
+// kept 0, stored as typed, not labelled. A tolerance as wide as 0.09 would call
+// it kept and rewrite it to the server's scaling.
+func TestCameraKeptValueWithinOneStepOfDisplayedIsTyped(t *testing.T) {
+	s, _ := diaryService(t)
+	it := typedKcalItem() // grams 50.04: displays kcal 500.4 and protein 20.0
+	it.Nutrients = models.Nutrients{Kcal: cp(500.35), ProteinG: cp(20)}
+	_, got := keptSaveOne(t, s, newKey(), it)
+	if keptOf(got) != [4]int{0, 1, -1, -1} {
+		t.Fatalf("kept %v", keptOf(got))
+	}
+	if got.Kcal == nil || *got.Kcal != 500.35 {
+		t.Fatalf("typed kcal was not stored as typed: %v", got.Kcal)
+	}
+	if e := got.Estimated(); e.Kcal || !e.ProteinG {
+		t.Fatalf("label %+v", e)
+	}
+}
+
+// GYST-195 review F3: grams 50.05 display 500.5 kcal, but the stored grams round
+// to 50.1, where the estimate rescales to 501.0. Leaving the shown 500.5 is kept
+// (stored as 501.0, still the AI's); typing 501.0 is the owner's number even
+// though it equals the rescale at the stored grams.
+func TestCameraKeptHalfStepGramsRounding(t *testing.T) {
+	s, _ := diaryService(t)
+	mk := func(kcal float64) CameraItem {
+		return CameraItem{Name: "Test stew", Grams: 50.05, AIEstGrams: cp(100), AIEstNutrients: &models.Nutrients{Kcal: cp(1000), ProteinG: cp(40)},
+			Nutrients: models.Nutrients{Kcal: cp(kcal), ProteinG: cp(20.0)}}
+	}
+	_, shown := keptSaveOne(t, s, newKey(), mk(500.5))
+	if shown.Grams == nil || *shown.Grams != 50.1 {
+		t.Fatalf("stored grams %v, want 50.1", shown.Grams)
+	}
+	if shown.Kcal == nil || *shown.Kcal != 501 || kv(shown.AIKept.Kcal) != 1 || !shown.Estimated().Kcal {
+		t.Fatalf("left as shown: kcal %v kept %v label %+v", shown.Kcal, keptOf(shown), shown.Estimated())
+	}
+	_, typed := keptSaveOne(t, s, newKey(), mk(501))
+	if typed.Kcal == nil || *typed.Kcal != 501 || kv(typed.AIKept.Kcal) != 0 || typed.Estimated().Kcal {
+		t.Fatalf("typed 501: kcal %v kept %v label %+v", typed.Kcal, keptOf(typed), typed.Estimated())
+	}
+}

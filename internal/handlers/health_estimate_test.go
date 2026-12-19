@@ -17,6 +17,7 @@ import (
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -465,5 +466,81 @@ func TestEstimateCoachAggregateReadsThePerValueDecision(t *testing.T) {
 	}
 	if e := items[0].Estimated(); e.Kcal || !e.ProteinG {
 		t.Fatalf("row label %+v disagrees with the aggregate", e)
+	}
+}
+
+// GYST-195 review F2: a writer that drops one field's decision (stores NULL, as
+// decideKept would after a bug) must change that value's label on every reader,
+// not only the diary row. Every value is typed to equal the estimate rescaled to
+// the stored 50.0 g, so the real writer stores 0 and nothing is labelled; the
+// dropped field alone then falls back to the old rule and is labelled on the
+// row, the day total and the Coach note. Fictional values.
+func TestEstimateDroppedFieldDecisionReachesDayTotalAndCoach(t *testing.T) {
+	cols := []string{"ai_kept_kcal", "ai_kept_protein_g", "ai_kept_carbs_g", "ai_kept_fat_g"}
+	for f, col := range cols {
+		t.Run(col, func(t *testing.T) {
+			db := migratedTestDB(t)
+			h := New(services.New(repository.New(db)), "../../web/templates")
+			date := h.Service.TodayString()
+			est := &models.Nutrients{Kcal: estCP(1000), ProteinG: estCP(300), CarbsG: estCP(200), FatG: estCP(150)}
+			if _, err := h.Service.AddCameraMeal(context.Background(), services.DiaryActor{}, services.CameraMeal{IdempotencyKey: strings.Repeat("d", 32), MealSlot: "dinner", Decide: true,
+				Items: []services.CameraItem{{Name: "Test stew", Grams: 50.04, AIEstGrams: estCP(100), AIEstNutrients: est,
+					Nutrients: models.Nutrients{Kcal: estCP(500), ProteinG: estCP(150), CarbsG: estCP(100), FatG: estCP(75)}}}}); err != nil {
+				t.Fatal(err)
+			}
+			row := func() [4]bool {
+				items, err := h.Service.ListDiaryItems(date)
+				if err != nil || len(items) != 1 {
+					t.Fatalf("items %d, %v", len(items), err)
+				}
+				e := items[0].Estimated()
+				return [4]bool{e.Kcal, e.ProteinG, e.CarbsG, e.FatG}
+			}
+			day := func() (kcal, protein *float64) {
+				d, err := h.Service.Repo.NutritionDayTotals(date, date)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return d[date].Estimated.Kcal, d[date].Estimated.ProteinG
+			}
+			coach := func() map[string]any {
+				ai, _ := coachToday(HealthData{Today: estTodayView(t, h)})["calories_kcal"].(map[string]any)["ai_estimated"].(map[string]any)
+				return ai
+			}
+			if row() != [4]bool{} {
+				t.Fatalf("setup: the real writer left a label %v", row())
+			}
+			if k, p := day(); k != nil || p != nil {
+				t.Fatalf("setup: day total labelled kcal %v protein %v", k, p)
+			}
+			if ai := coach(); ai != nil && ai["items"] != 0 {
+				t.Fatalf("setup: coach labelled %v", ai)
+			}
+
+			if _, err := db.Exec(`UPDATE nutrition_meal_items SET ` + col + ` = NULL`); err != nil {
+				t.Fatal(err)
+			}
+			want := [4]bool{}
+			want[f] = true
+			if got := row(); got != want {
+				t.Fatalf("row with %s dropped: %v want %v", col, got, want)
+			}
+			k, p := day()
+			ai := coach()
+			switch f {
+			case 0:
+				if k == nil || *k != 500 || p != nil || ai["items"] != 1 || ai["kcal"] != "500" || ai["protein_g"] != nil {
+					t.Fatalf("kcal dropped: day %v/%v coach %v", k, p, ai)
+				}
+			case 1:
+				if p == nil || *p != 150 || k != nil || ai["items"] != 1 || ai["protein_g"] != "150" || ai["kcal"] != nil {
+					t.Fatalf("protein dropped: day %v/%v coach %v", k, p, ai)
+				}
+			default: // a carbs or fat label has no kcal or protein figure, but the item still counts as estimated
+				if k != nil || p != nil || ai["items"] != 1 || ai["kcal"] != nil || ai["protein_g"] != nil {
+					t.Fatalf("%s dropped leaked into a total: day %v/%v coach %v", col, k, p, ai)
+				}
+			}
+		})
 	}
 }
