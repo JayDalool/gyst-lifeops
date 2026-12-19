@@ -48,7 +48,15 @@ type CameraMeal struct {
 	// The browser has already scaled each item's grams, so it only decides
 	// provenance here: moving the slider is Jay's change (GYST-179).
 	Portion *float64
+	// Decide is set only for a confirm from a script that posts exactly what it
+	// displays (CameraReviewScript). Only then is the per-value decision stored;
+	// otherwise the four columns stay NULL and the old rule labels (GYST-195).
+	Decide bool
 }
+
+// CameraReviewScript is the marker food-camera.js posts. It never sets a
+// value: the server compares the posted figure with its own displayed one.
+const CameraReviewScript = "review-1"
 
 // CameraMacroTolerance is how far a posted nutrient may sit from the server's
 // own figure: one 0.1 rounding step of the review plus float noise. It only
@@ -184,7 +192,13 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 					if nutrientsEqual(it.Nutrients, shown) {
 						row.Nutrients = stored
 						row.NutritionProv = "ai_estimate"
+						if in.Decide {
+							row.AIKept = decideKept(it.Nutrients, shown, true)
+						}
 					} else {
+						if in.Decide {
+							row.AIKept = decideKept(it.Nutrients, shown, false)
+						}
 						// A partial edit makes the item Jay's (provenance user),
 						// but a value he left as shown is still the estimate:
 						// store the server's own scaling for it so the day total
@@ -227,6 +241,24 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 		s.auditDiary(ctx, actor, AuditActionNutritionMealCreate, "meal:"+strconv.FormatInt(mealID, 10), "camera meal added")
 	}
 	return res, nil
+}
+
+// decideKept stores, per value the AI gave, whether the owner left the figure
+// the review displayed (1) or typed another (0). A cleared value is NULL (the
+// row stores SQL NULL, nothing to label), and so is a value the AI did not give.
+func decideKept(posted, shown models.Nutrients, untouched bool) models.AIKept {
+	one := func(p, s *float64) *int64 {
+		if s == nil || p == nil {
+			return nil
+		}
+		v := int64(0)
+		if untouched || math.Abs(*p-*s) <= 1e-6 {
+			v = 1
+		}
+		return &v
+	}
+	return models.AIKept{Kcal: one(posted.Kcal, shown.Kcal), ProteinG: one(posted.ProteinG, shown.ProteinG),
+		CarbsG: one(posted.CarbsG, shown.CarbsG), FatG: one(posted.FatG, shown.FatG)}
 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }

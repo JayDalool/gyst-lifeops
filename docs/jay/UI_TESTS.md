@@ -1,3 +1,4 @@
+- [ ] GYST-195 · Camera review: type a value near the AI figure, no AI label · after merge
 - [ ] GYST-210 · Today near midnight in June: Isha next, "after midnight" label, tick lands on last evening
 - [ ] GYST-185 · iPhone PWA: Alerts Off, other device still alerts
 - [ ] GYST-233 · Chart x labels never touch, last kept: Analytics, Monthly, Goal history; 320 and 390

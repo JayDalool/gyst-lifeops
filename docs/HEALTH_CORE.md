@@ -161,7 +161,12 @@ unchanged.
 
 **AI estimates are labelled from one field** (GYST-180). `DayIntake.Estimated`
 `{Items, Kcal, ProteinG}` is the part of a GYST day's total that comes from
-values the photo AI estimated (Apple Health and empty days have none). The rule
+values the photo AI estimated (Apple Health and empty days have none). The
+decision made at confirmation comes first (GYST-195): `ai_kept_kcal`,
+`ai_kept_protein_g`, `ai_kept_carbs_g`, `ai_kept_fat_g` (NULL, 0 or 1) are
+written by the camera confirm only, from a review script that posts what it
+displays (marker `review-1`); 1 labels, 0 on a `user` row unlabels, anything
+else uses the rule. `models.ItemEstimated` is the one reader. The rule
 is per value (`models.EstimateHolds`): a saved value is still an estimate while
 it equals the AI's estimate scaled to the saved grams and rounded to 0.1, so a
 partly edited item (provenance `user`, `ai_est_*` kept) still counts for the
