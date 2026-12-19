@@ -100,11 +100,15 @@ func (a *PushAdapter) Query(context.Context, repository.Effect) (QueryAnswer, er
 func (a *PushAdapter) Send(ctx context.Context, p *jobpermit.Permit, e repository.Effect) SendResult {
 	id, date, prayer, ok := parsePushEffectKey(e.Key)
 	if !ok {
-		return Refused() // nothing was sent, and nothing ever will be for this key
+		// Nothing was sent and nothing ever will be for this key. "refused" is for
+		// AI only (the SQL says so), so a bad key is "rejected", like a gone device.
+		return Rejected()
 	}
 	subs, err := a.Store.PushSubscriptions()
 	if err != nil {
-		return Refused()
+		// Nothing left the machine and the read may work next time: "not
+		// connected", so the engine plans one more attempt with the same client key.
+		return NotConnected()
 	}
 	var sub *models.PushSubscription
 	for i := range subs {

@@ -5,11 +5,13 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -267,8 +269,72 @@ func TestPushAdapterGoneAndBadKey(t *testing.T) {
 	if f.S.count("/s/201") != 0 {
 		t.Fatal("a push went to a device that was removed")
 	}
-	if got := f.A.Send(f.ctx, nil, repository.Effect{Key: "nonsense"}); got.State != repository.EffectNotSent || got.Code != "refused" {
+	if got := f.A.Send(f.ctx, nil, repository.Effect{Key: "nonsense"}); got.State != repository.EffectNotSent || got.Code != "rejected" {
 		t.Fatalf("bad key: %+v", got)
+	}
+}
+
+// A key the adapter cannot parse, through the engine: the effect settles as
+// not_sent "rejected" (not left in sending, which recovery would call a crash),
+// nothing is sent, and the job ends.
+func TestPushAdapterBadKeyEndToEnd(t *testing.T) {
+	f := newJobPushFixture(t)
+	id, _, err := f.Repo.EnqueueJob(context.Background(), repository.JobSpec{Kind: PushKind, Lane: repository.LaneCritical, Class: repository.ClassEffect,
+		DedupeKey: "push.test:bad", Origin: "service", Due: f.At, Now: f.At, Expires: f.At.Add(10 * time.Minute),
+		Effects: []repository.EffectSpec{{Key: "push:nonsense", Adapter: PushAdapterName, ClientKey: token()}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runCritical(t, 4)
+	var code string
+	f.DB.QueryRow(`SELECT coalesce(code,'') FROM job_effects WHERE job_id=?`, id).Scan(&code)
+	js, jc := f.jobState(id)
+	if st := effectStateOf(f.DB, id); st != "not_sent" || code != "rejected" || js != "failed" {
+		t.Fatalf("effect %s code %q job %s %s, want not_sent rejected failed", st, code, js, jc)
+	}
+	if jc == "crash" {
+		t.Fatal("ended as a crash")
+	}
+}
+
+type flakyPushStore struct {
+	*repository.Repository
+	failRead atomic.Bool
+}
+
+func (s *flakyPushStore) PushSubscriptions() ([]models.PushSubscription, error) {
+	if s.failRead.Load() {
+		return nil, errors.New("database is locked")
+	}
+	return s.Repository.PushSubscriptions()
+}
+
+// A failed subscription read, through the engine: nothing was sent, the effect
+// is "not connected" with one new attempt on the same client key (not a crash),
+// and once the read works the push goes out exactly once.
+func TestPushAdapterReadFailureEndToEnd(t *testing.T) {
+	f := newJobPushFixture(t)
+	st := &flakyPushStore{Repository: f.Repo}
+	f.A.Store = st
+	sub := f.device(t, f.S.srv.URL+"/s/201")
+	id := f.job(t, sub, 0)
+	var client string
+	f.DB.QueryRow(`SELECT client_key FROM job_effects WHERE job_id=?`, id).Scan(&client)
+	st.failRead.Store(true)
+	f.runCritical(t, 1)
+	if n := n1(f.DB, `SELECT count(*) FROM job_effects WHERE job_id=? AND attempt=2 AND client_key=? AND state='planned'`, id, client); n != 1 {
+		_, jc := f.jobState(id)
+		t.Fatalf("no second attempt on the same client key after a failed read (job code %q)", jc)
+	}
+	if f.S.count("/s/201") != 0 {
+		t.Fatal("a request went out although the subscription could not be read")
+	}
+	st.failRead.Store(false)
+	f.At = f.At.Add(2 * time.Minute) // past the 1 minute retry wait, inside the job's 10 minute expiry
+	f.runCritical(t, 3)
+	js, jc := f.jobState(id)
+	if n1(f.DB, `SELECT count(*) FROM job_effects WHERE job_id=? AND attempt=2 AND state='sent'`, id) != 1 || js != "done" || f.S.count("/s/201") != 1 {
+		t.Fatalf("after the read worked: job %s %s, %d requests", js, jc, f.S.count("/s/201"))
 	}
 }
 
