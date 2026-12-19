@@ -692,8 +692,16 @@ instants only, never a title, text, address, amount, key or provider error text.
   It sends no message and reads no mail. Finished jobs are pruned daily (done and
   expired after 30 days, failed after 180, webhook ids after 30; open, unknown
   and held rows and the newest slot stay).
-- **Not here:** the push adapter (J4, waits on R1 and R2: today's push is not
-  covered by c2, c4 or c5, R2 pending Jay), a route for the webhook inbox (J3 is
+- **Push adapter (J4).** `jobs_push.go` is an adapter for web push on the
+  engine: one job and one effect per message and device, no redirect, 10 s
+  timeout, no idempotency header, 2xx sent, 404 and 410 `rejected`, every other
+  status, timeout, reset or cancel unknown, `not_connected` only when the HTTP
+  trace shows a connection was asked for and none came. It has no query, so an
+  unknown push is only listed. It is tested on a loopback server and is NOT
+  wired into the app (Jay's R1 A: no live critical kind until he sets the daily
+  limit). Today's prayer push (`push.go`) is unchanged (R2 A) and is not covered
+  by c2, c4 or c5.
+- **Not here:** a route for the webhook inbox (J3 is
   the function only, and needs an age limit before its first route), the pause
   switch, the credential store, mail, calendar and Slack adapters. The admin
   list is `/settings/jobs` (J5).
