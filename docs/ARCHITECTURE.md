@@ -653,7 +653,8 @@ instants only, never a title, text, address, amount, key or provider error text.
   (package `jobpermit`) and calls the provider. A crash, timeout, 3xx/4xx/5xx,
   reset or cancel after that leaves `unknown`. An unknown effect is asked of the
   provider if the adapter has a query (at 1, 5, 30 minutes, then each six-hour
-  slot for 24 hours), else only listed. It is never sent again blind. Only
+  slot for 24 hours; the runner's tick makes a query job when one is due, so the
+  1, 5 and 30 minute checks do not wait for a slot), else only listed. It is never sent again blind. Only
   `not_connected` (nothing left the machine) allows one new attempt with the
   same client key. Unknown beats expired, failed and the try limit.
 - **Restore.** The start check reads the mark file under its flock, then the
@@ -670,14 +671,17 @@ instants only, never a title, text, address, amount, key or provider error text.
 - **Writers.** The engine writes only through `immediateTx` (the GYST-207 FIFO).
   Plain `Exec` writers and a second process stay outside the FIFO; the 60 s
   claim bound holds while the service is the only steady writer and its
-  transactions stay at 200 ms or less.
+  transactions stay at 200 ms or less. A write transaction that holds the lock
+  longer is logged (`db.slow_tx`, fixed text and a millisecond count, never SQL).
 - **Lanes (J2).** `critical` (4 workers), `normal` (2) and `ai` (2) claim only
   their own jobs and only kinds this binary registered; a tick is 5 s. The lane
   code imports no AI, meter or HTTP client package (a test scans the imports),
   so a critical notification goes out while every AI worker is blocked. A
   kind has a maximum run time (push 30 s, AI 2 min, sync and steps 5 min):
   the context is cancelled, renewal stops, the lease ends 30 s later. A worker
-  whose code ignores the cancel is replaced once, logged and counted. `Close`
+  whose code ignores the cancel is replaced once, logged and counted. A panic in
+  the scheduler or a worker is logged (type and place only) and that goroutine
+  starts again after a second. `Close`
   returns within 5 s. Lanes start only after the listener is bound
   (`net.Listen`, `App.Start`, `Serve`) and only while the process holds
   `data/jobs.run.lock`; a subcommand or a taken port starts none.
@@ -688,8 +692,11 @@ instants only, never a title, text, address, amount, key or provider error text.
   It sends no message and reads no mail. Finished jobs are pruned daily (done and
   expired after 30 days, failed after 180, webhook ids after 30; open, unknown
   and held rows and the newest slot stay).
-- **Not here:** the admin page (J5), the webhook inbox (J3), the push adapter
-  (J4), the pause switch, the credential store, mail, calendar and Slack adapters.
+- **Not here:** the push adapter (J4, waits on R1 and R2: today's push is not
+  covered by c2, c4 or c5, R2 pending Jay), a route for the webhook inbox (J3 is
+  the function only, and needs an age limit before its first route), the pause
+  switch, the credential store, mail, calendar and Slack adapters. The admin
+  list is `/settings/jobs` (J5).
 
 ## Designed for later
 
