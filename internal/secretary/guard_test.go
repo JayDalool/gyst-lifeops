@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -222,33 +224,41 @@ func TestGuard256KBTiming(t *testing.T) {
 	}
 }
 
-// GYST-258: the 10 s check above is wall time on a shared runner. This one
-// checks growth: 4x the text may cost about 4x the time, 16x would be
-// quadratic. The best of three runs at each size keeps a noisy run from
-// failing it; the limit of 8 sits between linear and quadratic.
+// GYST-258/GYST-263: the 10 s check above is wall time on a shared runner.
+// This one checks growth, and it compares equal work so a load burst hits both
+// sides alike: each sample runs 16 KB four times and then 64 KB once (the same
+// bytes), and the ratio is the median of 7 interleaved pairs. Linear Guard
+// gives about 1, quadratic about 4; the limit of 2 sits between them (the old
+// 8 sat between 4 and 16 for best-of-three at each size). The old version timed
+// all 16 KB runs, then all 64 KB runs, so a burst in one phase alone broke it.
+// Still proved: Guard time does not grow faster than the text. Not measured:
+// absolute speed (TestGuard256KBTiming has the 10 s cap).
 func TestGuardGrowsLinearly(t *testing.T) {
-	best := func(n int) time.Duration {
-		text := bigText(n)
-		min := time.Duration(1<<63 - 1)
-		for i := 0; i < 3; i++ {
-			start := time.Now()
+	small, large := bigText(16<<10), bigText(64<<10)
+	run := func(text string, times int) time.Duration {
+		runtime.GC()
+		start := time.Now()
+		for i := 0; i < times; i++ {
 			if secretary.Guard(text) {
 				t.Fatal("benign text hit")
 			}
-			if d := time.Since(start); d < min {
-				min = d
-			}
 		}
-		return min
+		return time.Since(start)
 	}
-	small, large := best(16<<10), best(64<<10)
-	if small < time.Microsecond {
-		small = time.Microsecond
+	const pairs = 7
+	ratios := make([]float64, 0, pairs)
+	for i := 0; i < pairs; i++ {
+		s := run(small, 4)
+		if s < time.Microsecond {
+			s = time.Microsecond
+		}
+		ratios = append(ratios, float64(run(large, 1))/float64(s))
 	}
-	ratio := float64(large) / float64(small)
-	t.Logf("Guard 16 KB %v, 64 KB %v, ratio %.1f", small, large, ratio)
-	if ratio > 8 {
-		t.Errorf("64 KB took %.1fx as long as 16 KB: that is not linear time", ratio)
+	sort.Float64s(ratios)
+	ratio := ratios[pairs/2]
+	t.Logf("Guard 4x16 KB vs 1x64 KB, median ratio %.2f of %.2f", ratio, ratios)
+	if ratio > 2 {
+		t.Errorf("64 KB took %.1fx as long as 4x16 KB: that is not linear time", ratio)
 	}
 }
 
