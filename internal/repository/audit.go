@@ -64,6 +64,17 @@ func (r *Repository) InsertAuditEvent(ctx context.Context, e AuditEvent) error {
 	return err
 }
 
+// InsertAuditEventTx is InsertAuditEvent on the caller's transaction, so the
+// audit row of a confirmed action commits or rolls back with the action itself
+// (GYST-269) and never waits as a second writer.
+func (r *Repository) InsertAuditEventTx(tx *sql.Tx, e AuditEvent) error {
+	_, err := tx.Exec(`INSERT INTO audit_events
+		(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.At, e.ActorType, e.ActorRef, e.Ingress, e.Action, e.TargetRef, e.Outcome, e.Detail, e.RequestID)
+	return err
+}
+
 // RecentAuditEvents returns up to limit rows, newest first by at then id.
 func (r *Repository) RecentAuditEvents(ctx context.Context, limit int) ([]AuditEvent, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, at, actor_type, actor_ref, ingress, action,

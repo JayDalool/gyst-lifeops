@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"lifeops-tracker/internal/approvals"
 )
 
 func componentHTML(t *testing.T, name string, data any) string {
@@ -92,6 +94,33 @@ func TestUIFoundationDoesNotExposeGallery(t *testing.T) {
 	for _, asset := range []string{"ui-tokens.css?v=aurora-2", "ui-accents.css?v=aurora-1", "ui-pins.css?v=aurora-1", "ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1"} {
 		if !strings.Contains(body, asset) {
 			t.Fatalf("foundation asset %s not loaded", asset)
+		}
+	}
+}
+
+// GYST-269 test 12: the approval card draws its buttons, URLs, hash and label only
+// from the stored row and fixed copy, and escapes the payload text.
+func TestApprovalCardRendersServerOnly(t *testing.T) {
+	c := approvals.Card{ID: 7, Heading: "Add this task?", State: approvals.StatePending, Hash: strings.Repeat("c", 64), Tainted: true, Label: approvals.TaintedLabel,
+		ConfirmURL: "/approvals/7/confirm", DismissURL: "/approvals/7/dismiss",
+		Lines: []approvals.CardLine{{Label: "Title", Value: "<script>alert(1)</script> Buy example balloons"}}}
+	body := componentHTML(t, "gyst.approval-card", c)
+	for _, want := range []string{`action="/approvals/7/confirm"`, `action="/approvals/7/dismiss"`, `value="` + strings.Repeat("c", 64) + `"`, ">Confirm<", ">Dismiss<", approvals.TaintedLabel, "&lt;script&gt;"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("card lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "<script>") {
+		t.Fatal("payload text was not escaped")
+	}
+	c.Tainted, c.Label = false, ""
+	if strings.Contains(componentHTML(t, "gyst.approval-card", c), "data-approval-tainted") {
+		t.Fatal("plain card shows the tainted label")
+	}
+	for _, state := range []string{approvals.StateExpired, approvals.StateDismissed, approvals.StateApplied, approvals.StateRefused} {
+		c.State = state
+		if body := componentHTML(t, "gyst.approval-card", c); strings.Contains(body, "<form") {
+			t.Errorf("%s card still has buttons", state)
 		}
 	}
 }
