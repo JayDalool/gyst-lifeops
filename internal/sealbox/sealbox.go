@@ -25,6 +25,8 @@ const (
 )
 
 var (
+	// ErrLocked: the other side of LockFile holds the lock.
+	ErrLocked = errors.New("sealbox: the lock is held")
 	// ErrKeyMissing: no key file at the path. Callers decide whether that
 	// means "make one" (only when no ciphertext exists) or "Connect again".
 	ErrKeyMissing = errors.New("sealbox: key file missing")

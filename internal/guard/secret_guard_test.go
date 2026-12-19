@@ -20,6 +20,7 @@ var revealAllowed = map[string]bool{
 	"internal/sealbox/sealbox.go":           true,
 	"internal/services/credentials.go":      true,
 	"internal/services/scoped_transport.go": true, // attaches the token to an allowed request, nowhere else
+	"internal/services/ai_key_move.go":      true, // hands the saved AI key to the provider client, as AIEffective always did (K5)
 }
 
 func revealCallers(fset *token.FileSet, file *ast.File) []token.Pos {

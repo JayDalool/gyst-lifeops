@@ -742,3 +742,24 @@ environment (Hevy, GitHub, Jira, Slack, push, OAuth client secrets) have no kind
   transport, the revoke service and the Settings page (K2, K3), the AI key move
   (K5). Nothing calls the store yet. The AI key keeps its own file
   (`ai_settings.key`) and now shares the file rules of `internal/sealbox`.
+
+### The AI key in the store, and the credentials command (GYST-201 K5)
+
+The saved AI key is one `ai_key` row per provider (the integration is the
+provider name, the account is empty). `ai_settings` keeps only the provider and
+the two model names. At start `Service.MoveAIKey` moves a key saved by an older
+binary: open the old ciphertext in memory, write and fsync the new key file,
+then in ONE transaction insert the new row and NULL the old columns, then delete
+`ai_settings.key`. A crash before the transaction leaves the old copy working;
+after it, the new row works and the next start deletes the old file. A revoke
+marker or a revoked gate wins: nothing is copied and the old columns are
+cleared. A key that can't be opened (file missing or damaged) is left alone and
+Settings says it can't be read. An older binary after the move shows AI off and
+asks for the key again.
+
+Remove deletes the row and its key file but does not touch the gate; Revoke is
+the final step. `lifeops credentials list` shows gate state, marker and the
+count of stored credentials (no secret, read-only). `lifeops credentials rotate
+<integration>` re-seals each active credential under a new key file; it takes an
+exclusive lock that the running server holds shared, so it refuses while the
+server runs, and it refuses a revoked integration.

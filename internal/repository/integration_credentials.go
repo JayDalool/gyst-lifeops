@@ -208,7 +208,37 @@ func (r *Repository) TouchCredential(ctx context.Context, uid, hour string) erro
 // secret is cleared, key_id and generation stay so the sweep can delete its
 // key file. oldUID may be "" when there is none.
 func (r *Repository) ReplaceCredential(ctx context.Context, oldUID, at string, row CredentialRow) error {
+	return r.replaceCredential(ctx, oldUID, at, row, false)
+}
+
+// ReplaceCredentialClearingAIKey is ReplaceCredential plus, in the SAME
+// transaction, the removal of the old ai_settings key columns (GYST-201 K5):
+// there is never a moment with the key in both places, and a crash leaves
+// either the old columns or the new row, never neither.
+func (r *Repository) ReplaceCredentialClearingAIKey(ctx context.Context, oldUID, at string, row CredentialRow) error {
+	return r.replaceCredential(ctx, oldUID, at, row, true)
+}
+
+// RevokeCredentialRow ends one active row in place (its secret is cleared; the
+// key_id stays so the caller can delete the key file). It does not touch the
+// gate: this is "remove the saved key", not the final revoke.
+func (r *Repository) RevokeCredentialRow(ctx context.Context, uid, at string) error {
 	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `UPDATE integration_credentials
+			SET state = 'revoked', ciphertext = NULL, nonce = NULL, revoked_at = ?
+			WHERE uid = ? AND state = 'active'`, at, uid)
+		return err
+	})
+}
+
+func (r *Repository) replaceCredential(ctx context.Context, oldUID, at string, row CredentialRow, clearAIKey bool) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		if clearAIKey {
+			if _, err := conn.ExecContext(ctx, `UPDATE ai_settings SET key_ciphertext = NULL, key_nonce = NULL,
+				key_saved_at = NULL, updated_at = ? WHERE id = 1 AND key_ciphertext IS NOT NULL`, at); err != nil {
+				return err
+			}
+		}
 		if oldUID != "" {
 			res, err := conn.ExecContext(ctx, `UPDATE integration_credentials
 				SET state = 'revoked', ciphertext = NULL, nonce = NULL, revoked_at = ?

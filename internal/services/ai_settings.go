@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"os"
 	"regexp"
@@ -137,6 +138,21 @@ func (s *Service) AISettings() (AISettingsView, error) {
 		return AISettingsView{Provider: AIProviderOpenAI}, nil
 	}
 	view := AISettingsView{Provider: row.Provider, ChatModel: row.ChatModel, PhotoModel: row.PhotoModel}
+	if st := s.aiStore(); st != nil {
+		ctx := context.Background()
+		if row.KeyCiphertext != nil {
+			view.KeyUnreadable = true // not moved yet and can't be: shown as unreadable
+		}
+		if s.hasStoredAIKey(ctx, row.Provider) {
+			if o, err := s.aiKeyOpen(ctx, row.Provider); err == nil {
+				view.KeySaved, view.KeyUnreadable = true, false
+				view.KeySavedOn = s.keySavedDate(o.Row.CreatedAt)
+			} else {
+				view.KeyUnreadable = true
+			}
+		}
+		return view, nil
+	}
 	if row.KeyCiphertext == nil {
 		return view, nil
 	}
@@ -188,6 +204,13 @@ func (s *Service) AIEffective() (AIConfig, bool) {
 	if err != nil || row == nil {
 		return AIConfig{}, false
 	}
+	if st := s.aiStore(); st != nil {
+		o, err := s.aiKeyOpen(context.Background(), row.Provider)
+		if err != nil {
+			return AIConfig{}, false
+		}
+		return AIConfig{Provider: row.Provider, Key: aiKeyText(o), ChatModel: row.ChatModel, PhotoModel: row.PhotoModel}, true
+	}
 	key, ok := s.decryptRow(row)
 	if !ok {
 		return AIConfig{}, false
@@ -232,6 +255,9 @@ func (s *Service) SaveAISettings(in AISettingsInput) error {
 		Provider: in.Provider, ChatModel: in.ChatModel, PhotoModel: in.PhotoModel,
 		UpdatedAt: clock.FormatInstant(s.Now()),
 	}
+	if st := s.aiStore(); st != nil {
+		return s.saveWithStore(st, existing, row, in)
+	}
 	switch {
 	case in.APIKey != "":
 		dataKey, err := s.ensureDataKey()
@@ -259,7 +285,44 @@ func (s *Service) SaveAISettings(in AISettingsInput) error {
 func (s *Service) RemoveAIKey() error {
 	s.aiMu.Lock()
 	defer s.aiMu.Unlock()
+	if st := s.aiStore(); st != nil {
+		ctx := context.Background()
+		// Both providers: a key kept for the one not selected is not hidden.
+		for _, p := range []string{AIProviderOpenAI, AIProviderAnthropic} {
+			if err := st.Remove(ctx, p, CredentialKindAIKey, ""); err != nil {
+				return ErrAIStore
+			}
+		}
+		if _, err := s.Repo.ClearAIKey(clock.FormatInstant(s.Now())); err != nil {
+			return ErrAIStore
+		}
+		return nil
+	}
 	if _, err := s.Repo.ClearAIKey(clock.FormatInstant(s.Now())); err != nil {
+		return ErrAIStore
+	}
+	return nil
+}
+
+// saveWithStore saves the provider and models in ai_settings and a new key in
+// the credential store (GYST-201 K5). The key is written first: a failure after
+// it leaves the old provider selected with no key for it, so AI is off, never
+// on with the wrong key.
+func (s *Service) saveWithStore(st *CredentialStore, existing *repository.AISettingsRow, row repository.AISettingsRow, in AISettingsInput) error {
+	ctx := context.Background()
+	if in.APIKey != "" {
+		err := st.Store(ctx, StoreInput{
+			Integration: in.Provider, Kind: CredentialKindAIKey, ScopeProfile: aiKeyScope,
+			Secret: sealbox.NewSecret([]byte(in.APIKey)), ClearLegacyAIKey: true,
+		})
+		if err != nil {
+			return mapStoreError(err)
+		}
+	} else if existing != nil && existing.Provider != in.Provider && !s.hasStoredAIKey(ctx, in.Provider) &&
+		(s.hasStoredAIKey(ctx, existing.Provider) || existing.KeyCiphertext != nil) {
+		return userError("Enter the API key for the new provider.")
+	}
+	if err := s.Repo.SaveAISettings(row); err != nil {
 		return ErrAIStore
 	}
 	return nil

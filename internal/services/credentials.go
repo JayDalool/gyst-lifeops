@@ -101,6 +101,9 @@ type StoreInput struct {
 	Account      string // NewAccountRef(); "" for ai_key
 	ScopeProfile string
 	Secret       sealbox.Secret
+	// ClearLegacyAIKey also removes the old ai_settings key columns in the same
+	// transaction (GYST-201 K5). Only the AI key move sets it.
+	ClearLegacyAIKey bool
 }
 
 func validKind(kind string) bool {
@@ -183,7 +186,11 @@ func (c *CredentialStore) Store(ctx context.Context, in StoreInput) error {
 	if old != nil {
 		oldUID = old.UID
 	}
-	if err := c.Repo.ReplaceCredential(ctx, oldUID, at, row); err != nil {
+	replace := c.Repo.ReplaceCredential
+	if in.ClearLegacyAIKey {
+		replace = c.Repo.ReplaceCredentialClearingAIKey
+	}
+	if err := replace(ctx, oldUID, at, row); err != nil {
 		c.removeKeyFile(in.Integration, keyID)
 		return ErrCredentialStore
 	}
@@ -388,4 +395,25 @@ func (c *CredentialStore) Sweep(ctx context.Context) (SweepReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// Remove ends the active row of (integration, kind, account) and deletes its
+// key file. It is "remove the saved key": the gate is not touched, so the
+// integration can take a new key at once. A missing row is not an error.
+func (c *CredentialStore) Remove(ctx context.Context, integration, kind, account string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	row, err := c.Repo.GetActiveCredential(ctx, integration, kind, account)
+	if err != nil {
+		return ErrCredentialStore
+	}
+	if row == nil {
+		return nil
+	}
+	if err := c.Repo.RevokeCredentialRow(ctx, row.UID, c.now()); err != nil {
+		return ErrCredentialStore
+	}
+	c.crash("remove:committed")
+	c.removeKeyFile(row.Integration, row.KeyID)
+	return nil
 }
