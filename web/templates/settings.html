@@ -271,5 +271,14 @@
       {{else}}<p>Result: <strong>Unknown</strong>. GYST can't see a backup, so it can't tell whether your data is backed up.</p>{{end}}
     </div>
   </div>
+  <div class="setting mt-8" id="jobs-status">
+    <div>
+      <b>Background jobs</b>
+      {{if not .Jobs.Read}}<p>The job count could not be read.</p>
+      {{else if eq .Jobs.Unknown 0}}<p>No send is in doubt.</p>
+      {{else}}<p><strong>{{.Jobs.Unknown}}</strong> job{{if ne .Jobs.Unknown 1}}s have{{else}} has{{end}} a send in doubt.</p>{{end}}
+    </div>
+    <a class="btn sm" href="/settings/jobs">Open the list</a>
+  </div>
 </section>
 {{end}}
