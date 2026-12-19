@@ -1,6 +1,8 @@
 package services
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"math/rand"
 	"os"
@@ -272,6 +274,10 @@ func TestJobsUnknownKindBinary(t *testing.T) {
 	e := NewJobEngine(env.Repo, env.Mark, func() time.Time { return at }, 30*time.Second)
 	if err := e.Register(JobKind{Name: "other.kind", Lane: repository.LaneNormal, Class: repository.ClassInternal, MaxRun: time.Minute, Tx: nil}); err == nil {
 		t.Fatal("internal kind without Tx must be refused")
+	}
+	noop := func(context.Context, *sql.Conn, *repository.Job) error { return nil }
+	if err := e.Register(JobKind{Name: "other.kind", Lane: repository.LaneNormal, Class: repository.ClassInternal, MaxRun: time.Minute, Tx: noop}); err != nil {
+		t.Fatal(err)
 	}
 	e.SetGate(env.Gate)
 	if ran, err := e.ClaimAndRun(t.Context(), repository.LaneNormal); err != nil || ran {
