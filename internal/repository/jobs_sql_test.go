@@ -337,26 +337,37 @@ func TestJobSQLTriggersMatter(t *testing.T) {
 	if len(names) < 20 {
 		t.Fatalf("expected the job triggers, found %d", len(names))
 	}
+	// One migrated copy per trigger, and every case runs in a transaction that is
+	// rolled back (the trigger is dropped once, outside the case; a DROP inside every case made each one reload the schema), so a case starts
+	// from the same clean database as before. A fresh copy per trigger and case
+	// took 377 s under -race (GYST-200 CI); the assertions are unchanged.
 	for _, tr := range names {
 		broken := 0
+		d := newJobsDB(t)
+		d.SetMaxOpenConns(1)
+		d.Exec("DROP TRIGGER " + tr)
 		for _, c := range cases() {
-			d := newJobsDB(t)
-			d.Exec("DROP TRIGGER " + tr)
-			var err error
+			tx, err := d.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, s := range c.steps {
-				if _, err = d.Exec(s); err != nil {
+				if _, err = tx.Exec(s); err != nil {
 					break
 				}
 			}
 			if (err == nil) != c.ok {
 				broken++
 			} else if c.ok && strings.HasPrefix(c.name, "unknown, then") {
-				if n1(d, `SELECT count(*) FROM jobs WHERE state='unknown'`) != 0 {
+				var n int
+				tx.QueryRow(`SELECT count(*) FROM jobs WHERE state='unknown'`).Scan(&n)
+				if n != 0 {
 					broken++
 				}
 			}
-			d.Close()
+			tx.Rollback()
 		}
+		d.Close()
 		if broken == 0 {
 			t.Errorf("no case notices that trigger %s is gone", tr)
 		}
