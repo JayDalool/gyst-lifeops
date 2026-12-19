@@ -214,9 +214,11 @@ built. The chosen calendars will be synced into a second SQLite file,
 `data/sync.db`, which is not backed up. GYST writes event changes to the
 provider first and then re-syncs, so the provider stays the source of truth.
 The Secretary reads the synced copy and never holds a provider token. OAuth
-client IDs and secrets come from the environment file; each account's refresh
-token is encrypted in the main database, never kept in an environment
-variable. Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
+client secrets are entered on the Integrations page and stored encrypted in
+the credential vault, client IDs in plain form with the connection (only the
+preview instance may read them from a Jay-only `0600` file); each account's
+refresh token is always encrypted, never kept in an environment variable
+([ADR 0017](adr/0017-integrations-foundation.md)). Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
 design: [ADR 0002](adr/0002-secretary-reads-synced-store.md).
 
 ## Personal agents

@@ -78,8 +78,13 @@ N1, N5 and S28 are superseded; S14 and S4 are superseded in part. They stay coun
 
 **Secrets layout** (the design these entries and ADR 0002 rely on; mail plan §5):
 
-- OAuth **client IDs and secrets** come from the environment file, set by Jay.
-  They are never stored in the database or the repository.
+- OAuth **client secrets** are entered by Jay on the Integrations page and
+  stored encrypted in GYST's credential vault, like the AI key; the **client
+  ID** is not a secret and is stored in plain form with the connection. Only
+  the preview instance may read them from a Jay-only `0600` file. Neither is
+  ever in the repository. (Amended by Jay's decision of 2026-12-19, which
+  replaced "client IDs and secrets come from the environment file"; see
+  [ADR 0017](../../adr/0017-integrations-foundation.md).)
 - Each account's **refresh token**, or its IMAP app password, is encrypted in
   the main database (AES-256-GCM, the same pattern as the AI key, with the
   data key in a `0600` file beside the database). Refresh tokens are never

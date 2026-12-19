@@ -52,8 +52,12 @@ principle (see [Exception](#exception-to-09-b10)).
    The few live provider calls ("Sync now", a bounded refresh of a stale copy,
    an attachment download, the rest of a long email) are made by the sync
    service, never by the model.
-4. **Secrets.** OAuth client IDs and secrets come from the environment file.
-   Refresh tokens (and IMAP app passwords) are encrypted in the main database
+4. **Secrets.** OAuth client secrets are entered on the Integrations page and
+   stored encrypted in the credential vault; client IDs are stored in plain
+   form with the connection; only the preview instance may read them from a
+   Jay-only `0600` file (amended 2026-12-19 by Jay's decision, see
+   [ADR 0017](0017-integrations-foundation.md); this point first said they
+   come from the environment file). Refresh tokens (and IMAP app passwords) are encrypted in the main database
    with the existing AI-key pattern. Access tokens stay in memory. No refresh
    token is ever kept in an environment variable or the repository.
 5. **The provider stays the source of truth.** GYST writes a change to the

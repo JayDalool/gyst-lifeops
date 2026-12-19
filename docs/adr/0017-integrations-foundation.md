@@ -475,8 +475,13 @@ Rejected:
 - **19A M16: its premise does not hold for a plain Google account.** See the
   next section.
 
-19A, ADR 0002 and ADR 0008 are not edited here; a later docs change marks these rows as
-superseded, with a link to this ADR.
+The client-secret change is written into the documents that stated the old rule,
+in the same pull request as this ADR: `09_SECURITY_FOUNDATION.md` §D.1 (an
+exception paragraph), the 19A secrets layout, ADR 0002 point 4,
+`docs/ARCHITECTURE.md` (Calendar integration) and `docs/google-calendar-plan.md`.
+ADR 0008 keeps its text; this ADR supersedes it for OAuth clients only. The
+other rows above (C2/C17 followed; M15, M20, D2, S3, M16) are marked in 19A by
+a later docs change, with a link to this ADR.
 
 ## Google app status (facts, and how GYST handles them)
 

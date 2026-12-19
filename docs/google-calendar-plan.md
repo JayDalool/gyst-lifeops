@@ -112,9 +112,12 @@ When two-way sync is worth the cost:
   same stable UIDs so re-syncs upsert instead of duplicating.
 - Read Google events/reminders back and surface them in Today.
 - Sync Google reminders into GYST tasks.
-- Only the OAuth **client ID and secret** go in the environment file, never in
-  the repo. Each account's **refresh token is encrypted in the database**; it is
-  never kept in environment variables or the repo (19A, Secrets layout).
+- The OAuth **client secret** is entered on the Integrations page and stored
+  encrypted in the credential vault; the **client ID** is stored in plain form
+  with the connection; only the preview instance may read them from a Jay-only
+  `0600` file; never in the repo. Each account's **refresh token is always
+  encrypted**; it is never kept in environment variables or the repo (19A,
+  Secrets layout, amended 2026-12-19; ADR 0017).
 - Handle token refresh + revocation; degrade gracefully to ICS export if a token
   is missing or revoked.
 
