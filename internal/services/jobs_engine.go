@@ -99,8 +99,6 @@ type JobEngine struct {
 
 	// Point is the crash-test hook; nil in production.
 	Point func(string)
-	// Lost counts replaced owners that ignored a cancel (N11), for the page.
-	Replaced int
 }
 
 // NewJobEngine builds the engine. lease is 30 s in production; tests shorten it.

@@ -42,8 +42,10 @@ type JobRunner struct {
 	// ReplaceAfter is how long one job may hold a worker before the worker is
 	// replaced (N11): the largest MaxRun plus the 30 s lease. A var for tests.
 	ReplaceAfter time.Duration
-	// Replaced counts replaced workers (shown on the page).
-	Replaced atomic.Int32
+	// Replaced counts replaced workers (N11). It is logged and read by tests; it is
+	// not shown on the page.
+	Replaced  atomic.Int32
+	workerSeq atomic.Int32
 	// Loc is the application zone; when set the runner also makes the
 	// six-hour slot job and the daily prune job (at start and on every tick).
 	Loc *time.Location
@@ -208,17 +210,18 @@ func (r *JobRunner) Close(d time.Duration) bool {
 // and the old one retires when its job finally returns (N11).
 func (r *JobRunner) worker(ctx context.Context, lane string) {
 	defer r.wg.Done()
-	r.supervise(ctx, "worker", func() { r.workerLoop(ctx, lane) })
+	id := r.workerSeq.Add(1) // names this worker to the test hook across restarts
+	r.supervise(ctx, "worker", func() { r.workerLoop(ctx, lane, id) })
 }
 
-func (r *JobRunner) workerLoop(ctx context.Context, lane string) {
+func (r *JobRunner) workerLoop(ctx context.Context, lane string, id int32) {
 	ticks, stop := r.ticker()
 	defer stop()
 	replaced := false
 	for {
 		for { // drain: claim until nothing is due
 			if r.Point != nil {
-				r.Point("worker_tick")
+				r.Point("worker_tick:" + strconv.Itoa(int(id)))
 			}
 			ran, stuck := r.runOne(ctx, lane)
 			if stuck {

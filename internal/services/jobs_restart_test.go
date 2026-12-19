@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -59,17 +60,22 @@ func TestJobSchedulerAndWorkersRestartAfterPanic(t *testing.T) {
 	PanicRestartDelay = 5 * time.Millisecond
 	defer func() { PanicRestartDelay = old }()
 	f, loc, _ := newSlotFixture(t)
-	var schedPanics, workerPanics atomic.Int32
+	var schedPanics atomic.Int32
+	var mu sync.Mutex
+	ticks := map[string]int{} // worker id -> ticks seen
 	f.R.Point = func(p string) {
-		switch p {
-		case "scheduler_tick":
+		if p == "scheduler_tick" {
 			if schedPanics.Add(1) == 1 {
 				panic("scheduler bug")
 			}
-		case "worker_tick":
-			if workerPanics.Add(1) <= int32(len(LaneSizes)) {
-				panic("worker bug")
-			}
+			return
+		}
+		mu.Lock()
+		ticks[p]++
+		first := ticks[p] == 1
+		mu.Unlock()
+		if first { // every worker panics once, on its first look
+			panic("worker bug")
 		}
 	}
 	f.Clk.Set(time.Date(2026, 12, 1, 6, 0, 10, 0, loc))
@@ -88,8 +94,21 @@ func TestJobSchedulerAndWorkersRestartAfterPanic(t *testing.T) {
 		}
 		return n1(f.DB, `SELECT count(*) FROM jobs WHERE kind='recon.six_hour' AND state='done'`) == 1
 	})
-	if schedPanics.Load() < 2 || workerPanics.Load() <= int32(len(LaneSizes)) {
-		t.Fatalf("VACUOUS: scheduler ticks %d, worker ticks %d", schedPanics.Load(), workerPanics.Load())
+	// Every one of the 8 workers panicked once and then looked again.
+	waitForJobs(t, "every worker restarted", func() bool {
+		f.Tk.Fire()
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, c := range ticks {
+			if c >= 2 {
+				n++
+			}
+		}
+		return len(ticks) == 8 && n == 8
+	})
+	if schedPanics.Load() < 2 {
+		t.Fatalf("VACUOUS: scheduler ticks %d", schedPanics.Load())
 	}
 }
 

@@ -23,12 +23,12 @@ var immediateTxAdmissionTimeout = 10 * time.Second
 // turn or a pooled connection. It wraps context.DeadlineExceeded.
 var ErrWriteQueueTimeout = fmt.Errorf("write queue: %w", context.DeadlineExceeded)
 
-// ErrNestedImmediateTx: the body asked for a second immediate transaction on
-// the same database while holding the first one, which would wait on itself.
 // SlowTxLimit is how long one write transaction may hold the lock before it
 // is logged (GYST-200 J2-3).
 const SlowTxLimit = 200 * time.Millisecond
 
+// ErrNestedImmediateTx: the body asked for a second immediate transaction on
+// the same database while holding the first one, which would wait on itself.
 var ErrNestedImmediateTx = errors.New("nested immediate transaction on the same database")
 
 // writeQueues is shared by every Repository and pool that opens the same
