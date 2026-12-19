@@ -5,9 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"lifeops-tracker/internal/models"
+)
+
+var (
+	slackChannel = regexp.MustCompile(`^[CGD][A-Z0-9]+$`)
+	slackTS      = regexp.MustCompile(`^p[0-9]{7,}$`)
 )
 
 type Slack struct {
@@ -24,14 +30,14 @@ func (p Slack) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapsho
 	if err != nil {
 		return LinkSnapshot{}, fail("slack", "invalid link", 0, ErrInvalidLink)
 	}
+	// GYST-260: only /archives/<channel>/p<digits> is a supported permalink; the
+	// channel and ts are checked here so a crafted link cannot reach the API
+	// query string or any request at all.
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 3 {
+	if len(parts) != 3 || parts[0] != "archives" || !slackChannel.MatchString(parts[1]) || !slackTS.MatchString(parts[2]) {
 		return LinkSnapshot{}, fail("slack", "invalid link", 0, ErrInvalidLink)
 	}
 	tsRaw := strings.TrimPrefix(parts[2], "p")
-	if len(tsRaw) < 7 {
-		return LinkSnapshot{}, fail("slack", "invalid link", 0, ErrInvalidLink)
-	}
 	ts := tsRaw[:len(tsRaw)-6] + "." + tsRaw[len(tsRaw)-6:]
 	endpoint := "https://slack.com/api/conversations.replies?channel=" + url.QueryEscape(parts[1]) + "&ts=" + url.QueryEscape(ts) + "&limit=1"
 	req, err := newRequest(ctx, "slack", endpoint)
