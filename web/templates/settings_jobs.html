@@ -1,0 +1,61 @@
+{{/* GYST-200 J5: read-only job list. Fixed texts only; no buttons, no ids. */}}
+{{define "settings.jobs-lines"}}
+{{range .}}
+  <div class="setting mt-8" data-job-line>
+    <div>
+      <b>{{.Kind}} <span class="meta">{{.State}}</span></b>
+      {{if .Text}}<p>{{.Text}}</p>{{end}}
+      {{if .Unknown}}<p>{{.Unknown}} send{{if ne .Unknown 1}}s{{end}} in doubt.</p>{{end}}
+      {{if .Absent}}<p>{{.Absent}} send{{if ne .Absent 1}}s{{end}} the provider says it never got.</p>{{end}}
+      {{if .Origin}}<p class="meta">{{.Origin}}{{if .Missed}}. Runs missed before this one: {{.Missed}}.{{end}}</p>{{end}}
+      <p class="meta">Due {{.When}}{{if .Done}}. Ended {{.Done}}{{end}}.</p>
+    </div>
+  </div>
+{{end}}
+{{end}}
+
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Background jobs</h1>
+    <p class="page-sub"><a href="/settings">Settings</a>. A read-only list of what GYST runs by itself.</p>
+  </div>
+</div>
+
+{{if .ReadError}}
+<section class="card mt-24 settings-card" role="alert" id="jobs-read-error">
+  <h2 class="section-title">The list could not be read</h2>
+  <p>GYST could not read the job tables just now. Nothing was changed. Try again in a minute.</p>
+</section>
+{{else}}
+
+<section class="card mt-24 settings-card" id="jobs-sends">
+  <h2 class="section-title">Sends</h2>
+  {{if .SendsOpen}}<p>Sends are open.{{if .Held}} The data was restored: open send jobs were held, not sent. They are listed under Needs a look.{{end}}</p>
+  {{else}}<p><strong>{{.ClosedText}}</strong></p><p class="meta">Jobs that only change GYST's own data still run.</p>{{end}}
+</section>
+
+<section class="card mt-16 settings-card" id="jobs-needs-look">
+  <h2 class="section-title">Needs a look</h2>
+  {{if .NeedsLook}}<p class="meta">{{.Counts.Unknown}} unknown, {{.Counts.Held}} held, {{.Counts.Failed}} failed. Unknown means a send may have gone out; GYST never sends it again by itself.</p>
+  {{template "settings.jobs-lines" .NeedsLook}}
+  {{else}}<p>Nothing needs a look.</p>{{end}}
+</section>
+
+<section class="card mt-16 settings-card" id="jobs-waiting">
+  <h2 class="section-title">Waiting</h2>
+  {{if .Waiting}}{{template "settings.jobs-lines" .Waiting}}{{else}}<p>No jobs are waiting.</p>{{end}}
+</section>
+
+<section class="card mt-16 settings-card" id="jobs-six-hour">
+  <h2 class="section-title">Six-hour runs</h2>
+  <p class="meta">The check runs at 00:00, 06:00, 12:00 and 18:00. After downtime the newest missed run is caught up once.</p>
+  {{if .SlotRuns}}{{template "settings.jobs-lines" .SlotRuns}}{{else}}<p>No run yet.</p>{{end}}
+</section>
+
+<section class="card mt-16 settings-card" id="jobs-recent">
+  <h2 class="section-title">Recent</h2>
+  {{if .Recent}}{{template "settings.jobs-lines" .Recent}}{{else}}<p>Nothing finished yet.</p>{{end}}
+</section>
+{{end}}
+{{end}}
