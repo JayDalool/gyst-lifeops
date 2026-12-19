@@ -29,82 +29,118 @@ redirect back from a provider. There is no OAuth code, no `data/sync.db` and no
 
 ### 1. Packages and boundary
 
-- `internal/credstore`: the data-key file and seal/open of one secret per
-  account. Imports only `repository`, `clock` and the standard library.
-- `internal/integrations`: providers, the connect and callback flow, token
-  refresh, connection test and revoke. Subpackages `integrations/google` and
-  `integrations/zoho` implement one interface:
-  `Provider{Name; Grants; AuthURL(state, verifier); Exchange; Refresh; Revoke; Test}`.
-  Uses `golang.org/x/oauth2` (19A M11) for the code exchange and refresh.
-- `internal/handlers/integrations.go`: the routes in section 3.
+- **Credential storage is GYST-201's store, used as accepted** (its plan,
+  approved by the owner, with tech-review conditions C1 to C12): the
+  `sealbox` helper and `integration_credentials` table (K1), the gate,
+  revoke markers, scoped transport and revoke service (K2), and the Settings
+  integrations list (K3). This ADR adds no second store, key file, gate or
+  transport. Where it needs something 201 does not allow, it says so in
+  section 2 under "Where this ADR asks GYST-201 for more".
+- `internal/integrations`: the OAuth connect and callback flow, the provider
+  profiles registered in 201's registry, the connection test and the
+  non-secret connection details. Subpackages `integrations/google` and
+  `integrations/zoho`. Uses `golang.org/x/oauth2` (19A M11) only to build the
+  consent URL and exchange the code, always with 201's scoped transport passed
+  in through the `oauth2.HTTPClient` context value, so the token endpoint is
+  one of the profile's listed operations.
+- `internal/handlers/integrations.go`: the connect, callback and test routes in
+  section 3. Revoke and Turn on again are 201's routes (K3).
 - Boundary test (ADR 0002 point 3, ADR 0008): `secretary`, `assistant` and
-  `approvals` never import `credstore` or `integrations`. The model never sees a
-  token, a code, a state value or a client secret. Provider data reaches the
-  Secretary only as stored rows through typed read-only lookups (ADR 0002).
+  `approvals` never import `integrations` or 201's credential packages. The
+  model never sees a token, a code, a state value or a client secret. Provider
+  data reaches the Secretary only as stored rows through typed read-only
+  lookups (ADR 0002).
 
-### 2. Credential store
+### 2. Credentials
 
-- **Table** (main database, backed up; one additive migration):
-  `integration_accounts(id, provider, grant_kind, status, display_label,
-  external_ref, api_base, scopes, read_enabled, send_enabled, secret_ct,
-  secret_nonce, key_id, connected_at, last_refresh_at, last_test_at,
-  last_test_outcome, last_sync_at, last_error_code)`.
-  `provider` is `google` or `zoho`; `grant_kind` is `calendar` or `mail`;
-  `status` is `connected` or `needs_reconnect`. Provider, grant, status and
-  error codes are Go lists (like `auditActions`), not SQL CHECKs, so later
-  providers need no table rebuild. v1 allows one account per provider and
-  grant; the service enforces that, not a UNIQUE index.
-- **What is encrypted:** the refresh token only. Access tokens stay in memory
-  (19A secrets layout). `display_label` (the account's address, shown on the
-  card only) and `external_ref` (Zoho account id) are plain columns in the
-  owner's own database and never appear in audit, logs, tickets or prompts.
-- **Encryption:** AES-256-GCM, random 12-byte nonce per write, AAD
-  `gyst:cred:v1:<provider>:<grant>:<row id>` so a ciphertext copied to another
-  row fails to open.
-- **Key location:** a separate 32-byte data key, `integrations.key`, in the
-  same directory as the database, created with `O_EXCL` and mode `0600`, with
-  the same checks as the AI key file (regular file, exact size, no group or
-  other bits). It is separate from the AI key so either can be replaced alone.
-  `lifeops backup` copies only the database, so a backup alone cannot reach any
-  mailbox; a restore on a new host means reconnecting, which is intended.
-- **Key id and rotation:** each row stores `key_id` = first 8 hex characters of
-  SHA-256 of the key. A row whose key id does not match, or that fails to open,
-  is shown as `needs_reconnect`, never a crash and never a partial value.
-  v1 rotation is the safe path that always works: revoke every account,
-  the owner deletes the key file, a new one is made on the next save; he then
-  re-enters the client secrets and reconnects.
-  An in-place re-key command (`lifeops integrations rekey`, re-seal every row
-  in one transaction, keep the old file for the owner to delete) is a
-  follow-up ticket; `key_id` lets it land without a migration.
-- **OAuth client credentials live in the vault** (the owner, 2026-12-19).
-  - **Production:** the client ID and client secret for each client
-    (`google_calendar`, `google_mail`, `zoho`) are entered on the Integrations
-    page and stored in a second table, `integration_clients(name, client_id,
-    secret_ct, secret_nonce, key_id, updated_at)`. The secret is sealed with
-    the same key and AAD scheme (`gyst:cred:v1:client:<name>`). Same rules as
-    the AI key: write-only (never returned, rendered or logged; the page shows
-    "Saved" with the date and the last 4 characters of the client ID only),
-    same-origin, the GYST password through the login throttle, and one audit
-    row `integration.client.set` or `.remove` with no value. Removing a client
-    first revokes and deletes its accounts. The client ID is stored plain
-    because it is not a secret; it still never goes to audit, logs or prompts.
-  - **Preview only:** the client pairs may come from a Jay-only env file
-    (owner-owned, mode `0600`, git-ignored, never read by agents), through
-    `config.secret` (`NAME` or `NAME_FILE`): `GYST_GOOGLE_CALENDAR_CLIENT_ID` /
-    `_SECRET`, `GYST_GOOGLE_MAIL_CLIENT_ID` / `_SECRET`, `GYST_ZOHO_CLIENT_ID`
-    / `_SECRET`. Config reads them only when `GYST_INSTANCE=preview`; if any
-    is set without it, the app refuses to start, so production can never
-    pick up a client secret from the environment. In the preview a pair saved
-    on the page wins over the env pair. The startup summary shows only
-    CONFIGURED or NOT CONFIGURED.
-  - **User grants** (refresh tokens) are always encrypted in
-    `integration_accounts`, in both instances; never in the env file.
-  - Non-secret settings stay in the environment: `GYST_OAUTH_BASE_URL`
-    (section 3), `GYST_ZOHO_REGION` (default `ca`), `GYST_INSTANCE`. Only these
-    gain empty pass-through lines in `docker-compose.yml` (the config drift
-    test needs them); that is a file change, not a production deploy.
-  - A client with no pair shows "Not set up" on its card, with the fields to
-    enter it.
+**From GYST-201, unchanged:**
+
+- **Integrations**, each with its own gate (19A M18, so revoking mail never
+  ends the calendar): `google_calendar`, `google_mail`, `zoho_mail`. Each
+  stored refresh token is one `integration_credentials` row of kind
+  `oauth_refresh`, with `account_ref` a random id, never an address.
+- **One key file per credential**, `data/credentials/`, its name carrying the
+  integration (201 C1), 32 random bytes, `0600`, `O_EXCL`, folder `0700`,
+  fsynced before the row commits; never in the database, a backup,
+  `data/sync.db`, the environment, the image or the repository. A missing,
+  loose or wrong key, or a changed row, fails closed with "Connect again";
+  never a new key for an existing row.
+- **Associated data, nonce, generation and the `Secret` type** as 201 drafts
+  them. Rows are never deleted; revoke clears the ciphertext.
+- **Gate** = database on, no marker file and no in-process latch, read before
+  every request (201 C2). A marker outside the database keeps an integration
+  revoked after a restore, so restoring an older backup cannot bring a revoked
+  grant back even when the provider was never told.
+- **Scoped transport:** each integration's profile lists its exact operations
+  (method, https, host, path template, query keys). Lanes C and D list theirs
+  in their plans, where they are reviewed. Calendar writes are not in the
+  `google_calendar` profile until a calendar-write ticket adds them.
+- **Scope at connect** equals the profile's scopes exactly; more or fewer is
+  refused and nothing is stored. The provider revoke that 201 makes after a
+  mismatch stays off until proven (201 C6).
+- **Rotation** at each connect and by `lifeops credentials rotate` with the
+  server stopped (201 C5). Access tokens live in memory only.
+
+**Added by this ADR (no secrets):** one table,
+`integration_connections(integration, client_id, display_label, external_ref,
+api_base, read_enabled, write_mode, last_test_at, last_test_outcome,
+last_sync_at, last_error_code)`. `write_mode` is `off` (default) or `ask`
+(Ask every time; no auto-confirm, 19A D6). `display_label` is the account's
+address, shown on the card only; it is never copied into 201's rows, audit,
+logs, tickets or prompts. `external_ref` is the Zoho account id; `api_base`
+comes from the region table in section 3. Connected or not comes from 201's
+gate and row, not from this table.
+
+**Where this ADR asks GYST-201 for more** (named for the owner; each follows a
+2026-12-19 instruction of his, relayed by the CTO):
+
+- **OAuth client secrets in the vault.** 201 keeps them in the environment
+  (09 D.1 and `docs/ARCHITECTURE.md` are stricter). The owner asked for
+  credentials to live in the vault, so in production each client secret is a
+  201 row of a new kind, `oauth_client`, under the same key-file rule, entered
+  on the Integrations page: write-only, the GYST password through the login
+  throttle, the same-origin check, never returned, rendered or logged (the
+  page shows "Saved", the date and the last 4 characters of the client ID).
+  The client ID is not a secret and sits in `integration_connections`.
+  **GYST-201 K1 is being built now: its developer adds `oauth_client` to the
+  kind CHECK before K1 merges**, since adding it later means rebuilding the
+  table. 09 D.1 and the architecture document are brought in line by a later
+  docs change.
+- **One send scope.** 201 refuses any profile with a send scope (M1, M3, M20)
+  until the owner rules. His 2026-12-19 directive ("Zoho: OAuth plus drafting
+  and sending, every send gated by the GYST-269 confirm card") is that ruling
+  for the `zoho_mail` profile only (`ZohoMail.messages.CREATE`). Every other
+  send scope stays refused.
+- **Calendar write scope requested, writes still off.** 201's review keeps
+  C1 to C3 and C17 read-only until ruled. The CTO records the owner's
+  2026-12-19 words as settling C2, so `calendar.events` is requested now;
+  writes stay out of the transport profile and behind the Off / Ask row.
+- **Preview-only client pairs from an env file** (next point).
+
+**Preview only, client pairs from an env file.** The preview may take the
+client pairs from a Jay-only env file (owner-owned, mode `0600`, outside every
+git checkout, never read by agents) through `config.secret` (`NAME` or
+`NAME_FILE`): `GYST_GOOGLE_CALENDAR_CLIENT_ID` / `_SECRET`,
+`GYST_GOOGLE_MAIL_CLIENT_ID` / `_SECRET`, `GYST_ZOHO_CLIENT_ID` / `_SECRET`.
+Config uses them only when `GYST_INSTANCE=preview`; if any of the twelve names
+(six plus their `_FILE` forms) is set without it, the app refuses to start, so
+production never takes a client secret from the environment. In the preview a
+pair saved on the page wins. The startup summary shows only CONFIGURED or NOT
+CONFIGURED. User grants are always 201 rows, in both instances, never in the
+env file.
+
+**Drift test exception.** The refuse-start check makes `config.Load` read the
+twelve names in production too. `internal/config/drift_test.go` gets a named
+list of preview-only names: they are exempt from the rule that every name Load
+reads is forwarded in `docker-compose.yml` and listed in `.env.example`, and the
+test asserts the opposite for them: absent from both, and read in Load only by
+the preview check.
+
+**Non-secret settings** stay in the environment: `GYST_OAUTH_BASE_URL`
+(section 3), `GYST_ZOHO_REGION` (default `ca`), `GYST_INSTANCE`. Only these gain
+empty pass-through lines in `docker-compose.yml` and `.env.example`; that is a
+file change, not a production deploy. A client with no pair shows "Not set up"
+on its card, with the fields to enter it.
 
 ### 3. Connect and callback on the tailnet HTTPS host
 
@@ -136,11 +172,11 @@ redirect back from a provider. There is no OAuth code, no `data/sync.db` and no
   serves it. Needs a valid session whose hash matches the state. Exchanges the
   code (15 s timeout, no redirects, 1 MiB response limit, transport errors
   mapped to fixed text as `internal/providers/hevy` does, because a
-  `*url.Error` prints its URL). Checks the granted scopes: every required
-  scope present, nothing outside the requested list; Google's granular consent
-  can return less, which is refused with reason `scope_missing`. Then seals the
-  refresh token and writes the row and its audit row in one transaction, and
-  answers 303 to `/settings/integrations` with a fixed flag. A provider
+  `*url.Error` prints its URL). Checks that the granted scopes equal the
+  profile's (section 2); Google's granular consent can return less, which is
+  refused with reason `scope_mismatch` and stores nothing. Then hands the
+  refresh token to GYST-201's store (its key file, row and audit), and answers
+  303 to `/settings/integrations` with a fixed flag. A provider
   `error=access_denied` is audited as `denied`. The code and state are never
   logged: the request log records the route label only (`routeLabel`), and a
   test asserts it.
@@ -157,16 +193,16 @@ redirect back from a provider. There is no OAuth code, no `data/sync.db` and no
 
 ### 4. Token refresh
 
-- `integrations.Service.Client(ctx, accountID)` returns an `*http.Client` whose
-  token source is per account and guarded by a mutex (one refresh at a time).
-  It refreshes when fewer than 60 seconds remain.
-- If the provider returns a new refresh token, it is re-sealed and stored in
-  one statement before the new access token is used.
-- `invalid_grant` or `unauthorized_client`: status becomes `needs_reconnect`,
-  one audit row on the change only, and that account's loops stop until the
-  owner reconnects. Network or 5xx errors: status unchanged,
-  `last_error_code=provider_unreachable`, the next loop tick tries again; no
-  tight retry.
+- GYST-201's refresh rules apply as accepted: one refresh in flight per
+  credential; the new refresh token is sealed and committed (generation + 1,
+  compared on generation, epoch and state) before the new access token is
+  used; 0 rows means both tokens are dropped and no provider revoke is made
+  unless the gate or row is revoked (201 C5); an unclear answer tries the old
+  token once, then "Connect again"; `invalid_grant` is "Connect again" with no
+  loop.
+- Callers get an `*http.Client` from 201's registry, never a token string.
+- Network or 5xx errors: `last_error_code=provider_unreachable` in
+  `integration_connections`, the next loop tick tries again; no tight retry.
 - Refresh and provider calls run only in sync loops, Test and Sync now; never
   inside an assistant turn (the c11 write rule, `internal/assistant/doc.go`).
   Freshness follows ADR 0016 and `internal/secretary/fresh.go`.
@@ -185,22 +221,31 @@ and shows one fixed outcome (`ok`, `reconnect`, `scope_missing`,
 
 ### 6. Revoke
 
-`POST /integrations/{id}/revoke` (session, same-origin, GYST password, as
-connect) does, in order: call the provider's revoke endpoint once with a 10 s
-timeout (Google `https://oauth2.googleapis.com/revoke`, Zoho
-`<accounts server>/oauth/v2/token/revoke`); whatever the result, delete the
-row (secret included), drop the in-memory token, stop the account's loops and
-delete its cached provider rows (19A M13); write one audit row with
-`provider_revoke=ok|failed`. If the provider call failed, the page tells the
-owner where to remove access at the provider. Reconnecting Zoho first revokes
-the old token, since Zoho caps live refresh tokens per client.
+Revoke is GYST-201's, in its order and with its step-up (the GYST password on
+the request, same-origin): (1) marker file, fsynced; (2) one transaction: gate
+revoked, epoch + 1, ciphertext cleared, audit row; (3) running requests
+cancelled, cached clients dropped; (4) every key file of that integration
+deleted (201 C1); (5) the provider revoke call, **off for each provider until
+its documentation and a test show that it ends no other grant** (201 C6,
+19A M18). While it is off, the page says plainly that the provider was not
+told and where the owner removes the access himself (the provider's
+connected-apps page). A failure there never undoes or delays the local revoke.
+
+This ADR adds, after step 4: delete that integration's cached provider rows
+in `data/sync.db` (19A M13) and clear its `display_label`. Turn on again is
+201's (password, epoch + 1 committed first). While Zoho's provider revoke is
+off, each reconnect leaves the old Zoho refresh token alive at Zoho until the
+owner removes it, and Zoho caps live refresh tokens per client; the page says
+so.
 
 ### 7. Audit
 
-New actions in the `auditActions` list: `integration.connect`,
-`integration.refresh` (status changes and failures only),
-`integration.test`, `integration.revoke`, `integration.permission.set`,
-`integration.client.set`, `integration.client.remove`.
+Storing, rotating, revoking and refusing a credential (client secrets
+included) are GYST-201's audit rows: `credential.created`, `.rotated`,
+`.revoked`, `.denied`. This ADR adds to the `auditActions` list only:
+`integration.connect` (the OAuth flow's outcome: `ok`, `denied`,
+`scope_mismatch`, `state_invalid`), `integration.refresh` (status changes
+only), `integration.test` and `integration.permission.set`.
 Detail is fixed words only: `provider=google grant=mail account=3
 reason=invalid_grant`. Never an address, display label, token, code, state,
 subject, event title or message text. A test writes a made-up address such as
@@ -264,9 +309,10 @@ creates it.
 A separate stack beside production, for the owner to sign in and test.
 
 - **Files** (new, in the foundation PR): `deploy/preview/compose.yml`,
-  `deploy/preview/Caddyfile`, `docs/runbooks/preview.md`. Production's
-  `docker-compose.yml` (apart from the empty pass-through lines in section 2)
-  and `Caddyfile` stay unchanged.
+  `deploy/preview/Caddyfile`, `docs/runbooks/preview.md`; changed:
+  `.gitignore` (one line, `.env.preview`). Production's `docker-compose.yml`
+  and `.env.example` (apart from the three non-secret names in section 2) and
+  `Caddyfile` stay unchanged.
 - **Compose project** `gyst-preview`: services `app`
   (container `gyst-preview-app`, built from the PR head) and `caddy`
   (container `gyst-preview-caddy`, the same `caddy:2.10.2-alpine` image as
@@ -282,8 +328,31 @@ A separate stack beside production, for the owner to sign in and test.
   stack never mounts `./data`, a backup or the QA copy, and never imports one.
   A test reads `deploy/preview/compose.yml` and fails if it mentions `./data`,
   `backups`, the `proxy` network or a port other than 3444.
-- **Environment:** a Jay-only env file the owner writes on the server
-  (`.env.preview`, mode `0600`, git-ignored, never read by agents) with
+- **Separate session cookie:** browsers scope cookies by host and ignore the
+  port, so a preview sign-in on `:3444` would replace production's
+  `gyst_session` from `:3443`, signing the owner out of production, and the
+  production session value would reach the unmerged preview build. So:
+  - with `GYST_INSTANCE=preview` the app names its session cookie
+    `gyst_preview_session` (`sessionCookieName` in
+    `internal/handlers/middleware.go` becomes instance-dependent; production
+    keeps `gyst_session` unchanged);
+  - the preview Caddyfile removes any `gyst_session` pair from the request's
+    `Cookie` header before proxying (`header_up Cookie` regex replace), so the
+    production session never reaches the preview app even if the browser
+    sends it;
+  - production ignores `gyst_preview_session`, an unknown cookie to it.
+
+  Tests: with `GYST_INSTANCE=preview` the cookie set at sign-in is
+  `gyst_preview_session` and a request carrying only `gyst_session` is signed
+  out; without it the name is `gyst_session`; a test reads
+  `deploy/preview/Caddyfile` and asserts the strip rule; the user check signs
+  in on `:3444` and confirms the `:3443` session still works.
+- **Environment:** a Jay-only env file the owner writes on the server, mode
+  `0600`, never read by agents. It lives outside every git checkout, in an
+  owner-only directory (`0700`) named in `docs/runbooks/preview.md`, and
+  compose gets it with `--env-file`. As a second guard, `.env.preview` is
+  added to `.gitignore` (today it lists only `.env`), and a repo test runs
+  `git check-ignore .env.preview` and fails if it is not ignored. It holds
   `GYST_INSTANCE=preview`, `GYST_TLS_HOSTNAME`, `GYST_TAILNET_IP`,
   `GYST_OAUTH_BASE_URL=https://<tailnet-host>:3444`, a preview-only
   `GYST_PASSWORD_HASH`, and, for the preview only, the client pairs (section
@@ -304,8 +373,9 @@ A separate stack beside production, for the owner to sign in and test.
 
 | Piece | Used by |
 |---|---|
-| `credstore` (key file, seal/open, `integration_accounts`, `integration_clients`) | Google, Zoho |
-| `integrations.Service` (connect, callback, `Client`, Test, Revoke) | Google, Zoho, the Settings > Integrations page |
+| GYST-201 store: key files, `integration_credentials`, gate, markers, scoped transport, revoke | Google, Zoho, client secrets |
+| `integration_connections` (non-secret details) | Google, Zoho, the Integrations page |
+| `integrations` (connect, callback, Test, provider profiles) | Google, Zoho, the Integrations page (GYST-276, on 201's K3 list, not a second page) |
 | `integrations/google`, `integrations/zoho` providers | lanes C and D |
 | `approvals.Action`, `approvals.Service`, `idem_key`, statuses | Zoho send (lane D), later calendar writes |
 | GYST-269 confirm card `gyst.approval-card` | Zoho send, later calendar writes |
@@ -330,11 +400,12 @@ A separate stack beside production, for the owner to sign in and test.
 
 ## Why
 
-The secrets layout, the AI-key pattern and ADR 0002 already fix where secrets
-live and who holds tokens; this ADR only fills in the parts they leave open
-(state, callback, refresh, revoke, audit names, sends, preview) with the
-fewest new parts: one library already approved, two tables in one migration, one key file, no
-new service.
+ADR 0002, the 19A secrets layout and GYST-201's accepted store already fix
+where secrets live, who holds tokens and how revoke survives a restore; this
+ADR only fills in what they leave open (OAuth state, callback, connection
+test, non-secret connection details, audit names, sends, preview) with the
+fewest new parts: one library already approved, one non-secret table, no new
+service.
 
 Rejected:
 
@@ -343,7 +414,8 @@ Rejected:
   (ADR 0002).
 - **Client secrets in the environment in production:** the owner asked for the
   vault; an env file is a second, unencrypted copy outside GYST's audit.
-- **Reusing the AI key file:** one compromise or rotation would hit both.
+- **One shared key file for all credentials** (this ADR's first draft): restoring an older backup brings back a revoked grant whenever the provider revoke failed (probed in GYST-201).
+- **A second credential store beside GYST-201's:** two sets of rules for one job.
 - **OAuth state in a table:** a migration for a 10-minute value in a
   single-process app; memory is enough.
 - **Redirect built from the request Host:** host-header injection could send
@@ -363,11 +435,15 @@ Rejected:
 - Easier: lanes C and D add a provider and a reader, not a credential system.
   Revoke and reconnect are uniform across providers.
 - Harder: two Google clients to set up; a backup restored elsewhere (without
-  the key file) needs every client secret re-entered and every account
-  reconnected; an `applying` send after a crash needs the owner to
+  `data/credentials/`) needs every client secret re-entered and every account
+  reconnected; with provider revoke off (201 C6) the owner removes access at
+  the provider himself; an `applying` send after a crash needs the owner to
   check Sent.
 - Watch: the Google app's publishing status (section "Google app status");
   Zoho's region endpoints; that no test or screenshot carries a real address.
+- Order: Google and Zoho connect only through GYST-201's K1 and K2a (store,
+  gate, scoped transport); the preview can sign in only once those have
+  merged, or with their branches in the preview build.
 - Size: risky (auth, a migration, secrets). Needs `jay-dev:security-engineer`
   review and the owner's plan approval under the flow.
 
