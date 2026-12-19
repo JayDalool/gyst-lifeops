@@ -12,9 +12,14 @@ import (
 )
 
 var (
-	slackChannel = regexp.MustCompile(`^[CGD][A-Z0-9]+$`)
-	slackTS      = regexp.MustCompile(`^p[0-9]{7,}$`)
+	// Length caps keep the ts split safe and the API query small.
+	slackPath = regexp.MustCompile(`^/archives/[CGD][A-Z0-9]{1,20}/p[0-9]{7,20}$`)
+	slackHost = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.slack\.com$`)
 )
+
+// SlackWorkspaceHost reports whether host (as in url.URL.Host, so a port makes
+// it fail) is exactly one lowercase label under slack.com, no trailing dot.
+func SlackWorkspaceHost(host string) bool { return slackHost.MatchString(host) }
 
 type Slack struct {
 	Client *http.Client
@@ -30,13 +35,18 @@ func (p Slack) Fetch(ctx context.Context, link models.ExternalLink) (LinkSnapsho
 	if err != nil {
 		return LinkSnapshot{}, fail("slack", "invalid link", 0, ErrInvalidLink)
 	}
-	// GYST-260: only /archives/<channel>/p<digits> is a supported permalink; the
-	// channel and ts are checked here so a crafted link cannot reach the API
-	// query string or any request at all.
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) != 3 || parts[0] != "archives" || !slackChannel.MatchString(parts[1]) || !slackTS.MatchString(parts[2]) {
+	// GYST-260: only https://<one label>.slack.com/archives/<channel>/p<ts> is a
+	// supported permalink. Scheme, userinfo, port and host are checked as well
+	// as the path so a lookalike or internal host never reaches a request.
+	if u.Scheme != "https" || u.User != nil || !SlackWorkspaceHost(u.Host) || u.Fragment != "" || !slackPath.MatchString(u.Path) {
 		return LinkSnapshot{}, fail("slack", "invalid link", 0, ErrInvalidLink)
 	}
+	for key := range u.Query() {
+		if key != "thread_ts" && key != "cid" {
+			return LinkSnapshot{}, fail("slack", "invalid link", 0, ErrInvalidLink)
+		}
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	tsRaw := strings.TrimPrefix(parts[2], "p")
 	ts := tsRaw[:len(tsRaw)-6] + "." + tsRaw[len(tsRaw)-6:]
 	endpoint := "https://slack.com/api/conversations.replies?channel=" + url.QueryEscape(parts[1]) + "&ts=" + url.QueryEscape(ts) + "&limit=1"

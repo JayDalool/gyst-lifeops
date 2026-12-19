@@ -47,6 +47,7 @@ func TestBuildExternalLinkClassifiesProviders(t *testing.T) {
 		{"https://team.atlassian.net/browse/GYST-123", "jira", "GYST-123"},
 		{"https://github.com/owner/repo/issues/12", "github", "owner/repo#12"},
 		{"https://workspace.slack.com/archives/C0123/p1720000000000000", "slack", "C0123 · 1720000000000000"},
+		{"https://slack.com.evil.tld/archives/C0123/p1720000000000000", "other", ""},
 		{"https://linear.app/team/issue/ENG-42/fix-it", "linear", "ENG-42"},
 		{"https://docs.example.com/work/7", "other", ""},
 	}
