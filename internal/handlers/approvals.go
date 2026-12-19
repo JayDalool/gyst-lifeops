@@ -50,7 +50,9 @@ func approvalStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, approvals.ErrWithheld):
 		return http.StatusBadRequest
-	case errors.Is(err, approvals.ErrForbiddenKind), errors.Is(err, approvals.ErrStepUp), errors.Is(err, approvals.ErrNoSession):
+	case errors.Is(err, approvals.ErrNoSession):
+		return http.StatusUnauthorized
+	case errors.Is(err, approvals.ErrForbiddenKind), errors.Is(err, approvals.ErrStepUp):
 		return http.StatusForbidden
 	}
 	return http.StatusInternalServerError
@@ -85,7 +87,12 @@ func (h *Handler) approvalAction(w http.ResponseWriter, r *http.Request, segment
 	}
 	if err := h.Service.ValidateSession(token); err != nil {
 		h.Approvals.Refuse(r.Context(), id, "signed_out", actor)
-		h.renderAssistant(w, r, http.StatusForbidden, "", approvals.ErrNoSession.Error())
+		h.renderAssistant(w, r, http.StatusUnauthorized, "", approvals.ErrNoSession.Error())
+		return
+	}
+	// Same-origin again, here and not only in postGuard: this route is the
+	// boundary and must not depend on a helper another change could loosen.
+	if requireSameOrigin(w, r) {
 		return
 	}
 	origin := h.Approvals.Origin(r.Context(), id)

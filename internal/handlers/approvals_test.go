@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -122,13 +123,43 @@ func TestConfirmRefusedWhenAuthOffOrSignedOut(t *testing.T) {
 		t.Fatalf("auth_disabled refusals = %d, want 2", got)
 	}
 	f.h.AuthDisabled = false
-	// A bad cookie is refused by the sign-in check before the route.
+	// A bad cookie, calling the route directly (past Authenticated): 401, no
+	// confirm row, nothing created, one signed_out refusal.
 	f.cookie.Value = "not-a-session"
-	if code := f.confirm(id, hash); code == http.StatusSeeOther && f.tasks() != 0 {
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/approvals/%d/confirm", id), strings.NewReader(url.Values{"hash": {hash}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(f.cookie)
+	rec := httptest.NewRecorder()
+	f.h.approvalAction(rec, req, []string{"approvals", fmt.Sprint(id), "confirm"})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad cookie = %d, want 401", rec.Code)
+	}
+	if f.tasks() != 0 || f.status(id) != "pending" || f.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'approval.confirm'`) != 0 {
+		t.Fatal("a bad cookie changed something")
+	}
+	if f.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'approval.refuse' AND detail LIKE '%reason=signed_out%'`) != 1 {
+		t.Fatal("no single signed_out refusal row")
+	}
+	// Through the front door a bad cookie never reaches the route.
+	if code := f.confirm(id, hash); code == http.StatusSeeOther && f.tasks() != 0 || f.tasks() != 0 {
 		t.Fatal("a bad cookie created a task")
 	}
-	if f.tasks() != 0 || f.status(id) != "pending" {
-		t.Fatal("a bad cookie changed something")
+}
+
+// The handler checks same-origin itself: called directly with a valid session and
+// a cross-site header, it answers 403 and creates nothing.
+func TestApprovalHandlerChecksOriginItself(t *testing.T) {
+	f := newSecFixture(t, proposeTask(balloons), secText("ok"))
+	f.on()
+	id, hash := f.proposed(balloons)
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/approvals/%d/confirm", id), strings.NewReader(url.Values{"hash": {hash}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://evil.example")
+	req.AddCookie(f.cookie)
+	rec := httptest.NewRecorder()
+	f.h.approvalAction(rec, req, []string{"approvals", fmt.Sprint(id), "confirm"})
+	if rec.Code != http.StatusForbidden || f.tasks() != 0 || f.status(id) != "pending" {
+		t.Fatalf("cross-origin direct call = %d", rec.Code)
 	}
 }
 
