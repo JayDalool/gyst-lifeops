@@ -119,10 +119,7 @@ func credCases() []credCase {
 		{"UPDATE OR REPLACE uid", false, two(`UPDATE OR REPLACE integration_credentials SET uid='` + credUIDB + `' WHERE uid='` + credUIDA + `'`)},
 		{"UPDATE OR REPLACE gate rowid", false, []string{credGate, credGateAI, `UPDATE OR REPLACE integration_gates SET rowid=2 WHERE rowid=1`}},
 		{"local instant", false, []string{swap(credGate, credT0, "2026-12-01T00:00:00-06:00")}},
-		{"client secret with an account", false, []string{credGate, swap(credRow(credUIDA, credKeyA, credAcctA), "oauth_refresh", "oauth_client")}},
-		{"two client secrets for one integration", false, []string{credGate, swap(swap(credRow(credUIDA, credKeyA, ""), "oauth_refresh", "oauth_client"), "x", "x"), swap(swap(credRow(credUIDB, credKeyB, ""), "oauth_refresh", "oauth_client"), "x", "x")}},
 		// must work
-		{"client secret beside a refresh credential", true, []string{credGate, credRow(credUIDA, credKeyA, credAcctA), swap(credRow(credUIDB, credKeyB, ""), "oauth_refresh", "oauth_client")}},
 		{"refresh", true, b(ref)},
 		{"rotation to a new key", true, b(swap(ref, "generation=generation+1", "generation=2, key_id='"+credKeyB+"'"))},
 		{"last used", true, b(`UPDATE integration_credentials SET last_used_at='` + credT1 + `'`)},

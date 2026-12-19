@@ -382,27 +382,6 @@ func TestSweepDeletesRevokedListsOrphansAndMissing(t *testing.T) {
 	}
 }
 
-func TestClientSecretKindBesideRefreshCredential(t *testing.T) {
-	e := newCredEnv(t)
-	ctx := context.Background()
-	acct := connect(t, e, fakeRefresh)
-	if err := e.store.Store(ctx, StoreInput{Integration: "google_calendar", Kind: CredentialKindOAuthClient, ScopeProfile: "google_calendar.client",
-		Secret: sealbox.NewSecret([]byte("fictional-client-secret-0001"))}); err != nil {
-		t.Fatal(err)
-	}
-	c, err := e.store.Open(ctx, "google_calendar", CredentialKindOAuthClient, "")
-	if err != nil || string(c.Secret.Reveal()) != "fictional-client-secret-0001" {
-		t.Fatalf("client secret: %v", err)
-	}
-	if r, err := e.store.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct); err != nil || string(r.Secret.Reveal()) != fakeRefresh {
-		t.Fatalf("refresh credential disturbed: %v", err)
-	}
-	if err := e.store.Store(ctx, StoreInput{Integration: "google_calendar", Kind: CredentialKindOAuthClient, Account: acct, ScopeProfile: "google_calendar.client",
-		Secret: sealbox.NewSecret([]byte("x-fictional"))}); !errors.Is(err, ErrCredentialInvalid) {
-		t.Fatalf("client secret with an account: %v", err)
-	}
-}
-
 // Refresh against revoke, 200 rounds. Both orders must be seen, and after every
 // round no secret is alive when the revoke came last or first: a revoke always
 // wins, so the row ends revoked with no blob.
@@ -450,5 +429,278 @@ func TestRefreshRevokeRace(t *testing.T) {
 	}
 	if refreshFirst < 10 || revokeFirst < 10 {
 		t.Fatalf("one order dominated: refresh first %d, revoke first %d", refreshFirst, revokeFirst)
+	}
+}
+
+// ---- crash points and two stores at once (GYST-201 K1) ----
+
+type crashSignal struct{ point string }
+
+// crashAt runs fn with a store that "dies" at point: the panic skips every
+// cleanup after it, as a kill would. It reports whether the point was hit.
+func crashAt(t *testing.T, s *CredentialStore, point string, fn func() error) (hit bool) {
+	t.Helper()
+	s.crashAt = func(p string) {
+		if p == point {
+			panic(crashSignal{p})
+		}
+	}
+	defer func() {
+		s.crashAt = nil
+		if r := recover(); r != nil {
+			if cs, ok := r.(crashSignal); ok && cs.point == point {
+				hit = true
+				return
+			}
+			panic(r)
+		}
+	}()
+	_ = fn()
+	return false
+}
+
+// restarted is a new store over the same database and folder: a process that
+// started after the kill.
+func (e *credEnv) restarted() *CredentialStore {
+	return &CredentialStore{Repo: repository.New(e.db), Dir: e.dir, Now: e.store.Now}
+}
+
+func (e *credEnv) activeRows(t *testing.T) int {
+	t.Helper()
+	var n int
+	e.db.QueryRow(`SELECT count(*) FROM integration_credentials WHERE state = 'active'`).Scan(&n)
+	return n
+}
+
+func (e *credEnv) noPlaintextAnywhere(t *testing.T) {
+	t.Helper()
+	e.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+	files, _ := filepath.Glob(filepath.Join(e.dbDir, "c.db*"))
+	for _, p := range files {
+		raw, _ := os.ReadFile(p)
+		for _, v := range []string{fakeRefresh, fakeRefresh2} {
+			if bytes.Contains(raw, []byte(v)) {
+				t.Fatalf("%s holds a plaintext value", filepath.Base(p))
+			}
+		}
+	}
+}
+
+func TestCrashPoints(t *testing.T) {
+	ctx := context.Background()
+	reconnect := func(e *credEnv, acct string) func() error {
+		return func() error {
+			return e.store.Store(ctx, StoreInput{Integration: "google_calendar", Kind: CredentialKindOAuthRefresh, Account: acct,
+				ScopeProfile: "google_calendar.read", Secret: sealbox.NewSecret([]byte(fakeRefresh2))})
+		}
+	}
+	type crashCase struct {
+		name, point string
+		// op builds the operation to kill; setup has already connected fakeRefresh.
+		op func(e *credEnv, acct string) func() error
+		// open: the value a restarted store reads ("" = Connect again).
+		open string
+		// after Sweep: deleted and orphans counted.
+		deleted, orphans int
+	}
+	cases := []crashCase{
+		{"reconnect after key file", "store:keyfile", func(e *credEnv, a string) func() error { return reconnect(e, a) }, fakeRefresh, 0, 1},
+		{"reconnect after sealing", "store:sealed", func(e *credEnv, a string) func() error { return reconnect(e, a) }, fakeRefresh, 0, 1},
+		{"reconnect after commit, old key kept", "store:committed", func(e *credEnv, a string) func() error { return reconnect(e, a) }, fakeRefresh2, 1, 0},
+		{"refresh before commit", "refresh:sealed", func(e *credEnv, a string) func() error {
+			return func() error {
+				o, err := e.store.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, a)
+				if err != nil {
+					return err
+				}
+				return e.store.CommitRefresh(ctx, o, sealbox.NewSecret([]byte(fakeRefresh2)))
+			}
+		}, fakeRefresh, 0, 0},
+		{"refresh after commit", "refresh:committed", func(e *credEnv, a string) func() error {
+			return func() error {
+				o, err := e.store.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, a)
+				if err != nil {
+					return err
+				}
+				return e.store.CommitRefresh(ctx, o, sealbox.NewSecret([]byte(fakeRefresh2)))
+			}
+		}, fakeRefresh2, 0, 0},
+		{"rotate after key file", "rotate:keyfile", func(e *credEnv, a string) func() error {
+			return func() error { return e.store.Rotate(ctx, "google_calendar", CredentialKindOAuthRefresh, a) }
+		}, fakeRefresh, 0, 1},
+		{"rotate after sealing", "rotate:sealed", func(e *credEnv, a string) func() error {
+			return func() error { return e.store.Rotate(ctx, "google_calendar", CredentialKindOAuthRefresh, a) }
+		}, fakeRefresh, 0, 1},
+		{"rotate after commit, old key kept", "rotate:committed", func(e *credEnv, a string) func() error {
+			return func() error { return e.store.Rotate(ctx, "google_calendar", CredentialKindOAuthRefresh, a) }
+		}, fakeRefresh, 0, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newCredEnv(t)
+			acct := connect(t, e, fakeRefresh)
+			if !crashAt(t, e.store, c.point, c.op(e, acct)) {
+				t.Fatalf("point %s was never hit", c.point)
+			}
+			e.noPlaintextAnywhere(t)
+			if n := e.activeRows(t); n != 1 {
+				t.Fatalf("%d active rows after the kill", n)
+			}
+			r := e.restarted()
+			o, err := r.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct)
+			if err != nil || string(o.Secret.Reveal()) != c.open {
+				t.Fatalf("after restart: %q %v, want %q", func() string {
+					if err != nil {
+						return ""
+					}
+					return string(o.Secret.Reveal())
+				}(), err, c.open)
+			}
+			rep, err := r.Sweep(ctx)
+			if err != nil || len(rep.Deleted) != c.deleted || len(rep.Orphans) != c.orphans || len(rep.Missing) != 0 {
+				t.Fatalf("sweep: %+v %v", rep, err)
+			}
+			// Still usable after the sweep: the live row's key was never touched.
+			if _, err := r.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct); err != nil {
+				t.Fatalf("after sweep: %v", err)
+			}
+		})
+	}
+
+	// A first connect killed before its commit leaves no row and an orphan key;
+	// the next connect works and the orphan is still only listed.
+	for _, point := range []string{"store:keyfile", "store:sealed"} {
+		t.Run("first connect "+point, func(t *testing.T) {
+			e := newCredEnv(t)
+			acct, _ := NewAccountRef()
+			first := func() error {
+				return e.store.Store(ctx, StoreInput{Integration: "google_calendar", Kind: CredentialKindOAuthRefresh, Account: acct,
+					ScopeProfile: "google_calendar.read", Secret: sealbox.NewSecret([]byte(fakeRefresh))})
+			}
+			if !crashAt(t, e.store, point, first) {
+				t.Fatal("point not hit")
+			}
+			r := e.restarted()
+			if _, err := r.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct); !errors.Is(err, ErrConnectAgain) {
+				t.Fatalf("no row yet: %v", err)
+			}
+			rep, _ := r.Sweep(ctx)
+			if len(rep.Orphans) != 1 || len(rep.Deleted) != 0 {
+				t.Fatalf("sweep: %+v", rep)
+			}
+			if err := r.Store(ctx, StoreInput{Integration: "google_calendar", Kind: CredentialKindOAuthRefresh, Account: acct,
+				ScopeProfile: "google_calendar.read", Secret: sealbox.NewSecret([]byte(fakeRefresh))}); err != nil {
+				t.Fatal(err)
+			}
+			if o, err := r.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct); err != nil || string(o.Secret.Reveal()) != fakeRefresh {
+				t.Fatalf("reconnect: %v", err)
+			}
+			if len(keyNames(t, e.dir)) != 2 {
+				t.Fatalf("expected the orphan and the new key, got %v", keyNames(t, e.dir))
+			}
+			e.noPlaintextAnywhere(t)
+		})
+	}
+}
+
+// Two stores on two connection pools of one database file stand for two
+// processes (plan: "two pools"). Their in-process mutexes are separate.
+func (e *credEnv) second(t *testing.T) *CredentialStore {
+	t.Helper()
+	d, err := db.Open(filepath.Join(e.dbDir, "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return &CredentialStore{Repo: repository.New(d), Dir: e.dir, Now: e.store.Now}
+}
+
+func TestTwoStoresConnectAtOnceLeaveOneKeyAndOneRow(t *testing.T) {
+	ctx := context.Background()
+	for round := 0; round < 30; round++ {
+		e := newCredEnv(t)
+		other := e.second(t)
+		acct, _ := NewAccountRef()
+		in := func(v string) StoreInput {
+			return StoreInput{Integration: "google_calendar", Kind: CredentialKindOAuthRefresh, Account: acct,
+				ScopeProfile: "google_calendar.read", Secret: sealbox.NewSecret([]byte(v))}
+		}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		for i, s := range []*CredentialStore{e.store, other} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				errs[i] = s.Store(ctx, in([]string{fakeRefresh, fakeRefresh2}[i]))
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if errs[0] != nil && errs[1] != nil {
+			t.Fatalf("round %d: both failed: %v %v", round, errs[0], errs[1])
+		}
+		if n := e.activeRows(t); n != 1 {
+			t.Fatalf("round %d: %d active rows", round, n)
+		}
+		o, err := e.restarted().Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct)
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		// Whatever the order, key files named by the live row: exactly one; a
+		// loser's file is removed by the loser, or is a revoked row's (swept).
+		if _, err := e.restarted().Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := keyNames(t, e.dir); len(n) != 1 || n[0] != "google_calendar."+o.Row.KeyID+".key" {
+			t.Fatalf("round %d: key files %v", round, n)
+		}
+	}
+}
+
+func TestTwoStoresRefreshAtOnceExactlyOneWins(t *testing.T) {
+	ctx := context.Background()
+	for round := 0; round < 30; round++ {
+		e := newCredEnv(t)
+		other := e.second(t)
+		acct := connect(t, e, fakeRefresh)
+		o, err := e.store.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		vals := []string{fakeRefresh2, "fictional-refresh-OTHER-0003-xxxx"}
+		for i, s := range []*CredentialStore{e.store, other} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				errs[i] = s.CommitRefresh(ctx, o, sealbox.NewSecret([]byte(vals[i])))
+			}()
+		}
+		close(start)
+		wg.Wait()
+		wins := 0
+		winner := -1
+		for i, err := range errs {
+			switch {
+			case err == nil:
+				wins++
+				winner = i
+			case errors.Is(err, repository.ErrCredentialConflict):
+			default:
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		if wins != 1 {
+			t.Fatalf("round %d: %d writers won", round, wins)
+		}
+		got, err := e.restarted().Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct)
+		if err != nil || string(got.Secret.Reveal()) != vals[winner] || got.Row.Generation != 2 {
+			t.Fatalf("round %d: stored value is not the winner's: %v gen %d", round, err, got.Row.Generation)
+		}
 	}
 }

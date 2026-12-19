@@ -30,7 +30,6 @@ const credentialLabel = "gyst:credential:v1"
 
 const (
 	CredentialKindOAuthRefresh = "oauth_refresh"
-	CredentialKindOAuthClient  = "oauth_client"
 	CredentialKindAIKey        = "ai_key"
 )
 
@@ -64,6 +63,17 @@ type CredentialStore struct {
 	Audit func(ctx context.Context, action, target string)
 
 	mu sync.Mutex // one writer at a time in this process
+
+	// crashAt is a test seam, nil in production: the tests panic from it at a
+	// named point to stand for a process kill, so no cleanup after that point
+	// runs (GYST-201 K1 crash tables).
+	crashAt func(point string)
+}
+
+func (c *CredentialStore) crash(point string) {
+	if c.crashAt != nil {
+		c.crashAt(point)
+	}
 }
 
 func (c *CredentialStore) now() string {
@@ -88,13 +98,13 @@ func NewAccountRef() (string, error) { return randomHex16() }
 type StoreInput struct {
 	Integration  string
 	Kind         string
-	Account      string // NewAccountRef(); "" for oauth_client and ai_key
+	Account      string // NewAccountRef(); "" for ai_key
 	ScopeProfile string
 	Secret       sealbox.Secret
 }
 
 func validKind(kind string) bool {
-	return kind == CredentialKindOAuthRefresh || kind == CredentialKindOAuthClient || kind == CredentialKindAIKey
+	return kind == CredentialKindOAuthRefresh || kind == CredentialKindAIKey
 }
 
 func (in StoreInput) valid() bool {
@@ -107,10 +117,7 @@ func (in StoreInput) valid() bool {
 	if in.Account != "" && !accountRefPattern.MatchString(in.Account) {
 		return false
 	}
-	if in.Kind == CredentialKindOAuthRefresh && in.Account == "" {
-		return false
-	}
-	if in.Kind != CredentialKindOAuthRefresh && in.Account != "" {
+	if (in.Kind == CredentialKindOAuthRefresh) != (in.Account != "") {
 		return false
 	}
 	return true
@@ -164,12 +171,14 @@ func (c *CredentialStore) Store(ctx context.Context, in StoreInput) error {
 	if err != nil {
 		return ErrCredentialFolder
 	}
+	c.crash("store:keyfile")
 	row.Ciphertext, row.Nonce, err = sealbox.Seal(key, binding(row, 1).AAD(), in.Secret.Reveal())
 	wipe(key)
 	if err != nil {
 		c.removeKeyFile(in.Integration, keyID)
 		return ErrCredentialStore
 	}
+	c.crash("store:sealed")
 	oldUID := ""
 	if old != nil {
 		oldUID = old.UID
@@ -178,6 +187,7 @@ func (c *CredentialStore) Store(ctx context.Context, in StoreInput) error {
 		c.removeKeyFile(in.Integration, keyID)
 		return ErrCredentialStore
 	}
+	c.crash("store:committed")
 	if old != nil && old.KeyID != keyID {
 		c.removeKeyFile(old.Integration, old.KeyID)
 	}
@@ -268,12 +278,14 @@ func (c *CredentialStore) CommitRefresh(ctx context.Context, opened Opened, fres
 	if err != nil {
 		return ErrCredentialStore
 	}
+	c.crash("refresh:sealed")
 	if err := c.Repo.CommitSealed(ctx, opened.Row, opened.Row.KeyID, ct, nonce); err != nil {
 		if errors.Is(err, repository.ErrCredentialConflict) {
 			return err
 		}
 		return ErrCredentialStore
 	}
+	c.crash("refresh:committed")
 	return nil
 }
 
@@ -296,6 +308,7 @@ func (c *CredentialStore) Rotate(ctx context.Context, integration, kind, account
 	if err != nil {
 		return ErrCredentialFolder
 	}
+	c.crash("rotate:keyfile")
 	next := opened.Row
 	next.KeyID = newKeyID
 	ct, nonce, err := sealbox.Seal(newKey, binding(next, opened.Row.Generation+1).AAD(), opened.Secret.Reveal())
@@ -305,6 +318,7 @@ func (c *CredentialStore) Rotate(ctx context.Context, integration, kind, account
 		c.removeKeyFile(integration, newKeyID)
 		return ErrCredentialStore
 	}
+	c.crash("rotate:sealed")
 	if err := c.Repo.CommitSealed(ctx, opened.Row, newKeyID, ct, nonce); err != nil {
 		c.removeKeyFile(integration, newKeyID)
 		if errors.Is(err, repository.ErrCredentialConflict) {
@@ -312,6 +326,7 @@ func (c *CredentialStore) Rotate(ctx context.Context, integration, kind, account
 		}
 		return ErrCredentialStore
 	}
+	c.crash("rotate:committed")
 	c.removeKeyFile(integration, opened.Row.KeyID)
 	c.audit(ctx, AuditActionCredentialRotated, integration)
 	return nil

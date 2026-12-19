@@ -19,15 +19,13 @@ CREATE TABLE integration_gates (
 );
 
 -- kind: only what 19A "Secrets layout" and ADR 0002 already allow in the
--- database, plus oauth_client (the OAuth client secret of an integration, kept in
--- the vault at Jay's request via the lead, ADR 0017; the accepted plan listed
--- it as environment-only, so this is a recorded deviation). An app password or a server token (Hevy, GitHub, Jira, Slack,
+-- database. An app password or a server token (Hevy, GitHub, Jira, Slack,
 -- VAPID, telephone, OAuth client secret) has no kind, so it can't be a row.
 CREATE TABLE integration_credentials (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     uid TEXT NOT NULL UNIQUE CHECK (typeof(uid) = 'text' AND length(uid) = 32 AND uid NOT GLOB '*[^0-9a-f]*'),
     integration TEXT NOT NULL REFERENCES integration_gates(integration) CHECK (typeof(integration) = 'text'),
-    kind TEXT NOT NULL CHECK (typeof(kind) = 'text' AND kind IN ('oauth_refresh', 'oauth_client', 'ai_key')),
+    kind TEXT NOT NULL CHECK (typeof(kind) = 'text' AND kind IN ('oauth_refresh', 'ai_key')),
     account_ref TEXT NOT NULL CHECK (typeof(account_ref) = 'text'
         AND (account_ref = '' OR (length(account_ref) = 32 AND account_ref NOT GLOB '*[^0-9a-f]*'))),
     scope_profile TEXT NOT NULL CHECK (typeof(scope_profile) = 'text'
@@ -52,12 +50,10 @@ CREATE TABLE integration_credentials (
         AND strftime('%Y-%m-%dT%H:%M:%S', revoked_at) IS substr(revoked_at, 1, 19))),
     CHECK ((state = 'active' AND ciphertext IS NOT NULL AND nonce IS NOT NULL AND revoked_at IS NULL)
         OR (state = 'revoked' AND ciphertext IS NULL AND nonce IS NULL AND revoked_at IS NOT NULL)),
-    CHECK ((kind = 'ai_key') = (integration IN ('anthropic', 'openai'))),
-    -- One client secret per integration: it belongs to no account.
-    CHECK (kind <> 'oauth_client' OR account_ref = '')
+    CHECK ((kind = 'ai_key') = (integration IN ('anthropic', 'openai')))
 );
 
-CREATE UNIQUE INDEX idx_credential_live ON integration_credentials(integration, kind, account_ref) WHERE state = 'active';
+CREATE UNIQUE INDEX idx_credential_live ON integration_credentials(integration, account_ref) WHERE state = 'active';
 
 -- Gates. A gate is made at epoch 1, changes state with epoch +1 each time, and
 -- is never deleted or renamed. Every comparison is NULL-safe (IS NOT): a NULL
@@ -93,7 +89,7 @@ WHEN NEW.state IS NOT 'active' OR NEW.generation IS NOT 1 OR NEW.last_used_at IS
   OR NOT EXISTS (SELECT 1 FROM integration_gates g WHERE g.integration IS NEW.integration AND g.state = 'on' AND g.epoch IS NEW.epoch)
   OR EXISTS (SELECT 1 FROM integration_credentials c
               WHERE c.id IS NEW.id OR c.uid IS NEW.uid OR c.key_id IS NEW.key_id
-                 OR (c.state = 'active' AND c.integration IS NEW.integration AND c.kind IS NEW.kind AND c.account_ref IS NEW.account_ref))
+                 OR (c.state = 'active' AND c.integration IS NEW.integration AND c.account_ref IS NEW.account_ref))
 BEGIN SELECT RAISE(ABORT, 'credential insert'); END;
 
 CREATE TRIGGER credential_rowid AFTER INSERT ON integration_credentials

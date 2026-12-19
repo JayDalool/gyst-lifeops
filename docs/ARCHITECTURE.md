@@ -708,11 +708,11 @@ the restore steps are in `docs/HEALTH_COACH.md`.
 
 ## Credential store (GYST-201 K1)
 
-Tokens GYST stores for integrations (OAuth refresh tokens, OAuth client
-secrets, later the AI key) live in `integration_credentials`, with one
+Tokens GYST stores for integrations (OAuth refresh tokens, later the AI
+key) live in `integration_credentials`, with one
 `integration_gates` row per integration (state `on` or `revoked`, an epoch that
 only goes up by one). Rows are never deleted. Server tokens that stay in the
-environment (Hevy, GitHub, Jira, Slack, push) have no kind and can't be rows.
+environment (Hevy, GitHub, Jira, Slack, push, OAuth client secrets) have no kind and can't be rows.
 
 - **One key file per credential:** `data/credentials/<integration>.<key_id>.key`,
   32 random bytes, 0600, `O_EXCL`, the file and then the folder fsynced before
