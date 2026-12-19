@@ -671,9 +671,25 @@ instants only, never a title, text, address, amount, key or provider error text.
   Plain `Exec` writers and a second process stay outside the FIFO; the 60 s
   claim bound holds while the service is the only steady writer and its
   transactions stay at 200 ms or less.
-- **Not here:** the lanes, the six-hour slots and the admin page (J2, J5), the
-  webhook inbox (J3), the push adapter (J4), the pause switch, the credential
-  store, mail, calendar and Slack adapters.
+- **Lanes (J2).** `critical` (4 workers), `normal` (2) and `ai` (2) claim only
+  their own jobs and only kinds this binary registered; a tick is 5 s. The lane
+  code imports no AI, meter or HTTP client package (a test scans the imports),
+  so a critical notification goes out while every AI worker is blocked. A
+  kind has a maximum run time (push 30 s, AI 2 min, sync and steps 5 min):
+  the context is cancelled, renewal stops, the lease ends 30 s later. A worker
+  whose code ignores the cancel is replaced once, logged and counted. `Close`
+  returns within 5 s. Lanes start only after the listener is bound
+  (`net.Listen`, `App.Start`, `Serve`) and only while the process holds
+  `data/jobs.run.lock`; a subcommand or a taken port starts none.
+- **Six-hour job (J2).** Slots 00, 06, 12 and 18 in the application zone; the
+  key is the civil date and hour. After downtime only the newest missed slot is
+  made, once, with the number it stands in for; the slot's end and its three
+  steps (effect checks, training sync, stored-data freshness) commit together.
+  It sends no message and reads no mail. Finished jobs are pruned daily (done and
+  expired after 30 days, failed after 180, webhook ids after 30; open, unknown
+  and held rows and the newest slot stay).
+- **Not here:** the admin page (J5), the webhook inbox (J3), the push adapter
+  (J4), the pause switch, the credential store, mail, calendar and Slack adapters.
 
 ## Designed for later
 

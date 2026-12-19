@@ -578,3 +578,55 @@ func TestJobEnqueueRollsBackWithCaller(t *testing.T) {
 		t.Fatal("the job outlived the caller's rollback")
 	}
 }
+
+// N7: an AI job is an effect job with adapter 'ai'. A refusal before any call
+// (ledger, breaker, price, label) is not_sent 'refused' and the job fails with
+// no new attempt; anything untyped, a panic or a lost context is unknown.
+type aiFake struct{ result func() SendResult }
+
+func (a aiFake) Name() string { return "ai" }
+func (a aiFake) Send(ctx context.Context, p *jobpermit.Permit, e repository.Effect) SendResult {
+	if err := p.Use(); err != nil {
+		return UnknownResult("late")
+	}
+	return a.result()
+}
+func (aiFake) Query(context.Context, repository.Effect) (QueryAnswer, error) { return 0, ErrNoQuery }
+
+func TestJobAIJobsAreEffectJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name, job, eff, code string
+		res                  func() SendResult
+	}{
+		{"settled", "done", "sent", "ok", SentOK},
+		{"refused by the ledger", "failed", "not_sent", "refused", Refused},
+		{"untyped error", "unknown", "unknown", "meter", func() SendResult { return UnknownResult("meter") }},
+		{"panic in the meter", "unknown", "unknown", "panic", func() SendResult { panic("x") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEngineFixture(t)
+			f.E.AllowAIKinds()
+			f.E.RegisterAdapter(aiFake{tc.res})
+			if err := f.E.Register(JobKind{Name: "probe.ai", Lane: "ai", Class: "effect", MaxRun: 2 * time.Minute, Adapter: "ai"}); err != nil {
+				t.Fatal(err)
+			}
+			id, _, err := f.Repo.EnqueueJob(f.ctx, repository.JobSpec{Kind: "probe.ai", Lane: "ai", Class: "effect", DedupeKey: "ai:1", Origin: "service", Due: f.At, Now: f.At,
+				Expires: f.At.Add(time.Hour), Effects: []repository.EffectSpec{{Key: "ai:1:1", Adapter: "ai", ClientKey: token()}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.E.ClaimAndRun(f.ctx, "ai")
+			var es, ec string
+			f.DB.QueryRow(`SELECT state, coalesce(code,'') FROM job_effects WHERE job_id=?`, id).Scan(&es, &ec)
+			js, _ := f.jobState(id)
+			if js != tc.job || es != tc.eff || ec != tc.code {
+				t.Fatalf("job %s effect %s/%s, want %s %s/%s", js, es, ec, tc.job, tc.eff, tc.code)
+			}
+			f.At = f.At.Add(time.Hour)
+			f.E.ClaimAndRun(f.ctx, "ai")
+			if n1(f.DB, `SELECT count(*) FROM job_effects WHERE job_id=?`, id) != 1 {
+				t.Fatal("a second attempt was planned")
+			}
+		})
+	}
+}
