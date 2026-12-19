@@ -636,6 +636,68 @@ VN-083 (idempotency store), VN-067 (Attention storage).
 writes one sanitised log line (`automation.ignored`, workflow id and request id
 only; never the body, token or error summary).
 
+## Jobs and outbox (GYST-200)
+
+A small job engine inside the Go binary and the SQLite file: no new service.
+Tables `jobs`, `job_effects`, `job_webhook_events`, `job_state` (migration
+`20261221100000_jobs.sql`). Rows hold code words, ids, hashes, counters and
+instants only, never a title, text, address, amount, key or provider error text.
+
+- **Job states:** ready, running (token and 30 s lease, renewed every 10 s),
+  done, failed, unknown, held, expired. A claim, and only a claim, adds an
+  attempt. The database refuses a step that is not on the list (triggers; a test
+  drops each one and a case turns red).
+- **External effects are at most once.** An effect is committed as `sending`,
+  then its number is written to `data/jobs.mark` (temp file, fsync, rename,
+  folder fsync, under a flock), then the adapter gets a single-use `Permit`
+  (package `jobpermit`) and calls the provider. A crash, timeout, 3xx/4xx/5xx,
+  reset or cancel after that leaves `unknown`. An unknown effect is asked of the
+  provider if the adapter has a query (at 1, 5, 30 minutes, then each six-hour
+  slot for 24 hours; the runner's tick makes a query job when one is due, so the
+  1, 5 and 30 minute checks do not wait for a slot), else only listed. It is never sent again blind. Only
+  `not_connected` (nothing left the machine) allows one new attempt with the
+  same client key. Unknown beats expired, failed and the try limit.
+- **Restore.** The start check reads the mark file under its flock, then the
+  database, and holds once when the file is ahead, belongs to another database
+  or a settled send sits above it. A missing or foreign-folder file closes
+  sends (DB-only work still runs) until `lifeops jobs adopt`. The file also
+  records the inodes of its lock file and folder, so a copy of the folder
+  opens closed. Limits: a freed inode number can be reused (tmpfs), and an
+  in-place folder or VM rollback is only caught by the runbook step
+  (docs/runbooks/restore.md Part E).
+- **Failures.** A reported error or panic is a failure: retry after 1 m, 5 m,
+  30 m, 2 h, 6 h, the sixth ends the job. A lost lease is not a failure; it is
+  counted as an attempt, spaced 10 minutes from the 20th and failed at the 50th.
+- **Writers.** The engine writes only through `immediateTx` (the GYST-207 FIFO).
+  Plain `Exec` writers and a second process stay outside the FIFO; the 60 s
+  claim bound holds while the service is the only steady writer and its
+  transactions stay at 200 ms or less. A write transaction that holds the lock
+  longer is logged (`db.slow_tx`, fixed text and a millisecond count, never SQL).
+- **Lanes (J2).** `critical` (4 workers), `normal` (2) and `ai` (2) claim only
+  their own jobs and only kinds this binary registered; a tick is 5 s. The lane
+  code imports no AI, meter or HTTP client package (a test scans the imports),
+  so a critical notification goes out while every AI worker is blocked. A
+  kind has a maximum run time (push 30 s, AI 2 min, sync and steps 5 min):
+  the context is cancelled, renewal stops, the lease ends 30 s later. A worker
+  whose code ignores the cancel is replaced once, logged and counted. A panic in
+  the scheduler or a worker is logged (type and place only) and that goroutine
+  starts again after a second. `Close`
+  returns within 5 s. Lanes start only after the listener is bound
+  (`net.Listen`, `App.Start`, `Serve`) and only while the process holds
+  `data/jobs.run.lock`; a subcommand or a taken port starts none.
+- **Six-hour job (J2).** Slots 00, 06, 12 and 18 in the application zone; the
+  key is the civil date and hour. After downtime only the newest missed slot is
+  made, once, with the number it stands in for; the slot's end and its three
+  steps (effect checks, training sync, stored-data freshness) commit together.
+  It sends no message and reads no mail. Finished jobs are pruned daily (done and
+  expired after 30 days, failed after 180, webhook ids after 30; open, unknown
+  and held rows and the newest slot stay).
+- **Not here:** the push adapter (J4, waits on R1 and R2: today's push is not
+  covered by c2, c4 or c5, R2 pending Jay), a route for the webhook inbox (J3 is
+  the function only, and needs an age limit before its first route), the pause
+  switch, the credential store, mail, calendar and Slack adapters. The admin
+  list is `/settings/jobs` (J5).
+
 ## Designed for later
 
 The data model supports a future mobile sync client. AI roadmap and quest logic
