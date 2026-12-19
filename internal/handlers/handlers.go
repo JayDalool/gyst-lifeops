@@ -351,6 +351,7 @@ type SettingsData struct {
 	Backup        backupView
 	Spend         spendView
 	Secretary     secretaryCard
+	Integrations  integrationsCard
 }
 
 // backupView is the Data card's backup line (GYST-184). It holds fixed words
@@ -2472,6 +2473,12 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.secretarySwitchPost(w, r)
 		return
 	}
+	// POST /settings/integrations/revoke and /on: switch an integration off or
+	// on again (GYST-201). Each needs the password on that request.
+	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "revoke" || segments[2] == "on") {
+		h.integrationsPost(w, r, segments[2] == "on")
+		return
+	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
 	// included. Behind the session guard (not auth-exempt) and the
 	// same-origin guard; GET is 405.
@@ -2506,7 +2513,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary")), IntegrationsNotice: integrationsNotice(r.URL.Query().Get("integrations"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.

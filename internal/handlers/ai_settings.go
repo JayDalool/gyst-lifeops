@@ -41,6 +41,8 @@ type aiForm struct {
 	SpendNotice, SpendError string
 	// SecretaryNotice and SecretaryError belong to the Secretary switch.
 	SecretaryNotice, SecretaryError string
+	// IntegrationsNotice and IntegrationsError belong to the Integrations card.
+	IntegrationsNotice, IntegrationsError string
 }
 
 // aiNotice maps the ?ai= redirect marker to fixed text; anything else is "".
@@ -155,7 +157,7 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 		serverError(w, err)
 		return
 	}
-	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Backup: h.backupView()})
+	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Integrations: h.integrationsCard(r, form.IntegrationsNotice, form.IntegrationsError), Backup: h.backupView()})
 }
 
 // aiAudit writes one settings.ai_key.* row. It has no detail, and a failure
