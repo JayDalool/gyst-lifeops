@@ -4,19 +4,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 )
 
 func testRepository(t *testing.T) *Repository {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("migrate db: %v", err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
 	return New(database)
 }

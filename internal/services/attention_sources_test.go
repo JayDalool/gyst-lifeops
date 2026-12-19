@@ -11,20 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 )
 
 func attentionService(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
 	return New(repository.New(database)), database
 }

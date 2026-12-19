@@ -70,13 +70,7 @@ func TestSoakImmediateTx(t *testing.T) {
 		t.Skip("set GYST_SOAK=1 to run the soak")
 	}
 	path := filepath.Join(t.TempDir(), "soak.db")
-	setup, err := db.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(setup, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	setup := migratedDBAt(t, path)
 	setup.Close()
 
 	const writers, perWriter = 4, 5000 // 20,000 rounds, the plan spec

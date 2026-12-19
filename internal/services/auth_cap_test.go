@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/repository"
 )
 
@@ -22,13 +21,7 @@ var capBase = time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
 // rows the service never writes (legacy and corrupt created_at values).
 func capFixture(t *testing.T) (*Service, *sql.DB, *time.Time) {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("migrate db: %v", err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
 	svc := New(repository.New(database))
 	now := capBase
