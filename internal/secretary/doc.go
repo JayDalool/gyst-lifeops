@@ -4,7 +4,10 @@
 //
 // # Rules
 //
-//   - Read-only. Every tool reads stored rows. The one side effect is a Hevy
+//   - Read-only, except propose_task and propose_project (GYST-269), which only
+//     hand input to a Proposer; nothing exists until Jay taps Confirm (see
+//     internal/approvals). They are offered only when Deps.Proposer is set.
+//     Every other tool reads stored rows. The one side effect is a Hevy
 //     refresh through services.SyncTraining, started by EnsureFresh.
 //   - Explicit allowlist. A tool exists only if its name is in the allowlist in
 //     catalogue.go; New rejects any other name, a duplicate, an empty

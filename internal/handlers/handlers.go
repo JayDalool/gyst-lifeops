@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"lifeops-tracker/internal/approvals"
 	"lifeops-tracker/internal/assistant"
 	"lifeops-tracker/internal/authlimit"
 	"lifeops-tracker/internal/clock"
@@ -90,6 +91,8 @@ type Handler struct {
 	// Assistant runs the Secretary's questions (GYST-256). New builds it on the
 	// repository, so every Handler has one; app.go runs its prune loop.
 	Assistant *assistant.Service
+	// Approvals is the Confirm step for what the Secretary proposes (GYST-269).
+	Approvals *approvals.Service
 	// AIEnvAnthropicKey is ANTHROPIC_API_KEY, used by the Secretary only while the
 	// environment manages AI (R5). Never rendered or logged.
 	AIEnvAnthropicKey string
@@ -395,12 +398,16 @@ type RoadmapFormData struct {
 }
 
 func New(service *services.Service, templateDir string) *Handler {
+	appr := newApprovals(service)
+	asst := assistant.New(service.Repo, func() time.Time { return service.Now() })
+	asst.Approvals = appr
 	return &Handler{
 		Service:       service,
 		TemplateDir:   templateDir,
 		loginLimiter:  authlimit.New(clock.System().Now, authlimit.DefaultPolicy),
 		throttleAudit: newThrottleAuditGate(throttleAuditMaxKeys),
-		Assistant:     assistant.New(service.Repo, func() time.Time { return service.Now() }),
+		Assistant:     asst,
+		Approvals:     appr,
 	}
 }
 
@@ -530,6 +537,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			notFound(w, r)
 		}
+	case "approvals":
+		h.approvalAction(w, r, segments)
 	case "settings":
 		h.settings(w, r, segments)
 	case "trackers":
