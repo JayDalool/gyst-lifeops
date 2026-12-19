@@ -738,3 +738,74 @@ func (r *Repository) PermitStillValid(ctx context.Context, jobID int64, token st
 		jobID, token, n, n).Scan(&c)
 	return c == 1, err
 }
+
+// NewestJobOfKind returns the due time of the newest job of a kind (the six-hour
+// slot chain uses it to count what was missed). ok is false when there is none.
+func (r *Repository) NewestJobOfKind(ctx context.Context, kind string) (due time.Time, ok bool, err error) {
+	var s sql.NullString
+	if err := r.db.QueryRowContext(ctx, `SELECT max(due_at) FROM jobs WHERE kind = ?`, kind).Scan(&s); err != nil {
+		return time.Time{}, false, err
+	}
+	if !s.Valid {
+		return time.Time{}, false, nil
+	}
+	t, err := clock.ParseInstant(s.String)
+	return t, err == nil, err
+}
+
+// Retention of finished jobs and webhook ids (plan): done and expired jobs 30
+// days, failed 180 days, webhook ids 30 days. Unknown and held jobs are never
+// pruned: they wait for a person.
+const (
+	RetainDone    = 30 * 24 * time.Hour
+	RetainFailed  = 180 * 24 * time.Hour
+	RetainWebhook = 30 * 24 * time.Hour
+)
+
+// ErrClockBehind: the clock is more than a day behind the newest row, so a
+// prune could delete what is not old. Nothing is deleted.
+var ErrClockBehind = errors.New("clock is behind the newest job row")
+
+// PruneJobs deletes finished jobs (with their effects) and old webhook ids by
+// the retention above. It keeps the newest job of keepKind (the slot chain's
+// memory) and every webhook id whose job is still open, and refuses to run
+// when the clock is behind the data (a clock set far back would prune nothing
+// old but look as if it should).
+func (r *Repository) PruneJobs(ctx context.Context, now time.Time, keepKind string) (jobs, events int, err error) {
+	err = r.immediateTx(ctx, func(conn *sql.Conn) error {
+		var newest sql.NullString
+		if err := conn.QueryRowContext(ctx, `SELECT max(created_at) FROM jobs`).Scan(&newest); err != nil {
+			return err
+		}
+		if newest.Valid {
+			t, err := clock.ParseInstant(newest.String)
+			if err != nil {
+				return err
+			}
+			if now.Add(24 * time.Hour).Before(t) {
+				return ErrClockBehind
+			}
+		}
+		doneBefore, failedBefore := clock.FormatInstant(now.Add(-RetainDone)), clock.FormatInstant(now.Add(-RetainFailed))
+		eligible := `(SELECT id FROM jobs WHERE ((state IN ('done', 'expired') AND finished_at < ?1) OR (state = 'failed' AND finished_at < ?2))
+ AND NOT (kind = ?3 AND id = (SELECT id FROM jobs WHERE kind = ?3 ORDER BY due_at DESC, id DESC LIMIT 1)))`
+		if _, err := conn.ExecContext(ctx, `DELETE FROM job_effects WHERE job_id IN `+eligible, doneBefore, failedBefore, keepKind); err != nil {
+			return err
+		}
+		res, err := conn.ExecContext(ctx, `DELETE FROM jobs WHERE id IN `+eligible, doneBefore, failedBefore, keepKind)
+		if err != nil {
+			return err
+		}
+		c, _ := res.RowsAffected()
+		jobs = int(c)
+		res, err = conn.ExecContext(ctx, `DELETE FROM job_webhook_events WHERE received_at < ? AND (job_id IS NULL OR job_id IN (SELECT id FROM jobs WHERE state IN ('done', 'failed', 'expired')))`,
+			clock.FormatInstant(now.Add(-RetainWebhook)))
+		if err != nil {
+			return err
+		}
+		c, _ = res.RowsAffected()
+		events = int(c)
+		return nil
+	})
+	return jobs, events, err
+}

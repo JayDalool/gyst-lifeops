@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -94,7 +96,25 @@ func Run() {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 	}
-	if err := server.ListenAndServe(); err != nil {
+	if err := listenStartServe(lifeOps, server); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// listenStartServe binds the port first, starts the job lanes second and
+// serves third (GYST-200 N12): a port that is already in use must not leave a
+// second process sending beside the first.
+func listenStartServe(a *App, server *http.Server) error {
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+	if err := a.Start(context.Background()); err != nil {
+		listener.Close()
+		return err
+	}
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }

@@ -35,12 +35,18 @@ type App struct {
 	// background counts the goroutines New started; Close waits for them so
 	// none is still using the database when it is closed.
 	background *sync.WaitGroup
+
+	// The job engine (GYST-200). Built by New, started only by Start, which the
+	// server calls after its listener is bound: no lane runs in a subcommand or
+	// before the port is ours.
+	jobs *jobsRuntime
 }
 
 func (a *App) Close() error {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	a.jobs.close()
 	if a.background != nil {
 		a.background.Wait()
 	}
@@ -59,6 +65,11 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// Only a database this very start creates may begin without data/jobs.mark
+	// (GYST-200 C3): a filled one copied or restored without it could have
+	// sent already, so it waits for `lifeops jobs adopt`.
+	freshDatabase := databaseIsEmpty(database)
 
 	if err := db.Migrate(database, cfg.MigrationsDir); err != nil {
 		database.Close()
@@ -200,7 +211,8 @@ func New(cfg Config) (*App, error) {
 	// favicon are matched above and so stay reachable while signed out.
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
-	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background}, nil
+	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger}
+	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, jobs: jobs}, nil
 }
 
 // panicGuard is the outer panic guard of every route (GYST-218). It is a variable only so the tests can
