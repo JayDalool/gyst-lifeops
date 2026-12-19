@@ -1,6 +1,6 @@
 # ADR 0017: Integrations foundation (OAuth credentials, callbacks, refresh, audit, revoke, sends, preview)
 
-**Status:** Draft, 2026-12-19, for technical review. Counts as accepted when the owner merges the pull request that adds it.
+**Status:** Draft, 2026-12-19, for technical review. Counts as accepted when the owner merges the pull request that adds it. Supersedes ADR 0008 for OAuth clients only (see "Recorded decisions").
 **Source:** CTO directive of 2026-12-19 (lane B of the Secretary sign-in push), Command Center ticket GYST-277. Builds on [ADR 0002](0002-secretary-reads-synced-store.md), [ADR 0007](0007-agents-action-authorization.md), [ADR 0008](0008-agents-credential-isolation.md), [ADR 0015](0015-agents-secretary-acts-through-services.md), [ADR 0016](0016-agents-integration-health-cc-events.md) and the secrets layout in [`19A`](../audit/vnext/19A_CONNECTED_DATA_DECISIONS.md) §3.
 
 Every host, address and value below is a placeholder. `<tailnet-host>` is the
@@ -96,16 +96,21 @@ gate and row, not from this table.
 
 - **OAuth client secrets in the vault.** 201 keeps them in the environment
   (09 D.1 and `docs/ARCHITECTURE.md` are stricter). The owner asked for
-  credentials to live in the vault, so in production each client secret is a
-  201 row of a new kind, `oauth_client`, under the same key-file rule, entered
-  on the Integrations page: write-only, the GYST password through the login
-  throttle, the same-origin check, never returned, rendered or logged (the
-  page shows "Saved", the date and the last 4 characters of the client ID).
-  The client ID is not a secret and sits in `integration_connections`.
-  **GYST-201 K1 is being built now: its developer adds `oauth_client` to the
-  kind CHECK before K1 merges**, since adding it later means rebuilding the
-  table. 09 D.1 and the architecture document are brought in line by a later
-  docs change.
+  credentials to live in the vault, so in production each client secret is
+  stored as kind `oauth_client` under 201's key-file, associated-data and gate
+  rules, entered on the Integrations page: write-only, the GYST password
+  through the login throttle, the same-origin check, never returned, rendered
+  or logged (the page shows "Saved", the date and the last 4 characters of the
+  client ID). The client ID is not a secret and sits in
+  `integration_connections`.
+  **201's K1 stays inside its accepted plan and does not add this kind.**
+  GYST-277 adds `oauth_client` later in its own migration, with migration
+  review (`jay-dev:db`) and security review. Because 201's kind list is a SQL
+  CHECK, that migration either rebuilds the table with the wider CHECK or adds
+  a sibling table under the same `sealbox`, key-file and associated-data
+  rules; its review picks one. Until it lands, client pairs exist only in the
+  preview's env file (below), so production cannot connect.
+  The 09 D.1 line that allows this goes first, as its own docs PR (#379).
 - **One send scope.** 201 refuses any profile with a send scope (M1, M3, M20)
   until the owner rules. His 2026-12-19 directive ("Zoho: OAuth plus drafting
   and sending, every send gated by the GYST-269 confirm card") is that ruling
@@ -456,19 +461,21 @@ Rejected:
   app password. The owner's words of 2026-12-19, "prefer OAuth where
   supported", supersede them: Zoho connects with OAuth and the Zoho Mail API.
   An app password opens the whole mailbox; the two OAuth scopes do not.
-- **19A secrets layout and ADR 0002 point 4: superseded for OAuth client
-  credentials.** They put client IDs and secrets in the environment file. The
-  owner asked on 2026-12-19 for credentials to live in GYST's credential vault:
-  in production the client ID and secret are entered on the Integrations page
-  and stored encrypted (section 2). Refresh tokens stay encrypted in the main
-  database and access tokens in memory, as before. The env file is allowed for
-  the preview instance only.
+- **ADR 0008, 19A secrets layout and ADR 0002 point 4: superseded for OAuth
+  clients only.** ADR 0008 keeps the 19A secrets layout unchanged, and that
+  layout and ADR 0002 point 4 put OAuth client IDs and secrets in the
+  environment file. The owner's decision of 2026-12-19: client IDs and secrets
+  for connected accounts are entered on the Integrations page and stored
+  encrypted in the vault (section 2). Refresh tokens are always encrypted and
+  access tokens stay in memory, as before. The preview may read client pairs
+  from a Jay-only file with mode `0600`, and nothing else does. Everything
+  else in ADR 0008 is unchanged.
 - **19A D2 and S3: held back for Gmail.** Section 9 keeps Gmail content away
   from the AI until the owner decides residency.
 - **19A M16: its premise does not hold for a plain Google account.** See the
   next section.
 
-19A and ADR 0002 are not edited here; a later docs change marks these rows as
+19A, ADR 0002 and ADR 0008 are not edited here; a later docs change marks these rows as
 superseded, with a link to this ADR.
 
 ## Google app status (facts, and how GYST handles them)
