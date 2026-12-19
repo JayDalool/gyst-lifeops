@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -157,6 +156,10 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	if twice := n1(env.DB, `SELECT count(*) FROM (SELECT job_id FROM probe_runs GROUP BY job_id HAVING count(*)>1)`); twice != 0 {
 		t.Fatalf("%d DB-only jobs ran twice", twice)
 	}
-	var _ sql.NullString
+	// Not vacuous: the busy lock must have cost at least one lease, or renewals
+	// never failed and the test proved nothing.
+	if n1(env.DB, `SELECT coalesce(sum(attempts),0) FROM jobs`) <= n1(env.DB, `SELECT count(*) FROM jobs`) {
+		t.Fatal("VACUOUS: no lease ran out while the lock was busy")
+	}
 	jobsReport(t, env.DB, p, "busy lock")
 }
