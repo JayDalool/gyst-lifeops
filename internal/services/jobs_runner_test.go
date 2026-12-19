@@ -47,6 +47,18 @@ func (c *fakeClock) Now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); ret
 func (c *fakeClock) Set(t time.Time)     { c.mu.Lock(); c.t = t; c.mu.Unlock() }
 func (c *fakeClock) Add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
 
+// pollUntil is true when cond held within d of real time.
+func pollUntil(d time.Duration, cond func() bool) bool {
+	end := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(end) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
 func waitForJobs(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -134,13 +146,15 @@ func TestJobLanesClaimWithin60s(t *testing.T) {
 	for step := 1; step <= 12; step++ { // 5 s each, up to 60 s after t0+30
 		f.Clk.Set(t0.Add(time.Duration(30+step*5) * time.Second))
 		f.Tk.Fire()
-		time.Sleep(15 * time.Millisecond)
-		all := true
-		for _, id := range ids {
-			if f.state(id) != "done" {
-				all = false
+		// real time for the workers to answer this fake tick (generous: -race is slow)
+		all := pollUntil(1500*time.Millisecond, func() bool {
+			for _, id := range ids {
+				if f.state(id) != "done" {
+					return false
+				}
 			}
-		}
+			return true
+		})
 		if all {
 			claimedAt = time.Duration(step*5) * time.Second
 			break
@@ -234,8 +248,7 @@ func TestJobCriticalLaneIgnoresBlockedAILane(t *testing.T) {
 	for s := 5; s <= 60; s += 5 {
 		f.Clk.Set(due.Add(time.Duration(s) * time.Second))
 		f.Tk.Fire()
-		time.Sleep(20 * time.Millisecond)
-		if f.P.total() == 1 && f.state(critical) == "done" {
+		if pollUntil(1500*time.Millisecond, func() bool { return f.P.total() == 1 && f.state(critical) == "done" }) {
 			sentAt = time.Duration(s) * time.Second
 			break
 		}
