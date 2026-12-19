@@ -640,7 +640,7 @@ only; never the body, token or error summary).
 
 A small job engine inside the Go binary and the SQLite file: no new service.
 Tables `jobs`, `job_effects`, `job_webhook_events`, `job_state` (migration
-`20261219100000_jobs.sql`). Rows hold code words, ids, hashes, counters and
+`20261221100000_jobs.sql`). Rows hold code words, ids, hashes, counters and
 instants only, never a title, text, address, amount, key or provider error text.
 
 - **Job states:** ready, running (token and 30 s lease, renewed every 10 s),

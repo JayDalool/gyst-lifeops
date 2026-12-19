@@ -14,7 +14,7 @@ import (
 // query (master's TestHealthMigrationPreservesExistingData reads one from every
 // table, which is why the draft's WITHOUT ROWID table was dropped).
 func TestJobsMigrationKeepsExistingData(t *testing.T) {
-	const jobsFile = "20261219100000_jobs.sql"
+	const jobsFile = "20261221100000_jobs.sql"
 	dir := filepath.Join(t.TempDir(), "migrations")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
