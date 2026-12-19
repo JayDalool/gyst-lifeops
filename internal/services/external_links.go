@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/services/providers"
 )
 
 // BuildExternalLink validates a manually pasted work-item URL and derives the
@@ -51,7 +52,7 @@ func classifyExternalURL(u *url.URL) (provider, key, title string) {
 		if len(parts) >= 4 && (parts[2] == "issues" || parts[2] == "pull") {
 			key = parts[0] + "/" + parts[1] + "#" + parts[3]
 		}
-	case strings.Contains(host, "slack.com"):
+	case providers.SlackWorkspaceHost(u.Host):
 		provider, title = "slack", "Slack"
 		if channel := segmentAfter(parts, "archives"); channel != "" {
 			key = channel
