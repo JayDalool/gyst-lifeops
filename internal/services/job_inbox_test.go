@@ -3,8 +3,8 @@ package services
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"go/ast"
 	"go/parser"
