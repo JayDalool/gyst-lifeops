@@ -416,6 +416,15 @@ func (r *Repository) NewEffectAttempt(ctx context.Context, jobID int64, token st
 func (r *Repository) FinishEffectJob(ctx context.Context, id int64, token string, now time.Time) (string, error) {
 	state := ""
 	err := r.immediateTx(ctx, func(conn *sql.Conn) error {
+		// The claim comes first: a lost owner learns it from 0 rows, not from
+		// effects that are now the new owner's (C7).
+		var mine int
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE id = ? AND state = 'running' AND claim_token = ?`, id, token).Scan(&mine); err != nil {
+			return err
+		}
+		if mine != 1 {
+			return ErrJobLost
+		}
 		var unk, sent, sending, planned int
 		if err := conn.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE state = 'unknown'), count(*) FILTER (WHERE state = 'sent'),
  count(*) FILTER (WHERE state = 'sending'), count(*) FILTER (WHERE state = 'planned') FROM job_effects WHERE job_id = ?`, id).Scan(&unk, &sent, &sending, &planned); err != nil {
@@ -717,4 +726,15 @@ func (r *Repository) GetJob(ctx context.Context, id int64) (*Job, error) {
 // JobByDedupeKey reads one job by its dedupe key.
 func (r *Repository) JobByDedupeKey(ctx context.Context, key string) (*Job, error) {
 	return scanJob(r.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE dedupe_key = ?`, key))
+}
+
+// PermitStillValid is the re-check of Permit.Use (N10): the job is running
+// under this token, its lease and its expiry are still ahead of wall time. A
+// read error is a no.
+func (r *Repository) PermitStillValid(ctx context.Context, jobID int64, token string, now time.Time) (bool, error) {
+	n := clock.FormatInstant(now)
+	var c int
+	err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE id = ? AND state = 'running' AND claim_token = ? AND lease_until > ? AND expires_at > ?`,
+		jobID, token, n, n).Scan(&c)
+	return c == 1, err
 }

@@ -636,6 +636,45 @@ VN-083 (idempotency store), VN-067 (Attention storage).
 writes one sanitised log line (`automation.ignored`, workflow id and request id
 only; never the body, token or error summary).
 
+## Jobs and outbox (GYST-200)
+
+A small job engine inside the Go binary and the SQLite file: no new service.
+Tables `jobs`, `job_effects`, `job_webhook_events`, `job_state` (migration
+`20261219100000_jobs.sql`). Rows hold code words, ids, hashes, counters and
+instants only, never a title, text, address, amount, key or provider error text.
+
+- **Job states:** ready, running (token and 30 s lease, renewed every 10 s),
+  done, failed, unknown, held, expired. A claim, and only a claim, adds an
+  attempt. The database refuses a step that is not on the list (triggers; a test
+  drops each one and a case turns red).
+- **External effects are at most once.** An effect is committed as `sending`,
+  then its number is written to `data/jobs.mark` (temp file, fsync, rename,
+  folder fsync, under a flock), then the adapter gets a single-use `Permit`
+  (package `jobpermit`) and calls the provider. A crash, timeout, 3xx/4xx/5xx,
+  reset or cancel after that leaves `unknown`. An unknown effect is asked of the
+  provider if the adapter has a query (at 1, 5, 30 minutes, then each six-hour
+  slot for 24 hours), else only listed. It is never sent again blind. Only
+  `not_connected` (nothing left the machine) allows one new attempt with the
+  same client key. Unknown beats expired, failed and the try limit.
+- **Restore.** The start check reads the mark file under its flock, then the
+  database, and holds once when the file is ahead, belongs to another database
+  or a settled send sits above it. A missing or foreign-folder file closes
+  sends (DB-only work still runs) until `lifeops jobs adopt`. The file also
+  records the inodes of its lock file and folder, so a copy of the folder
+  opens closed. Limits: a freed inode number can be reused (tmpfs), and an
+  in-place folder or VM rollback is only caught by the runbook step
+  (docs/runbooks/restore.md Part E).
+- **Failures.** A reported error or panic is a failure: retry after 1 m, 5 m,
+  30 m, 2 h, 6 h, the sixth ends the job. A lost lease is not a failure; it is
+  counted as an attempt, spaced 10 minutes from the 20th and failed at the 50th.
+- **Writers.** The engine writes only through `immediateTx` (the GYST-207 FIFO).
+  Plain `Exec` writers and a second process stay outside the FIFO; the 60 s
+  claim bound holds while the service is the only steady writer and its
+  transactions stay at 200 ms or less.
+- **Not here:** the lanes, the six-hour slots and the admin page (J2, J5), the
+  webhook inbox (J3), the push adapter (J4), the pause switch, the credential
+  store, mail, calendar and Slack adapters.
+
 ## Designed for later
 
 The data model supports a future mobile sync client. AI roadmap and quest logic

@@ -25,6 +25,10 @@ func Run() {
 		runFoodsAndExit()
 		return
 	}
+	if jobsRequested(os.Args) {
+		runJobsAndExit()
+		return
+	}
 	if healthcheckRequested(os.Args) {
 		runHealthcheckAndExit()
 		return
@@ -60,7 +64,7 @@ func Run() {
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(os.Stderr, "usage: lifeops [-addr] [-db] [-migrations] [-seed-file] [-templates] [-static] [-seed]")
-			fmt.Fprintln(os.Stderr, "       lifeops config | backup | foods | healthcheck | passwordhash")
+			fmt.Fprintln(os.Stderr, "       lifeops config | backup | foods | jobs | healthcheck | passwordhash")
 			return
 		}
 		// Named errors only: they never contain a secret value.

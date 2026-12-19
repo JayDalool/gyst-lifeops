@@ -214,7 +214,6 @@ func cases() []sc {
 	}
 }
 
-
 var jobsTemplate struct {
 	sync.Once
 	path string

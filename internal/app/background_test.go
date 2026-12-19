@@ -156,6 +156,8 @@ func TestEveryGoStatementIsGuarded(t *testing.T) {
 	allowed := map[string]bool{
 		"internal/app/background.go startLoop":                 true,
 		"internal/secretary/fresh.go (*Freshener).EnsureFresh": true,
+		// GYST-200: the lease renewal goroutine recovers and logs type and place only.
+		"internal/services/jobs_engine.go (*JobEngine).Process": true,
 	}
 	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

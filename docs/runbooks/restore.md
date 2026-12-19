@@ -362,6 +362,35 @@ Notes (no values):
 
 Repeat Part A **monthly**. It is a manual step; the MY_ACTIONS line tracks it.
 
+## Part E. The jobs mark (GYST-200)
+
+`data/jobs.mark` (with `data/jobs.mark.lock`) records the highest number of
+external send the job engine has handed out. It is how GYST notices that the
+database went back in time and sends nothing twice. Rules, in order:
+
+1. **Never copy `jobs.mark`, `jobs.mark.lock` or `jobs.run.lock` into a drill
+   or scratch directory.** Part A copies the database only. A copy of the whole
+   `data/` folder opens with sends closed (new inodes); do not "fix" that by
+   copying the file again.
+2. **Part B (restore a database backup in place):** leave `jobs.mark` where it
+   is. The restored database is behind the file, so the next start holds every
+   open effect job once (listed as held or unknown on `/settings/jobs`) and
+   then runs normally. Nothing to do.
+3. **A folder, disk or VM rollback (the whole `data/` goes back):** the file
+   goes back with it and nothing notices. Before starting the server, move
+   `data/jobs.mark` aside (`sudo mv data/jobs.mark data/jobs.mark.old-<date>`,
+   never delete). The next start then opens with sends closed, and the step
+   below adopts the database.
+4. **`lifeops jobs adopt`** is the one step only Jay runs. With the server
+   stopped: `docker compose run --rm gyst-lifeops /app/lifeops jobs adopt`.
+   It is needed once at the first deploy of the job runner, after a host move,
+   and after rule 3. It writes a new mark and holds every open effect job, so
+   nothing sends twice. It refuses while a server runs. The page
+   `/settings/jobs` says "sends closed" and names this step until it is done.
+
+Never delete rows from the job tables and never delete `jobs.mark` to "make it
+work": a deleted mark closes sends, which is the safe way to fail.
+
 ## Later changes to this runbook
 
 - After VN-076 (non-root container), the scratch `$S/data` must be owned by UID
