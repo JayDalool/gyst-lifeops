@@ -62,6 +62,10 @@ type Mark struct {
 	mu       sync.Mutex
 	// Point is the crash-test hook; nil in production.
 	Point func(string)
+	// Fault is the disk-full test hook (GYST-200 GATE J1-8): an error returned
+	// for a named step of the file write stands in for a full disk. nil in
+	// production.
+	Fault func(step string) error
 }
 
 // NewMark names data/jobs.mark in dir.
@@ -71,6 +75,13 @@ func NewMark(dir string) *Mark {
 
 // Path is the file's path (for the runbook text in tests only).
 func (m *Mark) Path() string { return m.path }
+
+func (m *Mark) fault(step string) error {
+	if m.Fault != nil {
+		return m.Fault(step)
+	}
+	return nil
+}
 
 func (m *Mark) point(name string) {
 	if m.Point != nil {
@@ -168,13 +179,22 @@ func (m *Mark) identityOK(s MarkState, lockIno uint64) error {
 // write replaces the file: temp, fsync, rename, folder fsync (N2).
 func (m *Mark) write(s MarkState) error {
 	tmp := fmt.Sprintf("%s.%s.tmp", m.path, newMarkID())
+	if err := m.fault("temp"); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(f, "%s %d %d %d %d\n", s.ID, s.Seq, s.LockIno, s.DirIno, s.DirDev)
 	if err == nil {
+		err = m.fault("write")
+	}
+	if err == nil {
 		err = f.Sync()
+	}
+	if err == nil {
+		err = m.fault("fsync")
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -184,7 +204,10 @@ func (m *Mark) write(s MarkState) error {
 		return err
 	}
 	m.point("mark_synced")
-	if err = os.Rename(tmp, m.path); err != nil {
+	if err = m.fault("rename"); err == nil {
+		err = os.Rename(tmp, m.path)
+	}
+	if err != nil {
 		os.Remove(tmp)
 		return err
 	}
@@ -195,6 +218,9 @@ func (m *Mark) write(s MarkState) error {
 	}
 	defer d.Close()
 	err = d.Sync()
+	if err == nil {
+		err = m.fault("dirsync")
+	}
 	m.point("mark_dir_synced")
 	return err
 }

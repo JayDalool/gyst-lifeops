@@ -263,6 +263,15 @@ func TestJobsChild(t *testing.T) {
 	e.Point = childPoint
 	e.RegisterAdapter(&fakeAdapter{url: os.Getenv("JOBS_URL"), point: childPoint})
 	probeKinds(t, e, time.Minute)
+	lane := repository.LaneNormal
+	if os.Getenv("JOBS_AI") == "1" { // GYST-200 J2-2: the AI lane with a fake meter
+		e.AllowAIKinds()
+		e.RegisterAdapter(&aiAdapter{url: os.Getenv("JOBS_URL"), point: childPoint})
+		if err := e.Register(aiKind(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		lane = repository.LaneAI
+	}
 	g, err := StartCheck(context.Background(), repo, mark, now(), false)
 	fmt.Printf("START open=%v held=%v reason=%q err=%v\n", g.Open, g.Held, g.Reason, err)
 	e.SetGate(g)
@@ -274,7 +283,7 @@ func TestJobsChild(t *testing.T) {
 			defer wg.Done()
 			idle := 0
 			for idle < 4 {
-				ran, err := e.ClaimAndRun(context.Background(), repository.LaneNormal)
+				ran, err := e.ClaimAndRun(context.Background(), lane)
 				if err != nil || !ran {
 					idle++
 					time.Sleep(30 * time.Millisecond)
