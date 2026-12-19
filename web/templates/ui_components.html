@@ -30,3 +30,17 @@
 {{/* VN-023 overlays (13 §6-§9). Dialogs are native <dialog class="gyst-overlay">; behaviour lives in ui-overlay.js. */}}
 {{define "gyst.overlay-head"}}<div class="gyst-overlay-head"><h2 id="{{.ID}}-title" class="gyst-section-title">{{.Title}}</h2><button class="gyst-overlay-close" type="button" data-gyst-close aria-label="Close {{.Title}}">{{template "gyst.icon" "x"}}</button></div>{{end}}
 {{define "gyst.confirm"}}<dialog id="{{.ID}}" class="gyst-overlay gyst-confirm" role="alertdialog" aria-labelledby="{{.ID}}-title" aria-describedby="{{.ID}}-desc"><div class="gyst-overlay-body"><h2 id="{{.ID}}-title" class="gyst-section-title">{{.Title}}</h2><p id="{{.ID}}-desc" class="gyst-caption">{{.Consequence}}</p><div class="gyst-overlay-actions"><button class="gyst-button gyst-button--secondary" type="button" data-gyst-close autofocus>Cancel</button><button class="gyst-button{{if .Destructive}} gyst-button--danger{{end}}" type="button" data-gyst-confirm-ok>{{.ConfirmLabel}}</button></div></div></dialog>{{end}}
+{{/* GYST-269 approval card. Built only from a stored proposal row and fixed sentences: the heading, labels, state words and the tainted label are the server's; the only free text is the escaped payload value. Confirm and Dismiss are server-rendered forms: no button comes from model text and a typed "yes" never counts. */}}
+{{define "gyst.approval-card"}}<section class="gyst-card gyst-approval gyst-stack" data-state="{{.State}}" data-approval-id="{{.ID}}" aria-labelledby="approval-{{.ID}}-title">
+<h3 id="approval-{{.ID}}-title" class="gyst-section-title">{{.Heading}}</h3>
+<dl class="gyst-approval-lines">{{range .Lines}}<div><dt class="gyst-caption">{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
+{{if .Label}}<p class="gyst-banner" data-state="warn" data-approval-tainted>{{template "gyst.icon" "circle-alert"}}<span class="gyst-banner-copy">{{.Label}}</span></p>{{end}}
+{{if eq .State "pending"}}<div class="gyst-approval-actions">
+<form method="post" action="{{.ConfirmURL}}"><input type="hidden" name="hash" value="{{.Hash}}"><button class="gyst-button" type="submit">Confirm</button></form>
+<form method="post" action="{{.DismissURL}}"><button class="gyst-button gyst-button--secondary" type="submit">Dismiss</button></form></div>
+<p class="gyst-caption">Nothing is added until you tap Confirm.</p>
+{{else if eq .State "applied"}}<p class="gyst-state-line" data-state="ok"><span class="gyst-dot" aria-hidden="true"></span>Added{{if .AppliedURL}} · <a href="{{.AppliedURL}}">{{.AppliedText}}</a>{{end}}</p>
+{{else if eq .State "dismissed"}}<p class="gyst-state-line" data-state="idle"><span class="gyst-dot" aria-hidden="true"></span>Dismissed · nothing was added</p>
+{{else if eq .State "expired"}}<p class="gyst-state-line" data-state="warn"><span class="gyst-dot" aria-hidden="true"></span>Expired · nothing was added. Ask again.</p>
+{{else}}<p class="gyst-state-line" data-state="crit"><span class="gyst-dot" aria-hidden="true"></span>Not added</p>{{end}}
+</section>{{end}}

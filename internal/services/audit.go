@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,6 +39,15 @@ const (
 	AuditActionAIUsageCorrect    = "settings.ai_usage.correct"
 	AuditActionSecretaryOn       = "settings.secretary.on"
 	AuditActionSecretaryOff      = "settings.secretary.off"
+
+	// Secretary proposals (GYST-269). Detail is a fixed word or a code, never a
+	// title, name or description.
+	AuditActionApprovalPropose = "approval.propose"
+	AuditActionApprovalConfirm = "approval.confirm"
+	AuditActionApprovalDismiss = "approval.dismiss"
+	AuditActionApprovalRefuse  = "approval.refuse"
+	AuditActionSecretaryTask   = "secretary.task.create"
+	AuditActionSecretaryProj   = "secretary.project.create"
 
 	// Food diary (Issue #207). Detail is a fixed word, never a food name,
 	// quantity or nutrient value.
@@ -82,6 +92,8 @@ var auditActions = map[string]bool{
 	AuditActionNutritionFoodUpdate: true, AuditActionNutritionFoodArchive: true,
 	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true, AuditActionAIUsageCorrect: true,
 	AuditActionSecretaryOn: true, AuditActionSecretaryOff: true,
+	AuditActionApprovalPropose: true, AuditActionApprovalConfirm: true, AuditActionApprovalDismiss: true,
+	AuditActionApprovalRefuse: true, AuditActionSecretaryTask: true, AuditActionSecretaryProj: true,
 }
 
 var (
@@ -212,6 +224,20 @@ func (s *Service) RecordAudit(ctx context.Context, e repository.AuditEvent) erro
 	e.Detail = sanitizeAuditDetail(e.Detail)
 	e.At = clock.FormatInstant(s.Now())
 	return s.Repo.InsertAuditEvent(context.WithoutCancel(ctx), e)
+}
+
+// RecordAuditTx is RecordAudit on the caller's transaction (GYST-269): the row
+// of a confirmed action commits or rolls back with the action, and is never a
+// second writer waiting on the first. Same validation and sanitising; unlike
+// RecordAudit an error here must stop the action, so the caller returns it.
+func (s *Service) RecordAuditTx(ctx context.Context, tx *sql.Tx, e repository.AuditEvent) error {
+	if err := validateAudit(e); err != nil {
+		return err
+	}
+	e.ID = 0
+	e.Detail = sanitizeAuditDetail(e.Detail)
+	e.At = clock.FormatInstant(s.Now())
+	return s.Repo.InsertAuditEventTx(tx, e)
 }
 
 // Retention (GYST-VN-084). Security rows (everything not listed in

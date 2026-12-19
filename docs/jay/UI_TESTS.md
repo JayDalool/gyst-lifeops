@@ -1,5 +1,6 @@
 - [ ] GYST-247 · Nutrition tiles, diary chip, My foods: AI label per value, all-typed food none
 - [ ] GYST-209 · Live midnight rollover: Today, checklist and quick capture after 00:00
+- [ ] GYST-269 · Chat adds a task or project only after Confirm; typed yes does nothing
 - [ ] GYST-210 · Today near midnight in June: Isha next, "after midnight" label, tick lands on last evening
 - [ ] GYST-185 · iPhone PWA: Alerts Off, other device still alerts
 - [ ] GYST-233 · Chart x labels never touch, last kept: Analytics, Monthly, Goal history; 320 and 390

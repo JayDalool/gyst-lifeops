@@ -114,7 +114,7 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only Hevy is wired as a syncer (secretary.New always adds it): calendar and
 	// mail never run during a turn, so the write list stays as c11 says.
-	cat, err := secretary.New(secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}})
+	cat, err := secretary.New(secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}, Proposer: h.Assistant.Proposer()})
 	if err != nil {
 		serverError(w, err)
 		return
