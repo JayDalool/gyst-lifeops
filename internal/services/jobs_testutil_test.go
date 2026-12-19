@@ -126,6 +126,10 @@ func (a *fakeAdapter) Send(ctx context.Context, p *jobpermit.Permit, e repositor
 	}
 }
 
+// CanQuery is false when the fake has no query function, like an adapter whose
+// provider cannot be asked.
+func (a *fakeAdapter) CanQuery() bool { return a.query != nil }
+
 func (a *fakeAdapter) Query(ctx context.Context, e repository.Effect) (QueryAnswer, error) {
 	if a.query == nil {
 		return 0, ErrNoQuery

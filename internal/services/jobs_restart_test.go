@@ -197,3 +197,62 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	}
 	jobsReport(t, env.DB, p, "busy lock")
 }
+
+// Security LOW 1: an adapter that cannot query must not make a recheck job
+// every minute for ever. 120 fake minutes of ticks with an unknown effect
+// whose adapter has no query: no recheck job.
+func TestJobNoQueryAdapterMakesNoRecheckJobs(t *testing.T) {
+	f, loc, _ := newSlotFixture(t)
+	f.P.status.Store(500) // fakeAdapter without a query function, as the fixture registers it
+	f.Clk.Set(time.Date(2026, 12, 1, 7, 0, 0, 0, loc))
+	f.R.Start(context.Background())
+	waitForJobs(t, "slot and steps done", func() bool {
+		f.Tk.Fire()
+		return n1(f.DB, `SELECT count(*) FROM jobs WHERE kind IN ('recon.six_hour','recon.effects','recon.training','recon.freshness') AND state='done'`) == 4
+	})
+	id := addProbeJob(t, f.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, f.Clk.Now(), f.Clk.Now().Add(10*time.Hour))
+	waitForJobs(t, "the send ended unknown", func() bool {
+		f.Tk.Fire()
+		return effectStateOf(f.DB, id) == "unknown"
+	})
+	for i := 0; i < 120; i++ {
+		f.Clk.Add(time.Minute)
+		f.Tk.Fire()
+		time.Sleep(3 * time.Millisecond)
+	}
+	if n := n1(f.DB, `SELECT count(*) FROM jobs WHERE dedupe_key LIKE 'recon.effects.recheck:%'`); n != 0 {
+		t.Fatalf("%d recheck jobs for an adapter that cannot query", n)
+	}
+}
+
+// Security LOW 2: two callers at the same moment (the six-hour step and a
+// recheck job) ask the provider once and count the check once.
+func TestJobConcurrentReconcileCountsOneCheck(t *testing.T) {
+	f := newEngineFixture(t)
+	f.P.status.Store(500)
+	var asked atomic.Int32
+	gate := make(chan struct{})
+	f.Ad.query = func(repository.Effect) (QueryAnswer, error) {
+		asked.Add(1)
+		<-gate // hold the first asker so the second one arrives while it is in flight
+		return QueryFound, nil
+	}
+	id := f.effectJob(t, 1)
+	f.run(t)
+	f.At = f.At.Add(61 * time.Second)
+	done := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		go func() { n, _ := f.E.ReconcileUnknown(f.ctx); done <- n }()
+	}
+	pollUntil(2*time.Second, func() bool { return asked.Load() >= 1 })
+	time.Sleep(100 * time.Millisecond)
+	close(gate)
+	<-done
+	<-done
+	if asked.Load() != 1 {
+		t.Fatalf("the provider was asked %d times for one check", asked.Load())
+	}
+	if c := n1(f.DB, `SELECT checks FROM job_effects WHERE job_id=?`, id); c != 1 {
+		t.Fatalf("checks = %d, want 1", c)
+	}
+}

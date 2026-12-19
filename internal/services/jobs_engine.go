@@ -428,7 +428,16 @@ func (e *JobEngine) UnknownCheckDue(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	for _, eff := range rows {
-		if unknownCheckDue(eff.Checks, e.now().Sub(eff.SendingAt)) && e.adapter(eff.Adapter) != nil {
+		a := e.adapter(eff.Adapter)
+		if a == nil {
+			continue
+		}
+		// An adapter that cannot query must not make a recheck job every
+		// minute for ever (GYST-200 security LOW): it is only listed.
+		if q, ok := a.(interface{ CanQuery() bool }); ok && !q.CanQuery() {
+			continue
+		}
+		if unknownCheckDue(eff.Checks, e.now().Sub(eff.SendingAt)) {
 			return true, nil
 		}
 	}
@@ -456,13 +465,20 @@ func (e *JobEngine) ReconcileUnknown(ctx context.Context) (int, error) {
 		if a == nil {
 			continue
 		}
-		ans, qerr := a.Query(ctx, eff)
-		if errors.Is(qerr, ErrNoQuery) {
-			continue
+		if q, ok := a.(interface{ CanQuery() bool }); ok && !q.CanQuery() {
+			continue // an adapter that cannot ask is only listed
 		}
-		if err := e.repo.RecordEffectCheck(ctx, eff.ID); err != nil {
+		// Take the check first: a second caller at the same moment (the
+		// six-hour step and a recheck job) gets claimed == false and does not
+		// ask the provider or count it again.
+		claimed, err := e.repo.RecordEffectCheck(ctx, eff.ID, eff.Checks)
+		if err != nil {
 			return answered, err
 		}
+		if !claimed {
+			continue
+		}
+		ans, qerr := a.Query(ctx, eff)
 		if qerr != nil {
 			continue
 		}

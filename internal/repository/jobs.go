@@ -578,12 +578,22 @@ func (r *Repository) UnknownEffects(ctx context.Context) ([]Effect, error) {
 	return out, rows.Err()
 }
 
-// RecordEffectCheck counts one provider query on an unknown effect.
-func (r *Repository) RecordEffectCheck(ctx context.Context, effectID int64) error {
-	return r.immediateTx(ctx, func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(ctx, `UPDATE job_effects SET checks = checks + 1 WHERE id = ? AND state = 'unknown'`, effectID)
-		return err
+// RecordEffectCheck claims one provider query on an unknown effect: it counts
+// the check only if the row still has the count the caller read. claimed is
+// false when another caller (the six-hour step and a recheck job can run at
+// once) already took this check, so the same check is not asked or counted
+// twice (GYST-200 security LOW).
+func (r *Repository) RecordEffectCheck(ctx context.Context, effectID int64, seen int) (claimed bool, err error) {
+	err = r.immediateTx(ctx, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, `UPDATE job_effects SET checks = checks + 1 WHERE id = ? AND state = 'unknown' AND checks = ?`, effectID, seen)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		claimed = n == 1
+		return nil
 	})
+	return claimed, err
 }
 
 // AnswerUnknownEffect settles an effect in doubt from a provider's answer:
