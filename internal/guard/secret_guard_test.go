@@ -17,8 +17,9 @@ import (
 // caller needs a line here and a reason in review. (K2 adds the scoped
 // transport.)
 var revealAllowed = map[string]bool{
-	"internal/sealbox/sealbox.go":      true,
-	"internal/services/credentials.go": true,
+	"internal/sealbox/sealbox.go":           true,
+	"internal/services/credentials.go":      true,
+	"internal/services/scoped_transport.go": true, // attaches the token to an allowed request, nowhere else
 }
 
 func revealCallers(fset *token.FileSet, file *ast.File) []token.Pos {

@@ -229,3 +229,29 @@ func (r *Repository) ReplaceCredential(ctx context.Context, oldUID, at string, r
 		return err
 	})
 }
+
+// SetGateStateAudited is SetGateState plus one audit row in the SAME
+// transaction (plan review C4: the revoke transaction holds the gate, the
+// rows and the audit, nothing else). The audit row is written only when the
+// gate really changed. e.At is set to at.
+func (r *Repository) SetGateStateAudited(ctx context.Context, integration, state, at string, e AuditEvent) (bool, error) {
+	changed := false
+	err := r.immediateTx(ctx, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, `UPDATE integration_gates SET state = ?, epoch = epoch + 1, changed_at = ?
+			WHERE integration = ? AND state <> ?`, state, at, integration, state)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		changed = true
+		_, err = conn.ExecContext(ctx, `INSERT INTO audit_events
+			(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			at, e.ActorType, e.ActorRef, e.Ingress, e.Action, e.TargetRef, e.Outcome, e.Detail, e.RequestID)
+		return err
+	})
+	return changed, err
+}

@@ -39,6 +39,7 @@ var httpAllowed = map[string]bool{
 	"internal/healthcoach/anthropic.go":        true,
 	"internal/healthcoach/openai.go":           true,
 	"internal/spendmeter/meter.go":             true, // the meter's own Next, http.DefaultTransport
+	"internal/services/scoped_transport.go":    true, // GYST-201 K2: the scoped client of integrations, no redirects
 }
 
 // Provider SDK import prefixes and the only files that may import them.

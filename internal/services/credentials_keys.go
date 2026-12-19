@@ -86,6 +86,13 @@ func (c *CredentialStore) RemoveKeyFilesOf(integration string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// Never delete inside a folder that is linked, loose or not ours: the
+	// revoke is then reported as not finished and retried (plan review C2).
+	if len(files) > 0 {
+		if err := sealbox.CheckKeyDir(c.Dir, false); err != nil {
+			return 0, ErrCredentialFolder
+		}
+	}
 	removed := 0
 	var first error
 	for _, k := range files {

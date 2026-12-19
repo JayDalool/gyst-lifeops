@@ -713,3 +713,24 @@ func TestTwoStoresRefreshAtOnceExactlyOneWins(t *testing.T) {
 		e.drop()
 	}
 }
+
+// K2 (K1 review LOW): a folder that can't be trusted is neither swept nor
+// emptied by a revoke.
+func TestSweepAndRemoveRefuseAnUntrustedFolder(t *testing.T) {
+	e := newCredEnv(t)
+	ctx := context.Background()
+	acct := connect(t, e, fakeRefresh)
+	o, _ := e.store.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct)
+	e.repo.SetGateState(ctx, "google_calendar", "revoked", "2026-12-01T00:01:00.000000000Z")
+	os.Chmod(e.dir, 0o755)
+	defer os.Chmod(e.dir, 0o700)
+	if _, err := e.store.Sweep(ctx); !errors.Is(err, ErrCredentialFolder) {
+		t.Fatalf("sweep of a loose folder: %v", err)
+	}
+	if n, err := e.store.RemoveKeyFilesOf("google_calendar"); !errors.Is(err, ErrCredentialFolder) || n != 0 {
+		t.Fatalf("remove in a loose folder: %d %v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "google_calendar."+o.Row.KeyID+".key")); err != nil {
+		t.Fatal("a key file was deleted from a loose folder")
+	}
+}

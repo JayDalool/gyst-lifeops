@@ -346,6 +346,12 @@ func (c *CredentialStore) Sweep(ctx context.Context) (SweepReport, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var rep SweepReport
+	// A folder that can't be trusted is not swept: nothing is deleted from a
+	// linked, loose or foreign folder (K1 review, LOW). An absent folder is
+	// only fine while no row needs a key.
+	if err := sealbox.CheckKeyDir(c.Dir, false); err != nil && !errors.Is(err, sealbox.ErrKeyMissing) {
+		return rep, ErrCredentialFolder
+	}
 	rows, err := c.Repo.ListCredentials(ctx)
 	if err != nil {
 		return rep, ErrCredentialStore
