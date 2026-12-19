@@ -134,6 +134,9 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("integration gate start: %w", err)
 	}
 	service.Gate = gate
+	// Every AI send passes the meter, so the gate sits there, before 199's
+	// reservation (GYST-201 K2b).
+	spendMeter.Gate = gate
 	pushContext, cancelPush := context.WithCancel(context.Background())
 	// pushContext is cancelled by Close and drives every background loop.
 	var background sync.WaitGroup
@@ -156,6 +159,7 @@ func New(cfg Config) (*App, error) {
 			return sealbox.NewSecret([]byte(hevyKey)), nil
 		}, nil)
 		if herr != nil {
+			cancelPush()
 			database.Close()
 			return nil, fmt.Errorf("hevy client: %w", herr)
 		}

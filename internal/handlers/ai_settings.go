@@ -231,7 +231,15 @@ func (h *Handler) aiSettingsPost(w http.ResponseWriter, r *http.Request) {
 		})
 	case "remove":
 		marker, auditAction = "removed", services.AuditActionAIKeyRemove
+		// A question already running with this key must not finish with it
+		// (GYST-201 K2b, c3): cancel its requests, then drop the key from
+		// the handler's caches, then remove it.
+		saved, _ := h.Service.AISettings()
 		err = h.Service.RemoveAIKey()
+		if err == nil && h.Service.Gate != nil && saved.KeySaved {
+			h.Service.Gate.CancelRunning(saved.Provider)
+		}
+		h.clearAICaches()
 	default:
 		http.Error(w, "unknown action", http.StatusBadRequest)
 		return

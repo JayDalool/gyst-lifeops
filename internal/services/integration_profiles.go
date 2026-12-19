@@ -10,10 +10,13 @@ const (
 	IntegrationGitHub = "github"
 	IntegrationJira   = "jira"
 	IntegrationSlack  = "slack"
+	// The AI providers share the names of the spend meter's routes.
+	IntegrationAnthropic = "anthropic"
+	IntegrationOpenAI    = "openai"
 )
 
 // GatedIntegrations is the registry in the order Settings lists it.
-var GatedIntegrations = []string{IntegrationHevy, IntegrationGitHub, IntegrationJira, IntegrationSlack}
+var GatedIntegrations = []string{IntegrationHevy, IntegrationGitHub, IntegrationJira, IntegrationSlack, IntegrationAnthropic, IntegrationOpenAI}
 
 // HevyProfile is the three reads the sync makes today and nothing else. The
 // key travels in the api-key header, as the Hevy API wants.

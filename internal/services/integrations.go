@@ -369,3 +369,18 @@ func (m *Integrations) States(ctx context.Context) []IntegrationState {
 	}
 	return out
 }
+
+// CancelRunning cancels the tracked requests of an integration without
+// switching it off (removing a saved AI key: a question already running with
+// that key must not finish with it).
+func (m *Integrations) CancelRunning(integration string) {
+	m.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(m.cancels[integration]))
+	for _, c := range m.cancels[integration] {
+		cancels = append(cancels, c)
+	}
+	m.mu.Unlock()
+	for _, c := range cancels {
+		c()
+	}
+}

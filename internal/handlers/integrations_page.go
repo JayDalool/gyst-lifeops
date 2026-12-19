@@ -27,6 +27,7 @@ const (
 var integrationLabels = map[string]string{
 	services.IntegrationHevy: "Hevy", services.IntegrationGitHub: "GitHub",
 	services.IntegrationJira: "Jira", services.IntegrationSlack: "Slack",
+	services.IntegrationAnthropic: "Anthropic (AI)", services.IntegrationOpenAI: "OpenAI (AI)",
 }
 
 type integrationRow struct {
@@ -56,6 +57,15 @@ func (h *Handler) integrationConfigured(name string) bool {
 		return h.Service.ProviderCreds.JiraToken != ""
 	case services.IntegrationSlack:
 		return h.Service.ProviderCreds.SlackToken != ""
+	case services.IntegrationAnthropic, services.IntegrationOpenAI:
+		if h.AIEnvManaged {
+			if name == services.IntegrationAnthropic {
+				return h.AIEnvAnthropicKey != ""
+			}
+			return h.Coach != nil && h.AIEnvAnthropicKey == ""
+		}
+		cfg, ok := h.Service.AIEffective()
+		return ok && cfg.Provider == name
 	}
 	return false
 }
@@ -182,6 +192,9 @@ func (h *Handler) integrationsPost(w http.ResponseWriter, r *http.Request, turnO
 		return
 	}
 	_, err := h.Service.Gate.RevokeAs(r.Context(), name, actor)
+	if name == services.IntegrationAnthropic || name == services.IntegrationOpenAI {
+		h.clearAICaches()
+	}
 	if errors.Is(err, services.ErrRevokeUnfinished) {
 		// Access is already off; the page says what is not saved yet.
 		http.Redirect(w, r, "/settings?integrations=unfinished#integrations", http.StatusSeeOther)
@@ -192,4 +205,15 @@ func (h *Handler) integrationsPost(w http.ResponseWriter, r *http.Request, turnO
 		return
 	}
 	http.Redirect(w, r, "/settings?integrations=revoked#integrations", http.StatusSeeOther)
+}
+
+// clearAICaches drops the Coach and Secretary providers built from a key, so a
+// revoked or removed key is not held by the handler (GYST-201 K2b).
+func (h *Handler) clearAICaches() {
+	h.coachMu.Lock()
+	h.coachCfg, h.coachBuilt = services.AIConfig{}, nil
+	h.coachMu.Unlock()
+	h.secretaryMu.Lock()
+	h.secretaryKey, h.secretaryBuilt = "", nil
+	h.secretaryMu.Unlock()
 }

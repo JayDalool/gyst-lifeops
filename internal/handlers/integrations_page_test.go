@@ -1,17 +1,22 @@
 package handlers
 
 import (
+	"context"
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"lifeops-tracker/internal/authlimit"
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
+	"lifeops-tracker/internal/spendmeter"
 )
 
 // GYST-201 K3. Fictional values only; the host is made up.
@@ -114,5 +119,101 @@ func TestRevokeAndTurnOnEndToEnd(t *testing.T) {
 	}
 	if f.env.Svc.Gate.Allowed(t.Context(), "github") != nil {
 		t.Fatal("not allowed after turn on")
+	}
+}
+
+// ---- K2b: AI sends stop with a revoke and with removing the saved key ----
+
+func blockingMeter(t *testing.T, f *secFixture) (*spendmeter.Meter, *atomic.Int32, chan struct{}) {
+	t.Helper()
+	var sent atomic.Int32
+	started := make(chan struct{}, 8)
+	m := &spendmeter.Meter{Ledger: f.ledger, Gate: f.env.Svc.Gate, Next: roundTripperFn(func(r *http.Request) (*http.Response, error) {
+		sent.Add(1)
+		started <- struct{}{}
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	return m, &sent, started
+}
+
+type roundTripperFn func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFn) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func aiRequest() *http.Request {
+	body := `{"model":"claude-sonnet-5","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`
+	req, _ := http.NewRequestWithContext(spendmeter.WithLabel(context.Background(), spendmeter.Label{Agent: "coach", Task: "chat"}),
+		http.MethodPost, "https://api.anthropic.com/v1/messages", strings.NewReader(body))
+	return req
+}
+
+func TestRevokingAnAIProviderEndsRunningSendsAndRefusesLaterOnes(t *testing.T) {
+	f := integFixture(t)
+	m, sent, started := blockingMeter(t, f)
+	errs := make(chan error, 3)
+	for i := 0; i < 3; i++ {
+		go func() { _, err := m.RoundTrip(aiRequest()); errs <- err }()
+	}
+	for i := 0; i < 3; i++ {
+		<-started
+	}
+	f.h.loginLimiter = authlimit.New(clock.System().Now, authlimit.DefaultPolicy)
+	if rec := f.integPost("/settings/integrations/revoke", url.Values{"integration": {"anthropic"}, "password": {testPassword}}, ""); rec.Code != http.StatusSeeOther {
+		t.Fatalf("revoke = %d", rec.Code)
+	}
+	for i := 0; i < 3; i++ {
+		select {
+		case err := <-errs:
+			if err == nil {
+				t.Fatal("a running send finished normally")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("a send was still running 3 s after the revoke")
+		}
+	}
+	before := sent.Load()
+	for i := 0; i < 20; i++ {
+		if _, err := m.RoundTrip(aiRequest()); !errors.Is(err, spendmeter.ErrIntegrationOff) {
+			t.Fatalf("later send: %v", err)
+		}
+	}
+	if sent.Load() != before {
+		t.Fatal("a send reached the provider after the revoke")
+	}
+	// Plan review C7: the refused sends reserved nothing.
+	var held int
+	f.env.DB.QueryRow(`SELECT COUNT(*) FROM ai_spend_ledger WHERE state = 'reserved'`).Scan(&held)
+	if held != 0 {
+		t.Fatalf("%d reservations left open", held)
+	}
+}
+
+// Master let 5 more calls go out with a removed key (probe, plan finding 1):
+// removing the saved key now cancels a running question.
+func TestRemovingTheSavedKeyCancelsARunningSend(t *testing.T) {
+	f := integFixture(t)
+	if err := f.env.Svc.SaveAISettings(services.AISettingsInput{Provider: services.AIProviderAnthropic, ChatModel: "claude-sonnet-5", APIKey: "fictional-api-key-0000000000000000"}); err != nil {
+		t.Fatal(err)
+	}
+	m, _, started := blockingMeter(t, f)
+	done := make(chan error, 1)
+	go func() { _, err := m.RoundTrip(aiRequest()); done <- err }()
+	<-started
+	f.h.loginLimiter = authlimit.New(clock.System().Now, authlimit.DefaultPolicy)
+	rec := f.do(http.MethodPost, "/settings/ai", url.Values{"action": {"remove"}, "provider": {"anthropic"}, "password": {testPassword}})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("remove = %d: %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the running send finished normally")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the running send was not cancelled by Remove")
+	}
+	if _, ok := f.env.Svc.AIEffective(); ok {
+		t.Fatal("key still effective")
 	}
 }
