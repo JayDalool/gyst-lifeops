@@ -2,7 +2,7 @@
 
 **Status:** Draft, revised 2026-12-20, for technical review. Counts as accepted when the owner merges the pull request that adds it. Supersedes ADR 0008 for OAuth clients only (see "Recorded decisions").
 **Base:** checked against master `fcb6f03` (2026-12-20). Every file, type, route, table and audit name below was found with grep on that commit; a name this ADR adds is marked **new**. A plan built on this ADR names its own base commit and checks it against master before building.
-**Source:** CTO directive of 2026-12-19 (lane B of the Secretary sign-in push), Command Center ticket GYST-277; re-based on 2026-12-20 because the first draft predated GYST-201 on master. Builds on [ADR 0002](0002-secretary-reads-synced-store.md), [ADR 0007](0007-agents-action-authorization.md), [ADR 0008](0008-agents-credential-isolation.md), [ADR 0015](0015-agents-secretary-acts-through-services.md), [ADR 0016](0016-agents-integration-health-cc-events.md) and the secrets layout in [`19A`](../audit/vnext/19A_CONNECTED_DATA_DECISIONS.md) §3.
+**Source:** CTO directive of 2026-12-19 (lane B of the Secretary sign-in push), Command Center ticket GYST-277, GitHub Issue #375; re-based on 2026-12-20 because the first draft predated GYST-201 on master. Builds on [ADR 0002](0002-secretary-reads-synced-store.md), [ADR 0007](0007-agents-action-authorization.md), [ADR 0008](0008-agents-credential-isolation.md), [ADR 0015](0015-agents-secretary-acts-through-services.md), [ADR 0016](0016-agents-integration-health-cc-events.md) and the secrets layout in [`19A`](../audit/vnext/19A_CONNECTED_DATA_DECISIONS.md) §3.
 
 Every host, address and value below is a placeholder. `<tailnet-host>` is the
 value of `GYST_TLS_HOSTNAME` on the server; it is never written into the
@@ -133,7 +133,7 @@ such kind, and the migration comment says a client secret "has no kind").
   transaction) and by `lifeops credentials rotate <integration>`
   (`internal/app/credentials_cmd.go`). Access tokens live in memory only.
 
-#### 2b. New: the `oauth_client` kind (client ID plain, client secret in the vault)
+#### 2b. New: the `oauth_client` kind (client ID plain, client secret a sealed row)
 
 - **Client gates:** **new** `google_calendar_client`, `google_mail_client`,
   `zoho_mail_client`, registered with `NewIntegrations` but not shown as their
@@ -174,8 +174,8 @@ such kind, and the migration comment says a client secret "has no kind").
   transaction). Remove = `CredentialStore.Remove` on the client gate; a client
   secret alone grants no access, so client gates are never revoked from the
   page.
-- Migration review (`jay-dev:db`) and security review before merge. The 09 D.1
-  line that allows this is docs PR #379 (open at `fcb6f03`); it merges first.
+- Migration review (`jay-dev:db`) and security review before merge. The 09 §D.1
+  exception that allows this is in this pull request (folded from #379).
 
 #### 2c. New: the provider registry
 
@@ -216,7 +216,8 @@ comes from the gate and the credential row, not from this table.
 
 #### 2e. Owner rulings this follows (2026-12-19, relayed by the CTO)
 
-- **Client secrets in the vault** (2b), not the environment.
+- **Client secrets as sealed rows in the credential store** (2b), not the
+  environment.
 - **One send scope:** `ZohoMail.messages.CREATE` for `zoho_mail` only, every
   send gated by the GYST-269 confirm card. Every other send scope stays
   refused.
@@ -534,7 +535,7 @@ Rejected:
 - **An import ban on `services` for the Secretary:** `secretary` already
   imports `services`; the AST name test and the Reveal allowlist hold the line.
 - **Refresh tokens or production client secrets in environment variables:**
-  GYST must write rotated tokens, and the owner asked for the vault.
+  GYST must write rotated tokens, and the owner asked for the credential store.
 - **A second credential store beside GYST-201's:** two sets of rules for one
   job.
 - **OAuth state in a table:** a migration for a 10-minute value in a
@@ -561,8 +562,9 @@ Rejected:
   Sent.
 - Watch: the Google app's publishing status (next section); Zoho's region
   endpoints; that no test or screenshot carries a real address.
-- Order: #379 (09 D.1) merges before the `oauth_client` migration; lanes C and
-  D start once GYST-277 merges.
+- Order: the 09 §D.1 exception and the rule changes it implies land with this
+  ADR (folded from #379, which closes as superseded); lanes C and D start once
+  GYST-277 merges.
 - Size: risky (auth, a migration, secrets). Needs `jay-dev:security-engineer`
   review, `jay-dev:db` migration review and the owner's plan approval.
 
@@ -576,8 +578,9 @@ Rejected:
   An app password opens the whole mailbox; the two OAuth scopes do not.
 - **ADR 0008, 19A secrets layout and ADR 0002 point 4: superseded for OAuth
   clients only.** The owner's decision of 2026-12-19: client IDs and secrets
-  are entered on the Settings card and the secret is stored encrypted in the
-  vault (2b). Refresh tokens are always encrypted and access tokens stay in
+  are entered on the Settings card and the secret is stored as a sealed
+  `oauth_client` row under the credential store's rules (`sealbox`, own key
+  file, 2b). Refresh tokens are always encrypted and access tokens stay in
   memory. The preview may read client pairs from a Jay-only `0600` file, and
   nothing else does. The merged migration's comment ("OAuth client secret has
   no kind") stays as written; this ADR adds the kind in a sibling table.
@@ -586,8 +589,10 @@ Rejected:
   section).
 
 The client-secret change is written into `09_SECURITY_FOUNDATION.md` §D.1
-(#379), the 19A secrets layout, ADR 0002 point 4, `docs/ARCHITECTURE.md`
-(Calendar integration) and `docs/google-calendar-plan.md`. ADR 0008 keeps its
+(an exception paragraph, folded here from #379), the 19A secrets layout, ADR
+0002 point 4, `docs/ARCHITECTURE.md` (Calendar integration and "Credential
+store (GYST-201 K1)") and `docs/google-calendar-plan.md`, all in this pull
+request, each citing this ADR as pending until it merges. ADR 0008 keeps its
 text. The other rows above are marked in 19A by a later docs change, with a
 link to this ADR.
 
