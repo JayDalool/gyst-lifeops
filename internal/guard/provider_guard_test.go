@@ -39,6 +39,9 @@ var httpAllowed = map[string]bool{
 	"internal/healthcoach/anthropic.go":        true,
 	"internal/healthcoach/openai.go":           true,
 	"internal/spendmeter/meter.go":             true, // the meter's own Next, http.DefaultTransport
+	// GYST-200 J4: the job engine's web push adapter (an http.Client with no redirects and a 10 s
+	// timeout, an httptrace). Not wired into the app yet (R1 A). Protected control changed.
+	"internal/services/jobs_push.go": true,
 }
 
 // Provider SDK import prefixes and the only files that may import them.
@@ -51,7 +54,12 @@ var sdkAllowed = map[string]bool{
 // Web push has its own sender and is not an AI call.
 const webpushImport = "github.com/SherClockHolmes/webpush-go"
 
-var webpushAllowed = map[string]bool{"internal/services/push.go": true, "cmd/vapid/main.go": true}
+var webpushAllowed = map[string]bool{
+	"internal/services/push.go": true,
+	"cmd/vapid/main.go":         true,
+	// GYST-200 J4: the job engine's push adapter sends the same payload as push.go. Protected control changed.
+	"internal/services/jobs_push.go": true,
+}
 
 // Adapter constructors and the meter itself may be built only here.
 var constructorSites = map[string]map[string]bool{
