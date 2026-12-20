@@ -1,3 +1,4 @@
+- [ ] GYST-200 · At the job runner deploy: stop server, run "lifeops jobs adopt" · docs/runbooks/restore.md
 - [ ] GYST-256 · Data-processing compliance check, before turning Secretary on · https://github.com/JayDalool/gyst-lifeops/pull/358
 - [ ] GYST-256 · Ask one real question; check answer and Looked-at line · https://github.com/JayDalool/gyst-lifeops/pull/358
 - [ ] GYST-256 · iPhone: check /assistant and the Settings switch · https://github.com/JayDalool/gyst-lifeops/pull/358
