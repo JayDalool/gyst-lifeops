@@ -111,3 +111,34 @@ func TestAIKeyMoveEntryIsOneRevealAndASecondIsCaught(t *testing.T) {
 		t.Fatal("an unrelated file is allowed")
 	}
 }
+
+// hevy.New builds a client with its own key and no gate. Production code uses
+// hevy.NewScoped (GYST-201 K2); only tests may call New.
+func TestProductionNeverCallsHevyNew(t *testing.T) {
+	root := filepath.Join("..", "..")
+	var bad []string
+	_ = filepath.WalkDir(filepath.Join(root, "internal"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		f, perr := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+		if perr != nil {
+			t.Errorf("parse %s: %v", p, perr)
+			return nil
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "New" {
+					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "hevy" {
+						bad = append(bad, filepath.ToSlash(p))
+					}
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if len(bad) > 0 {
+		t.Fatalf("hevy.New called outside tests (use NewScoped): %v", bad)
+	}
+}

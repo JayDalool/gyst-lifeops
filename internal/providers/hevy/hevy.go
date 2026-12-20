@@ -17,6 +17,9 @@ type Client struct {
 	http      *http.Client
 }
 
+// New builds a client that holds its own key and is NOT behind the integration
+// gate. It is for this package's tests only; production uses NewScoped
+// (TestProductionNeverCallsHevyNew in internal/guard fails otherwise).
 func New(key string) *Client {
 	return &Client{key: key, base: "https://api.hevyapp.com", http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }

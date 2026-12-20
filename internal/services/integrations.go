@@ -327,7 +327,10 @@ func (m *Integrations) Start(ctx context.Context) (SweepReport, error) {
 			return SweepReport{}, ErrCredentialStore
 		}
 		present, err := m.markerExists(n)
-		if err != nil || present {
+		// Revoke only when the marker is REALLY there. A read error (a folder that
+		// can't be searched for a moment) is not a marker: Allowed already refuses
+		// on it, and a revoke here would delete the credential's key file for good.
+		if err == nil && present {
 			if _, rerr := m.Revoke(ctx, n); rerr != nil && !errors.Is(rerr, ErrRevokeUnfinished) {
 				return SweepReport{}, rerr
 			}
