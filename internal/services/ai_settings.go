@@ -205,11 +205,11 @@ func (s *Service) AIEffective() (AIConfig, bool) {
 		return AIConfig{}, false
 	}
 	if st := s.aiStore(); st != nil {
-		o, err := s.aiKeyOpen(context.Background(), row.Provider)
+		key, err := s.aiKeyText(context.Background(), row.Provider)
 		if err != nil {
 			return AIConfig{}, false
 		}
-		return AIConfig{Provider: row.Provider, Key: aiKeyText(o), ChatModel: row.ChatModel, PhotoModel: row.PhotoModel}, true
+		return AIConfig{Provider: row.Provider, Key: key, ChatModel: row.ChatModel, PhotoModel: row.PhotoModel}, true
 	}
 	key, ok := s.decryptRow(row)
 	if !ok {

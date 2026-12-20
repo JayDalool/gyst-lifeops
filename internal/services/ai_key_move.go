@@ -103,14 +103,16 @@ func (s *Service) dropLegacyKeyFile() {
 }
 
 // aiKeyText is the one place the saved AI key leaves the Secret type: it goes
-// to the provider client through AIEffective, as it always did. It reveals only
-// a row of kind ai_key, so the allow-list line for this file stays as narrow as
-// its comment: an OAuth or any other stored token is never turned into text here.
-func aiKeyText(o Opened) string {
-	if o.Row.Kind != CredentialKindAIKey {
-		return ""
+// to the provider client through AIEffective, as it always did. It opens the
+// ai_key row of the provider ITSELF (gate asked first), so no caller can hand it
+// another credential to reveal: an OAuth or any other stored token is never
+// turned into text here. Only ai_settings.go may call it (a guard test).
+func (s *Service) aiKeyText(ctx context.Context, provider string) (string, error) {
+	o, err := s.aiKeyOpen(ctx, provider)
+	if err != nil {
+		return "", err
 	}
-	return string(o.Secret.Reveal())
+	return string(o.Secret.Reveal()), nil
 }
 
 // aiKeyOpen returns the stored key of the provider, with the gate asked first.

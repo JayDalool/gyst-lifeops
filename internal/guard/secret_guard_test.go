@@ -112,26 +112,27 @@ func TestAIKeyMoveEntryIsOneRevealAndASecondIsCaught(t *testing.T) {
 	}
 }
 
-// hevy.New builds a client with its own key and no gate. Production code uses
-// hevy.NewScoped (GYST-201 K2); only tests may call New.
-func TestProductionNeverCallsHevyNew(t *testing.T) {
+// aiKeyText reveals the saved AI key. It opens the ai_key row itself, and only
+// ai_settings.go may call it, so the allow-list line for ai_key_move.go stays as
+// narrow as its comment (GYST-201 K4 review).
+func TestOnlyAISettingsCallsAIKeyText(t *testing.T) {
 	root := filepath.Join("..", "..")
 	var bad []string
 	_ = filepath.WalkDir(filepath.Join(root, "internal"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
 		f, perr := parser.ParseFile(token.NewFileSet(), p, nil, 0)
 		if perr != nil {
-			t.Errorf("parse %s: %v", p, perr)
+			t.Errorf("parse %s: %v", rel, perr)
 			return nil
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if c, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "New" {
-					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "hevy" {
-						bad = append(bad, filepath.ToSlash(p))
-					}
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "aiKeyText" && rel != "internal/services/ai_settings.go" {
+					bad = append(bad, rel)
 				}
 			}
 			return true
@@ -139,6 +140,6 @@ func TestProductionNeverCallsHevyNew(t *testing.T) {
 		return nil
 	})
 	if len(bad) > 0 {
-		t.Fatalf("hevy.New called outside tests (use NewScoped): %v", bad)
+		t.Fatalf("aiKeyText called outside ai_settings.go: %v", bad)
 	}
 }

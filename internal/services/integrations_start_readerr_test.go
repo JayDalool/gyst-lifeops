@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,10 +12,9 @@ import (
 	"lifeops-tracker/internal/sealbox"
 )
 
-// Security probe, kept (GYST-201 K4 review): a marker READ error at Start (here a
-// key folder with no search bit, so lstat of the marker fails with EACCES)
-// turns into a full revoke: the latch is set, Revoked() says true, and the
-// engine ends the integration's jobs as held.
+// A marker READ error at Start (here a key folder with no search bit, so lstat
+// of the marker fails with EACCES) is not a marker: it must not revoke, set the
+// latch or end any job. The gate still refuses meanwhile (fail closed).
 func TestStartMarkerReadErrorEndsNoJobs(t *testing.T) {
 	env := newJobsEnv(t)
 	dir := filepath.Join(env.Dir, "credentials")
@@ -32,9 +32,13 @@ func TestStartMarkerReadErrorEndsNoJobs(t *testing.T) {
 	}
 	g.Now = time.Now
 	g.Actor.ActorType, g.Actor.ActorRef, g.Actor.Ingress = AuditActorHuman, "owner", AuditIngressInternal
+	// The test only means something if the read really fails (root can search
+	// the folder anyway).
+	if _, lerr := os.Lstat(filepath.Join(dir, "ia.revoked")); lerr == nil || errors.Is(lerr, os.ErrNotExist) {
+		t.Skip("this user can search the key folder, so the marker read does not fail")
+	}
 	if _, err := g.Start(context.Background()); err != nil {
-		t.Logf("Start error (startup would stop): %v", err)
-		return
+		t.Fatalf("Start failed on a marker read error: %v", err)
 	}
 	rev, rerr := g.Revoked(context.Background(), "ia")
 	t.Logf("after Start: Revoked=%v err=%v pending=%v", rev, rerr, g.States(context.Background()))
@@ -59,9 +63,8 @@ func TestStartMarkerReadErrorEndsNoJobs(t *testing.T) {
 	}
 }
 
-// Probe 2: the same read error, then the folder is fixed. The pending revoke
-// finishes on its own: gate revoked, the stored credential's row revoked and
-// its key file deleted. Nobody asked for a revoke.
+// The same read error, then the folder is fixed: nothing is pending, the gate
+// stays on and the stored credential and its key file are still there.
 func TestStartReadErrorThenFixKeepsCredential(t *testing.T) {
 	env := newJobsEnv(t)
 	dir := filepath.Join(env.Dir, "credentials")
@@ -82,6 +85,10 @@ func TestStartReadErrorThenFixKeepsCredential(t *testing.T) {
 	g2.Now = time.Now
 	g2.Actor = g.Actor
 	os.Chmod(dir, 0o600)
+	defer os.Chmod(dir, 0o700)
+	if _, lerr := os.Lstat(filepath.Join(dir, "ia.revoked")); lerr == nil || errors.Is(lerr, os.ErrNotExist) {
+		t.Skip("this user can search the key folder, so the marker read does not fail")
+	}
 	_, serr := g2.Start(ctx)
 	os.Chmod(dir, 0o700)
 	t.Logf("start: %v", serr)
@@ -90,7 +97,7 @@ func TestStartReadErrorThenFixKeepsCredential(t *testing.T) {
 	files, _ := store.KeyFilesOf("ia")
 	row, _ := env.Repo.GetActiveCredential(ctx, "ia", CredentialKindOAuthRefresh, acct)
 	t.Logf("gate=%s keyfiles=%d activeRow=%v", gate.State, len(files), row != nil)
-	if gate.State == "revoked" && row == nil {
+	if gate.State != "on" || row == nil || len(files) != 1 {
 		t.Errorf("a transient read error at start revoked the integration and destroyed its credential")
 	}
 }
@@ -120,23 +127,23 @@ func TestStartWithARealMarkerStillRevokes(t *testing.T) {
 	}
 }
 
-// aiKeyText reveals a row of kind ai_key and nothing else.
-func TestAIKeyTextRefusesOtherKinds(t *testing.T) {
+// aiKeyText opens the ai_key row of the provider itself: a stored OAuth token
+// under the same integration name is never returned, and an ai_key row is.
+func TestAIKeyTextNeverRevealsAnotherCredential(t *testing.T) {
 	ctx := context.Background()
-	e, _ := newGateEnv(t, "ia")
+	e, gate := newGateEnv(t, "ia", "ib")
+	svc := &Service{Gate: gate}
 	acct, _ := NewAccountRef()
 	if err := e.store.Store(ctx, StoreInput{Integration: "ia", Kind: CredentialKindOAuthRefresh, Account: acct, ScopeProfile: "ia.read", Secret: sealboxSecret("fictional-refresh-0002-abcdefgh")}); err != nil {
 		t.Fatal(err)
 	}
-	o, err := e.store.Open(ctx, "ia", CredentialKindOAuthRefresh, acct)
-	if err != nil {
+	if got, err := svc.aiKeyText(ctx, "ia"); err == nil || got != "" {
+		t.Fatalf("aiKeyText returned %q (err %v) with only an OAuth token stored", got, err)
+	}
+	if err := e.store.Store(ctx, StoreInput{Integration: "ib", Kind: CredentialKindAIKey, Account: "", ScopeProfile: aiKeyScope, Secret: sealboxSecret("fictional-ai-key-0003-abcdefgh")}); err != nil {
 		t.Fatal(err)
 	}
-	if got := aiKeyText(o); got != "" {
-		t.Fatalf("aiKeyText revealed a %s credential: %q", o.Row.Kind, got)
-	}
-	o.Row.Kind = CredentialKindAIKey
-	if got := aiKeyText(o); got != "fictional-refresh-0002-abcdefgh" {
-		t.Fatalf("aiKeyText of an ai_key row: %q", got)
+	if got, err := svc.aiKeyText(ctx, "ib"); err != nil || got != "fictional-ai-key-0003-abcdefgh" {
+		t.Fatalf("aiKeyText of the ai_key row: %q, %v", got, err)
 	}
 }

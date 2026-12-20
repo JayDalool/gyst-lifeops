@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -359,17 +360,21 @@ func (g openGate) Names() []string                               { return g }
 // closed) and Revoked is a read error, not a verdict.
 type brokenGate struct {
 	*Integrations
+	mu     sync.Mutex
 	broken bool
 }
 
+func (g *brokenGate) setBroken(v bool) { g.mu.Lock(); g.broken = v; g.mu.Unlock() }
+func (g *brokenGate) isBroken() bool   { g.mu.Lock(); defer g.mu.Unlock(); return g.broken }
+
 func (g *brokenGate) Allowed(ctx context.Context, n string) error {
-	if g.broken {
+	if g.isBroken() {
 		return ErrIntegrationRevoked
 	}
 	return g.Integrations.Allowed(ctx, n)
 }
 func (g *brokenGate) Revoked(ctx context.Context, n string) (bool, error) {
-	if g.broken {
+	if g.isBroken() {
 		return false, errors.New("read failed")
 	}
 	return g.Integrations.Revoked(ctx, n)
@@ -380,7 +385,8 @@ func (g *brokenGate) Revoked(ctx context.Context, n string) (bool, error) {
 func TestFailedGateReadEndsNothingAndRetries(t *testing.T) {
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
-	bg := &brokenGate{Integrations: x.Gate, broken: true}
+	bg := &brokenGate{Integrations: x.Gate}
+	bg.setBroken(true)
 	x.E.SetIntegrations(bg)
 	ran := 0
 	x.kind(t, "probe.a_read", "ia", repository.ClassRead, func(context.Context, *repository.Job) error { ran++; return nil })
@@ -400,7 +406,7 @@ func TestFailedGateReadEndsNothingAndRetries(t *testing.T) {
 	if n := x.effects(f, "planned", ""); n != 2 {
 		t.Fatalf("planned effects touched by a failed read: %d planned", n)
 	}
-	bg.broken = false
+	bg.setBroken(false)
 	if got, _ := x.E.ClaimAndRun(ctx, repository.LaneNormal); !got || ran != 1 {
 		t.Fatalf("job did not run once the read worked: ran=%d", ran)
 	}
@@ -581,5 +587,35 @@ func TestReconcileUnknownAsksOnlyWhileOn(t *testing.T) {
 	}
 	if n, _ := x.E.ReconcileUnknown(ctx); n != 1 || ad.asked != 1 {
 		t.Fatalf("turned on again: answered %d, asked %d", n, ad.asked)
+	}
+}
+
+// A gate read that fails for several renewals, then recovers, neither cancels
+// the running attempt nor counts a failure: the job completes with failures=0.
+func TestRenewalKeepsGoingThroughFailedGateReads(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 300*time.Millisecond, true) // renew every 100 ms
+	bg := &brokenGate{Integrations: x.Gate}
+	x.E.SetIntegrations(bg)
+	started, release := make(chan struct{}), make(chan struct{})
+	x.kind(t, "probe.a_read", "ia", repository.ClassRead, func(c context.Context, _ *repository.Job) error {
+		close(started)
+		<-release
+		return c.Err() // a cancelled attempt would fail here
+	})
+	id := x.job(t, 1, "probe.a_read", repository.ClassRead, 0)
+	fin := make(chan struct{})
+	go func() { x.E.ClaimAndRun(ctx, repository.LaneNormal); close(fin) }()
+	<-started
+	bg.setBroken(true)
+	time.Sleep(450 * time.Millisecond) // four or more renewals read a failing gate
+	bg.setBroken(false)
+	close(release)
+	<-fin
+	var state string
+	var failures int
+	x.DB.QueryRow(`SELECT state, failures FROM jobs WHERE id = ?`, id).Scan(&state, &failures)
+	if state != "done" || failures != 0 {
+		t.Fatalf("job %s with %d failures after failed gate reads, want done and 0", state, failures)
 	}
 }

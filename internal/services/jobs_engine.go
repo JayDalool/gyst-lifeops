@@ -267,6 +267,23 @@ func (e *JobEngine) integrationOpen(ctx context.Context, k JobKind) bool {
 	return g != nil && g.Allowed(ctx, k.Integration) == nil
 }
 
+// integrationRevoked is true only for a real revoke (Revoked says true with no
+// error). A kind with no integration, a failed read and a gate that is merely
+// closed for another reason are all false.
+func (e *JobEngine) integrationRevoked(ctx context.Context, k JobKind) bool {
+	if k.Integration == "" {
+		return false
+	}
+	e.mu.Lock()
+	g := e.integ
+	e.mu.Unlock()
+	if g == nil {
+		return false
+	}
+	revoked, err := g.Revoked(ctx, k.Integration)
+	return err == nil && revoked
+}
+
 // kindsOf lists the registered kinds of an integration.
 func (e *JobEngine) kindsOf(integration string) []string {
 	e.mu.Lock()
@@ -431,10 +448,12 @@ func (e *JobEngine) renewLoop(runCtx context.Context, j *repository.Job, kind Jo
 		case <-runCtx.Done():
 			return
 		case <-t.C:
-			// Gate check 3 of 4: a switched-off integration loses its lease
-			// renewal and its work is cancelled, so the job leaves 'running' within
-			// one lease (30 s) and recovery turns a send in doubt into 'unknown'.
-			if !e.integrationOpen(runCtx, kind) {
+			// Gate check 3 of 4: a REVOKED integration loses its lease renewal and
+			// its work is cancelled, so the job leaves 'running' within one lease
+			// (30 s) and recovery turns a send in doubt into 'unknown'. A gate read
+			// that fails is not a revoke: renewal goes on, so a brief read error
+			// neither cancels the attempt nor counts a failure.
+			if e.integrationRevoked(runCtx, kind) {
 				cancel()
 				return
 			}
