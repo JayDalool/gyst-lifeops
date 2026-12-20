@@ -394,7 +394,13 @@ func TestSweepDeletesRevokedListsOrphansAndMissing(t *testing.T) {
 func TestRefreshRevokeRace(t *testing.T) {
 	ctx := context.Background()
 	refreshFirst, revokeFirst := 0, 0
-	for i := 0; i < 200; i++ {
+	// 200 rounds in the non-race job; under -race each round costs about 0.12 s of
+	// setup (24 s in all), and 60 still see both orders (the 10 each floor below).
+	rounds := 200
+	if raceBuild {
+		rounds = 60
+	}
+	for i := 0; i < rounds; i++ {
 		e := newCredEnv(t)
 		acct := connect(t, e, fakeRefresh)
 		o, _ := e.store.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct)
@@ -438,6 +444,14 @@ func TestRefreshRevokeRace(t *testing.T) {
 		t.Fatalf("one order dominated: refresh first %d, revoke first %d", refreshFirst, revokeFirst)
 	}
 }
+
+// twoStoreRounds: 30 in the non-race job, 10 under -race (each round is about 0.2 s raced).
+var twoStoreRounds = func() int {
+	if raceBuild {
+		return 10
+	}
+	return 30
+}()
 
 // ---- crash points and two stores at once (GYST-201 K1) ----
 
@@ -624,7 +638,7 @@ func (e *credEnv) second(t *testing.T) *CredentialStore {
 
 func TestTwoStoresConnectAtOnceLeaveOneKeyAndOneRow(t *testing.T) {
 	ctx := context.Background()
-	for round := 0; round < 30; round++ {
+	for round := 0; round < twoStoreRounds; round++ {
 		e := newCredEnv(t)
 		other := e.second(t)
 		acct, _ := NewAccountRef()
@@ -669,7 +683,7 @@ func TestTwoStoresConnectAtOnceLeaveOneKeyAndOneRow(t *testing.T) {
 
 func TestTwoStoresRefreshAtOnceExactlyOneWins(t *testing.T) {
 	ctx := context.Background()
-	for round := 0; round < 30; round++ {
+	for round := 0; round < twoStoreRounds; round++ {
 		e := newCredEnv(t)
 		other := e.second(t)
 		acct := connect(t, e, fakeRefresh)

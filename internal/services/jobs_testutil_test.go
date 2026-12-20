@@ -297,6 +297,9 @@ func TestJobsChild(t *testing.T) {
 func spawnJobsChild(path, url, clockFile string, extra ...string) *exec.Cmd {
 	c := exec.Command(os.Args[0], "-test.run=^TestJobsChild$", "-test.v")
 	c.Env = append(os.Environ(), "GYST_JOBS_CHILD=1", "JOBS_DB="+path, "JOBS_URL="+url, "JOBS_CLOCK="+clockFile)
+	// The race runtime sleeps 1 s at every normal exit (GORACE atexit_sleep_ms);
+	// each child paid that. The parent keeps the default and any CI GORACE options.
+	c.Env = append(c.Env, "GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	c.Env = append(c.Env, extra...)
 	return c
 }
