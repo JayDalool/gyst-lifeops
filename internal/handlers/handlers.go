@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"lifeops-tracker/internal/approvals"
 	"lifeops-tracker/internal/assistant"
 	"lifeops-tracker/internal/authlimit"
 	"lifeops-tracker/internal/clock"
@@ -47,6 +48,9 @@ type Handler struct {
 	N8NURL        string
 	// automationLimit caps accepted events per minute.
 	automationLimit automationLimiter
+	// Jobs reports whether external sends are open (GYST-200 J5). Nil means the
+	// job runner has not started; the page says so.
+	Jobs JobsGate
 	// Auth holds the password hash used to sign in. Never rendered or logged.
 	Auth services.AuthConfig
 	// AuthDisabled is an emergency escape hatch for a lockout. It serves every
@@ -90,6 +94,8 @@ type Handler struct {
 	// Assistant runs the Secretary's questions (GYST-256). New builds it on the
 	// repository, so every Handler has one; app.go runs its prune loop.
 	Assistant *assistant.Service
+	// Approvals is the Confirm step for what the Secretary proposes (GYST-269).
+	Approvals *approvals.Service
 	// AIEnvAnthropicKey is ANTHROPIC_API_KEY, used by the Secretary only while the
 	// environment manages AI (R5). Never rendered or logged.
 	AIEnvAnthropicKey string
@@ -352,6 +358,7 @@ type SettingsData struct {
 	Spend         spendView
 	Secretary     secretaryCard
 	Integrations  integrationsCard
+	Jobs          jobsRow
 }
 
 // backupView is the Data card's backup line (GYST-184). It holds fixed words
@@ -396,12 +403,16 @@ type RoadmapFormData struct {
 }
 
 func New(service *services.Service, templateDir string) *Handler {
+	appr := newApprovals(service)
+	asst := assistant.New(service.Repo, func() time.Time { return service.Now() })
+	asst.Approvals = appr
 	return &Handler{
 		Service:       service,
 		TemplateDir:   templateDir,
 		loginLimiter:  authlimit.New(clock.System().Now, authlimit.DefaultPolicy),
 		throttleAudit: newThrottleAuditGate(throttleAuditMaxKeys),
-		Assistant:     assistant.New(service.Repo, func() time.Time { return service.Now() }),
+		Assistant:     asst,
+		Approvals:     appr,
 	}
 }
 
@@ -531,6 +542,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			notFound(w, r)
 		}
+	case "approvals":
+		h.approvalAction(w, r, segments)
 	case "settings":
 		h.settings(w, r, segments)
 	case "trackers":
@@ -2453,6 +2466,11 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 			return
 		}
 		http.Redirect(w, r, "/settings#prayer", http.StatusSeeOther)
+		return
+	}
+	// GET and HEAD /settings/jobs: the read-only job list (GYST-200 J5).
+	if len(segments) == 2 && segments[1] == "jobs" {
+		h.jobsPage(w, r)
 		return
 	}
 	// POST /settings/ai: save or remove the AI provider settings and key

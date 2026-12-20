@@ -1,8 +1,10 @@
 package assistant
 
 import (
+	"context"
 	"strings"
 
+	"lifeops-tracker/internal/approvals"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/secretary"
 )
@@ -15,6 +17,9 @@ type ViewTurn struct {
 	Looked  string // "Looked at: Tasks, Prayer times", replies only
 	LeftOut bool   // the reply left some items out
 	Last    bool
+	// Cards are the proposals this reply made, from stored rows only (GYST-269).
+	Cards      []approvals.Card
+	QuestionID int64
 }
 
 // ShownTurns is how many stored rows the page shows.
@@ -35,9 +40,29 @@ func (s *Service) View() ([]ViewTurn, error) {
 			answered[r.QuestionID] = true
 		}
 	}
+	// Cards are read, never written: expiry is worked out on read.
+	cardsByQuestion := map[int64][]approvals.Card{}
+	if s.Approvals != nil {
+		var qids []int64
+		for _, r := range rows {
+			if r.Role == "user" {
+				qids = append(qids, r.ID)
+			}
+		}
+		cards, err := s.Approvals.Cards(context.Background(), qids)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cards {
+			cardsByQuestion[c.QuestionID] = append(cardsByQuestion[c.QuestionID], c)
+		}
+	}
 	var out []ViewTurn
 	for _, r := range rows {
-		v := ViewTurn{Role: r.Role, Text: r.Text, Notice: r.Kind == "notice"}
+		v := ViewTurn{Role: r.Role, Text: r.Text, Notice: r.Kind == "notice", QuestionID: r.QuestionID}
+		if r.Role == "assistant" {
+			v.Cards = cardsByQuestion[r.QuestionID]
+		}
 		if secretary.Guard(r.Text) {
 			v.Text, v.Notice = HiddenText, true
 		}

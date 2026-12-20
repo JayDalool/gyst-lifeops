@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -119,11 +120,7 @@ func (h *Handler) secretaryProvider() assistant.Provider {
 	if meter == nil {
 		meter = spendmeter.Unwired
 	}
-	built := healthcoach.NewAnthropic(key, healthcoach.DefaultAnthropicModel, meter).
-		WithSpendLabel(healthcoach.SecretaryLabel).
-		WithoutFallback().
-		WithContentCheck(assistant.ContentCheck).
-		WithSendBoundary(assistant.SendBoundary)
+	built := h.newSecretaryProvider(key, meter)
 	h.secretaryKey, h.secretaryBuilt = key, built
 	return built
 }
@@ -157,7 +154,7 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 		serverError(w, err)
 		return
 	}
-	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Integrations: h.integrationsCard(r, form.IntegrationsNotice, form.IntegrationsError), Backup: h.backupView()})
+	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Integrations: h.integrationsCard(r, form.IntegrationsNotice, form.IntegrationsError), Backup: h.backupView(), Jobs: h.jobsRowFor(r.Context())})
 }
 
 // aiAudit writes one settings.ai_key.* row. It has no detail, and a failure
@@ -256,4 +253,17 @@ func (h *Handler) aiSettingsPost(w http.ResponseWriter, r *http.Request) {
 	}
 	h.aiAudit(r, auditAction, services.AuditOutcomeSuccess)
 	http.Redirect(w, r, "/settings?ai="+marker+"#ai", http.StatusSeeOther)
+}
+
+// newSecretaryProvider is the one place the Secretary's provider is built, for
+// the live app and for the tests, so a test of its protections tests the real
+// wiring. The last option is the S16 refusal hook of GYST-269: a propose tool
+// input the content check stops writes its one approval.refuse row.
+func (h *Handler) newSecretaryProvider(key string, meter http.RoundTripper) *healthcoach.Anthropic {
+	return healthcoach.NewAnthropic(key, healthcoach.DefaultAnthropicModel, meter).
+		WithSpendLabel(healthcoach.SecretaryLabel).
+		WithoutFallback().
+		WithContentCheck(assistant.ContentCheck).
+		WithSendBoundary(assistant.SendBoundary).
+		WithRefusedToolInput(func(ctx context.Context, tool string) { h.Assistant.RefusedToolInput(ctx, tool) })
 }
