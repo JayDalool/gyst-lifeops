@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 )
@@ -20,13 +19,7 @@ type calPriv struct {
 
 func newCalPriv(t *testing.T) *calPriv {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	// Migration 006 makes the default roadmap private; this test covers
 	// project-level flags, so make that roadmap public first.
 	if _, err := database.Exec(`UPDATE roadmaps SET privacy = 'public'`); err != nil {

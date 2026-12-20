@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"lifeops-tracker/internal/config"
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services/providers"
@@ -19,14 +18,8 @@ import (
 
 func externalLinkService(t *testing.T) (*Service, models.ProjectItem) {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "links.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "links.db"))
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
 	repo := repository.New(database)
 	project := models.Project{Name: "Linked quest", Status: "active", ProjectKind: "main"}
 	if err := repo.CreateProject(&project); err != nil {

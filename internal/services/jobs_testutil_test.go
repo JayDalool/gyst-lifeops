@@ -151,13 +151,7 @@ func newJobsEnv(t *testing.T) *jobsEnv {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "lifeops.db")
-	d, err := db.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(d, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	d := migratedDBAt(t, path)
 	t.Cleanup(func() { d.Close() })
 	d.Exec(`CREATE TABLE probe_runs (job_id INTEGER NOT NULL)`)
 	env := &jobsEnv{DB: d, Path: path, Dir: dir, Repo: repository.New(d), Mark: NewMark(dir)}

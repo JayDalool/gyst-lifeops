@@ -19,14 +19,8 @@ import (
 func callerRepo(t *testing.T) (*Repository, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "caller.db")
-	database, err := db.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, path)
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
 	return New(database), path
 }
 
@@ -139,13 +133,7 @@ func TestCancelAfterSuccessfulBeginSkipsBodyAndRollsBack(t *testing.T) {
 // as created, one meal row exists, and the next write persists.
 func TestCancelDuringCommitKeepsTheWrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "commit.db")
-	setup, err := db.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(setup, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	setup := migratedDBAt(t, path)
 	setup.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
