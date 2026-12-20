@@ -298,3 +298,47 @@ func TestJobPanicInLaneKeepsWorkerAlive(t *testing.T) {
 		t.Fatalf("failures %d", failures)
 	}
 }
+
+// GYST-200 runner fix: Close waited for no in-flight claim. A claim that is
+// running when Close is called must finish before Close returns, so nothing
+// writes after the database is closed and its folder removed.
+func TestRunnerCloseWaitsForAnInFlightClaim(t *testing.T) {
+	f := newLaneFixture(t)
+	var started, finished atomic.Bool
+	if err := f.E.Register(JobKind{Name: "probe.slow", Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: time.Minute,
+		Run: func(ctx context.Context, j *repository.Job) error { // ignores ctx on purpose
+			started.Store(true)
+			time.Sleep(400 * time.Millisecond)
+			finished.Store(true)
+			return nil
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	f.enqueue(t, 1, "probe.slow", repository.LaneNormal, repository.ClassRead, f.Clk.Now())
+	f.R.Start(context.Background())
+	f.Tk.Fire()
+	waitForJobs(t, "the slow claim started", started.Load)
+	if !f.R.Close(5 * time.Second) {
+		t.Fatal("Close gave up on a claim that finishes in 400 ms")
+	}
+	if !finished.Load() {
+		t.Fatal("Close returned while a claim was still in flight")
+	}
+}
+
+// A claim that never returns does not hang Close: it gives up at its bound.
+func TestRunnerCloseIsBoundedWhenAClaimIsStuck(t *testing.T) {
+	f := newLaneFixture(t)
+	f.enqueue(t, 1, "ai.blocked", repository.LaneAI, repository.ClassRead, f.Clk.Now())
+	f.R.Start(context.Background())
+	f.Tk.Fire()
+	waitForJobs(t, "the stuck claim started", func() bool { return f.runs.Load() == 1 })
+	t0 := time.Now()
+	ok := f.R.Close(300 * time.Millisecond)
+	if ok {
+		t.Fatal("Close reported a stuck claim as ended")
+	}
+	if d := time.Since(t0); d > 2*time.Second {
+		t.Fatalf("Close took %v with a 300 ms bound", d)
+	}
+}
