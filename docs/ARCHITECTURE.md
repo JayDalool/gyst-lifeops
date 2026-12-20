@@ -807,11 +807,60 @@ environment (Hevy, GitHub, Jira, Slack, push, OAuth client secrets) have no kind
   token is used; zero rows updated (a revoke or another writer won) drops it.
   **Rotation** re-seals under a new key file, then deletes the old one; run it
   with the server stopped.
-- **Not built in K1:** the gate check at every request, the marker files that
-  keep an environment-held integration revoked after a restore, the scoped
-  transport, the revoke service and the Settings page (K2, K3), the AI key move
-  (K5). Nothing calls the store yet. The AI key keeps its own file
-  (`ai_settings.key`) and now shares the file rules of `internal/sealbox`.
+- **Built after K1:** the gate, markers, scoped transport and revoke service
+  (K2, next section), the Settings page (K3), the job engine's gate (K4) and the
+  AI key move (K5). The AI key's own file (`ai_settings.key`) shares the file
+  rules of `internal/sealbox`.
+
+### The gate, the markers and the scoped transport (GYST-201 K2)
+
+An integration may make a request only while ALL hold, read fresh each time
+(`Integrations.Allowed`): its `integration_gates` row says `on`; its marker file
+`data/credentials/<integration>.revoked` does not exist (a restored older
+database can say `on` again, a file outside the database can't be restored by a
+backup); no in-process latch is set; and, while it holds stored credentials, the
+key folder is trusted. Any read error refuses (fail closed). `Revoked` is the
+narrower question: true only for a real revoke (latch, marker or a `revoked`
+row), and a failed read is an error, never a verdict.
+
+`Revoke` order: latch and cancel the tracked requests, write and fsync the
+marker, ONE transaction (gate row, credential rows, audit row), then delete the
+key files. A step that fails leaves access off and the revoke pending;
+`RetryPending` (every 5 s, and at start) finishes it. The provider is never told
+(provider revoke stays off until a provider's page and a test show it ends no
+other grant). Turning on again commits the gate change first, removes the marker
+after, clears the latch last, and re-opens nothing that was ended.
+
+The scoped transport (`ScopedTransport`) is the only client that attaches a
+stored token. It matches the request against a fixed list of operations (method,
+host, path template, query keys, header) per integration, tracks the request
+BEFORE it reads the gate (so a revoke between the two cancels it), follows no
+redirect, and fails when its integration is empty or not in the registry. No
+profile may name a send scope or an app password.
+
+### Jobs of a switched-off integration (GYST-201 K4)
+
+A job kind may name one integration (`JobKind.Integration`; a code map, so the
+jobs table has no new column). The engine accepts such a kind only when it has
+the gate (`SetIntegrations`) and the name is in the registry. The gate is read at
+five places: the claim (a closed kind is not claimed), the start of `Process`,
+before each send, at every lease renewal (a closed gate cancels the work and
+stops renewing), and in `Permit.Use` (`ErrTooLate`). Reconciliation of effects in
+doubt asks a provider only while the adapter's integration is on, and does not
+count the check meanwhile.
+
+The jobs end in a SECOND transaction, never inside the revoke (`EndJobsOfKinds`,
+run by `Revoke` after the gate commit, again by `RetryPending`, and before every
+claim for any integration that is really revoked, which also covers a revoke made
+by another process or a restored database). It sets ready, retry-waiting and
+idle running jobs to `held` (code `gate_closed`), their planned effects to
+`not_sent` `held` (the effect table's SQL allows only expired, cancelled or held
+there), and a running job whose effect is already unknown to `unknown`. A running
+job with an effect `sending` is left alone: it loses renewal, its lease ends
+within one lease (30 s), and recovery makes the effect `unknown`; it is never
+sent again. A gate read that FAILS refuses the claim but ends nothing: only
+`Revoked` true ends jobs, so a disk hiccup can't throw away a live integration's
+work. Held jobs stay held after Turn on again.
 
 ### The AI key in the store, and the credentials command (GYST-201 K5)
 
