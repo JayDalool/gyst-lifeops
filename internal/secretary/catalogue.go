@@ -24,10 +24,13 @@ var allowlist = []string{
 	"get_health_today", "get_health_plan", "get_weight_trend", "get_training_summary", "get_recent_workouts",
 	"get_exercise_progress", "get_hevy_routines", "get_food_products", "get_daily_checklist",
 	"get_day_brief", "list_tasks", "list_projects", "get_prayer_times", "get_courses",
+	// The only two tools that can lead to a write, and only after Jay taps
+	// Confirm (GYST-269). Offered only when Deps.Proposer is set.
+	"propose_task", "propose_project",
 }
 
 // builders produce the specs. A later chunk adds its builder here (see doc.go).
-var builders = []func(*Catalogue) []ToolSpec{healthBuilder, coreBuilder}
+var builders = []func(*Catalogue) []ToolSpec{healthBuilder, coreBuilder, proposeBuilder}
 
 // hevyBacked are the Health tools that read the Hevy copy. On the Secretary's
 // path (and only there) they declare SourceHevy, so a direct workout question
@@ -201,6 +204,10 @@ type Deps struct {
 	// every EnsureFresh call and counted as time actually spent blocked; 0 means
 	// WebBudget.
 	Budget time.Duration
+	// Proposer stores a proposal for Jay to confirm (GYST-269). Nil means the
+	// propose tools are not offered, so a Catalogue built for a GET or for
+	// another agent stays read-only.
+	Proposer Proposer
 }
 
 // Catalogue is one turn's set of tools. Build one per turn: freshness is
@@ -214,6 +221,10 @@ type Catalogue struct {
 	// guard counter is a day total for the logs and cannot say what one turn lost.
 	skippedMu sync.Mutex
 	skipped   int
+	// tainted is set once this turn has read text written by other people (S11):
+	// a wrapped calendar title in the day brief, a get_day_brief call or any
+	// result that holds an untrusted Envelope. It only ever goes false to true.
+	tainted bool // guarded by skippedMu
 }
 
 // New builds a Catalogue and checks it against the allowlist.
@@ -291,6 +302,22 @@ func (c *Catalogue) Tools() []healthcoach.Tool {
 		out = append(out, c.gate(s.tool(before)))
 	}
 	return out
+}
+
+// Tainted reports whether this turn has read outside text (S11).
+func (c *Catalogue) Tainted() bool {
+	c.skippedMu.Lock()
+	defer c.skippedMu.Unlock()
+	return c.tainted
+}
+
+// MarkTainted records that this turn read outside text. The assistant also
+// calls it when the history already holds a model answer, which cannot be shown
+// to be clean (fail closed).
+func (c *Catalogue) MarkTainted() {
+	c.skippedMu.Lock()
+	c.tainted = true
+	c.skippedMu.Unlock()
 }
 
 // Skipped is how many items this Catalogue left out so far (GYST-256). It does

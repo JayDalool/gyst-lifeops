@@ -1,11 +1,12 @@
 {{define "content"}}
 {{/* Secretary (GYST-256, Issue #349): chat only. Replies are plain text (escaped, line breaks kept).
-     Fixed sentences are the server's, drawn apart from the model's words. No buttons come from model text. */}}
+     Fixed sentences are the server's, drawn apart from the model's words. No buttons come from model text;
+     the only buttons are the Confirm and Dismiss of a stored proposal card (GYST-269). */}}
 <link rel="stylesheet" href="/static/css/ui-health-v3.css?v=hv3-13">
-<link rel="stylesheet" href="/static/css/ui-secretary.css?v=sec-1">
+<link rel="stylesheet" href="/static/css/ui-secretary.css?v=sec-2">
 <div class="gyst-scope hv3 hv3-coach sec">
 <header class="hv3-ph">
-  <div class="hv3-ph-copy"><p class="hv3-eyebrow">Ask about your day</p><h1>Secretary</h1><p class="hv3-eyebrow">Reads your tasks, projects, courses, prayer times, health and training</p></div>
+  <div class="hv3-ph-copy"><p class="hv3-eyebrow">Ask about your day</p><h1>Secretary</h1><p class="hv3-eyebrow">Reads your tasks, projects, courses, prayer times, health and training. It can suggest new tasks and projects; nothing is added until you tap Confirm.</p></div>
   {{if .Turns}}<form method="post" action="/assistant/clear"><button class="hv3-btn secondary small" type="submit">Clear chat</button></form>{{end}}
 </header>
 {{if and .Error (ne .State "ready")}}<p class="hv3-banner warn" role="alert" id="sec-error-state">{{template "gyst.icon" "circle-alert"}}<span>{{.Error}}</span></p>{{end}}
@@ -36,12 +37,13 @@
         <p class="hv3-reply{{if $t.Notice}} sec-notice{{end}}">{{$t.Text}}</p>
         {{if $t.Looked}}<p class="sec-looked">{{$t.Looked}}</p>{{end}}
         {{if $t.LeftOut}}<p class="sec-looked">Some items were left out because they looked like keys or ID numbers.</p>{{end}}
+        {{range $t.Cards}}{{template "gyst.approval-card" .}}{{end}}
       </div></div>{{end}}
     </li>
     {{end}}
   </ol>
   {{else}}
-  <div class="hv3-hello"><h2>What can I look up?</h2><p class="hv3-s">I can read your tasks, projects, courses, prayer times, health and training. I can't change anything.</p></div>
+  <div class="hv3-hello"><h2>What can I look up?</h2><p class="hv3-s">I can read your tasks, projects, courses, prayer times, health and training. I can suggest a new task or project, but nothing is added until you tap Confirm.</p></div>
   <div class="hv3-prompts">
     {{range .Prompts}}<form method="post" action="/assistant" data-assistant-form><input type="hidden" name="q" value="{{.}}"><button class="hv3-prompt" type="submit">{{.}}</button></form>{{end}}
   </div>
@@ -53,7 +55,7 @@
   <button class="hv3-btn" type="submit" data-assistant-send>Send</button>
 </form>
 <script defer src="/static/js/assistant.js?v=sec-1"></script>
-<p class="hv3-foot">Read only: it can't change anything. Your question and what it reads are sent to Anthropic to answer; replies can take a few seconds. Chat is kept one year, or until you clear it. General guidance, not medical advice.</p>
+<p class="hv3-foot">It can suggest new tasks and projects; nothing is added until you tap Confirm. It never edits or deletes. Your question and what it reads are sent to Anthropic to answer; replies can take a few seconds. Chat is kept one year, or until you clear it. General guidance, not medical advice.</p>
 {{end}}
 </div>
 {{end}}

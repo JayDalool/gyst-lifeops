@@ -16,6 +16,9 @@ type Repository struct {
 	// then join the shared FIFO before trying to check out a connection.
 	queue   atomic.Pointer[writeQueue]
 	resolve chan struct{}
+
+	// jobsHook is the crash-test hook of the job engine (GYST-200); nil in production.
+	jobsHook func(point string)
 }
 
 type scanner interface {

@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -25,6 +27,10 @@ func Run() {
 		runFoodsAndExit()
 		return
 	}
+	if jobsRequested(os.Args) {
+		runJobsAndExit()
+		return
+	}
 	if healthcheckRequested(os.Args) {
 		runHealthcheckAndExit()
 		return
@@ -35,6 +41,10 @@ func Run() {
 	}
 	if passwordHashRequested(os.Args) {
 		runPasswordHashAndExit()
+		return
+	}
+	if credentialsRequested(os.Args) {
+		runCredentialsAndExit()
 		return
 	}
 	if tzinfoRequested(os.Args) {
@@ -60,7 +70,7 @@ func Run() {
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(os.Stderr, "usage: lifeops [-addr] [-db] [-migrations] [-seed-file] [-templates] [-static] [-seed]")
-			fmt.Fprintln(os.Stderr, "       lifeops config | backup | foods | healthcheck | passwordhash")
+			fmt.Fprintln(os.Stderr, "       lifeops config | backup | foods | jobs | healthcheck | passwordhash | credentials")
 			return
 		}
 		// Named errors only: they never contain a secret value.
@@ -90,7 +100,25 @@ func Run() {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 	}
-	if err := server.ListenAndServe(); err != nil {
+	if err := listenStartServe(lifeOps, server); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// listenStartServe binds the port first, starts the job lanes second and
+// serves third (GYST-200 N12): a port that is already in use must not leave a
+// second process sending beside the first.
+func listenStartServe(a *App, server *http.Server) error {
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+	if err := a.Start(context.Background()); err != nil {
+		listener.Close()
+		return err
+	}
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }

@@ -636,6 +636,76 @@ VN-083 (idempotency store), VN-067 (Attention storage).
 writes one sanitised log line (`automation.ignored`, workflow id and request id
 only; never the body, token or error summary).
 
+## Jobs and outbox (GYST-200)
+
+A small job engine inside the Go binary and the SQLite file: no new service.
+Tables `jobs`, `job_effects`, `job_webhook_events`, `job_state` (migration
+`20261221100000_jobs.sql`). Rows hold code words, ids, hashes, counters and
+instants only, never a title, text, address, amount, key or provider error text.
+
+- **Job states:** ready, running (token and 30 s lease, renewed every 10 s),
+  done, failed, unknown, held, expired. A claim, and only a claim, adds an
+  attempt. The database refuses a step that is not on the list (triggers; a test
+  drops each one and a case turns red).
+- **External effects are at most once.** An effect is committed as `sending`,
+  then its number is written to `data/jobs.mark` (temp file, fsync, rename,
+  folder fsync, under a flock), then the adapter gets a single-use `Permit`
+  (package `jobpermit`) and calls the provider. A crash, timeout, 3xx/4xx/5xx,
+  reset or cancel after that leaves `unknown`. An unknown effect is asked of the
+  provider if the adapter has a query (at 1, 5, 30 minutes, then each six-hour
+  slot for 24 hours; the runner's tick makes a query job when one is due, so the
+  1, 5 and 30 minute checks do not wait for a slot), else only listed. It is never sent again blind. Only
+  `not_connected` (nothing left the machine) allows one new attempt with the
+  same client key. Unknown beats expired, failed and the try limit.
+- **Restore.** The start check reads the mark file under its flock, then the
+  database, and holds once when the file is ahead, belongs to another database
+  or a settled send sits above it. A missing or foreign-folder file closes
+  sends (DB-only work still runs) until `lifeops jobs adopt`. The file also
+  records the inodes of its lock file and folder, so a copy of the folder
+  opens closed. Limits: a freed inode number can be reused (tmpfs), and an
+  in-place folder or VM rollback is only caught by the runbook step
+  (docs/runbooks/restore.md Part E).
+- **Failures.** A reported error or panic is a failure: retry after 1 m, 5 m,
+  30 m, 2 h, 6 h, the sixth ends the job. A lost lease is not a failure; it is
+  counted as an attempt, spaced 10 minutes from the 20th and failed at the 50th.
+- **Writers.** The engine writes only through `immediateTx` (the GYST-207 FIFO).
+  Plain `Exec` writers and a second process stay outside the FIFO; the 60 s
+  claim bound holds while the service is the only steady writer and its
+  transactions stay at 200 ms or less. A write transaction that holds the lock
+  longer is logged (`db.slow_tx`, fixed text and a millisecond count, never SQL).
+- **Lanes (J2).** `critical` (4 workers), `normal` (2) and `ai` (2) claim only
+  their own jobs and only kinds this binary registered; a tick is 5 s. The lane
+  code imports no AI, meter or HTTP client package (a test scans the imports),
+  so a critical notification goes out while every AI worker is blocked. A
+  kind has a maximum run time (push 30 s, AI 2 min, sync and steps 5 min):
+  the context is cancelled, renewal stops, the lease ends 30 s later. A worker
+  whose code ignores the cancel is replaced once, logged and counted. A panic in
+  the scheduler or a worker is logged (type and place only) and that goroutine
+  starts again after a second. `Close`
+  returns within 5 s. Lanes start only after the listener is bound
+  (`net.Listen`, `App.Start`, `Serve`) and only while the process holds
+  `data/jobs.run.lock`; a subcommand or a taken port starts none.
+- **Six-hour job (J2).** Slots 00, 06, 12 and 18 in the application zone; the
+  key is the civil date and hour. After downtime only the newest missed slot is
+  made, once, with the number it stands in for; the slot's end and its three
+  steps (effect checks, training sync, stored-data freshness) commit together.
+  It sends no message and reads no mail. Finished jobs are pruned daily (done and
+  expired after 30 days, failed after 180, webhook ids after 30; open, unknown
+  and held rows and the newest slot stay).
+- **Push adapter (J4).** `jobs_push.go` is an adapter for web push on the
+  engine: one job and one effect per message and device, no redirect, 10 s
+  timeout, no idempotency header, 2xx sent, 404 and 410 `rejected`, every other
+  status, timeout, reset or cancel unknown, `not_connected` only when the HTTP
+  trace shows a connection was asked for and none came. It has no query, so an
+  unknown push is only listed. It is tested on a loopback server and is NOT
+  wired into the app (Jay's R1 A: no live critical kind until he sets the daily
+  limit). Today's prayer push (`push.go`) is unchanged (R2 A) and is not covered
+  by c2, c4 or c5.
+- **Not here:** a route for the webhook inbox (J3 is
+  the function only, and needs an age limit before its first route), the pause
+  switch, the credential store, mail, calendar and Slack adapters. The admin
+  list is `/settings/jobs` (J5).
+
 ## Designed for later
 
 The data model supports a future mobile sync client. AI roadmap and quest logic
@@ -698,10 +768,130 @@ Summary remains the M1 preview. See [the contract](HEALTH_CORE.md) for details.
 `ai_settings` (one row) holds the provider, the chat and photo model names, and
 the API key as AES-256-GCM ciphertext and nonce. The provider is the AAD, so a
 ciphertext can't be moved to another provider. The 32-byte data key lives in
-`ai_settings.key` beside the SQLite file (0600, created O_EXCL on first save),
-not in the database, so backups carry ciphertext only. `Handler.coach()`
+`ai_settings.key` beside the SQLite file (a regular file, never a link, 0600,
+owned by the server's user, root in Docker; created O_EXCL on first save, the
+file and folder fsynced), not in the database, so backups carry ciphertext only. `Handler.coach()`
 resolves the Coach provider on each request: the environment (`Handler.Coach`,
 `AIEnvManaged`) wins, otherwise `Service.AIEffective()` decrypts the saved key.
 Save and remove go through `POST /settings/ai` with the password re-entered,
 the same-origin guard, a 16 KB body cap and the sign-in throttle. Details and
 the restore steps are in `docs/HEALTH_COACH.md`.
+
+## Credential store (GYST-201 K1)
+
+Tokens GYST stores for integrations (OAuth refresh tokens, later the AI
+key) live in `integration_credentials`, with one
+`integration_gates` row per integration (state `on` or `revoked`, an epoch that
+only goes up by one). Rows are never deleted. Server tokens that stay in the
+environment (Hevy, GitHub, Jira, Slack, push, OAuth client secrets) have no kind and can't be rows.
+
+- **One key file per credential:** `data/credentials/<integration>.<key_id>.key`,
+  32 random bytes, 0600, `O_EXCL`, the file and then the folder fsynced before
+  the row commits. The folder is 0700, ours, not a link. The key is never in
+  the database, a backup, the image, the environment or the repo, so a backup
+  holds ciphertext without a key. Missing, short, loose, linked or wrong key, a
+  changed blob or row, a loose folder: fail closed ("Connect again"); a key is
+  never made for a row that exists.
+- **Sealing:** AES-256-GCM (`internal/sealbox`, stdlib only), random 12-byte
+  nonce per seal, associated data = length-prefixed `gyst:credential:v1`, uid,
+  integration, kind, account, scope profile, key id, then the generation. A
+  `sealbox.Secret` prints `[redacted]` through fmt, JSON, slog and errors;
+  only four production files may call `Reveal` (`TestOnlyTheStoreRevealsASecret`,
+  `internal/guard/secret_guard_test.go`): `sealbox/sealbox.go`,
+  `services/credentials.go` (seal and rotate), `services/scoped_transport.go`
+  (attaches the token to an allowed request) and `services/ai_key_move.go`
+  (`aiKeyText`, the saved AI key handed to the provider client).
+- **Revoke is final** because deleting the key file is final: the gate
+  statement clears every ciphertext of the integration in SQL (trigger), and
+  every key file named for that integration is then deleted by name
+  (`RemoveKeyFilesOf`). A later restore of an older database brings back
+  ciphertext with no key. Not covered: a copy of the whole data folder taken
+  earlier, and disk remnants. Only the provider's own revoke ends those.
+- **Refresh** commits generation +1 under the same key before the new access
+  token is used; zero rows updated (a revoke or another writer won) drops it.
+  **Rotation** re-seals under a new key file, then deletes the old one; run it
+  with the server stopped.
+- **Built after K1:** the gate, markers, scoped transport and revoke service
+  (K2, next section), the Settings page (K3), the job engine's gate (K4) and the
+  AI key move (K5). The AI key's own file (`ai_settings.key`) shares the file
+  rules of `internal/sealbox`.
+
+### The gate, the markers and the scoped transport (GYST-201 K2)
+
+An integration may make a request only while ALL hold, read fresh each time
+(`Integrations.Allowed`): its `integration_gates` row says `on`; its marker file
+`data/credentials/<integration>.revoked` does not exist (a restored older
+database can say `on` again, a file outside the database can't be restored by a
+backup); no in-process latch is set; and, while it holds stored credentials, the
+key folder is trusted. Any read error refuses (fail closed). `Revoked` is the
+narrower question: true only for a real revoke (latch, marker or a `revoked`
+row), and a failed read is an error, never a verdict.
+
+`Revoke` order: latch and cancel the tracked requests, write and fsync the
+marker, ONE transaction (gate row, credential rows, audit row), then delete the
+key files. A step that fails leaves access off and the revoke pending;
+`RetryPending` (every 5 s, and at start) finishes it. The provider is never told
+(provider revoke stays off until a provider's page and a test show it ends no
+other grant). Turning on again commits the gate change first, removes the marker
+after, clears the latch last, and re-opens nothing that was ended.
+
+The scoped transport (`ScopedTransport`) is the client that attaches a stored
+token to a request for the integrations on it (Hevy today). The one other place
+a stored token leaves its `Secret` type is the AI key: `aiKeyText` hands the
+saved key (kind `ai_key` only) to the AI provider client through `AIEffective`,
+after the gate was asked. The scoped transport matches the request against a fixed list of operations (method,
+host, path template, query keys, header) per integration, tracks the request
+BEFORE it reads the gate (so a revoke between the two cancels it), follows no
+redirect, and fails when its integration is empty or not in the registry. No
+profile may name a send scope or an app password.
+
+### Jobs of a switched-off integration (GYST-201 K4)
+
+A job kind may name one integration (`JobKind.Integration`; a code map, so the
+jobs table has no new column). The engine accepts such a kind only when it has
+the gate (`SetIntegrations`) and the name is in the registry. The gate is read at
+five places: the claim (a closed kind is not claimed), the start of `Process`,
+before each send, at every lease renewal (a closed gate cancels the work and
+stops renewing), and in `Permit.Use` (`ErrTooLate`). Reconciliation of effects in
+doubt asks a provider only while the adapter's integration is on, and does not
+count the check meanwhile.
+
+The jobs end in a SECOND transaction, never inside the revoke (`EndJobsOfKinds`,
+run by `Revoke` after the gate commit, again by `RetryPending`, and before every
+claim for any integration that is really revoked, which also covers a revoke made
+by another process or a restored database). It sets ready, retry-waiting and
+idle running jobs to `held` (code `gate_closed`), their planned effects to
+`not_sent` `held` (the effect table's SQL allows only expired, cancelled or held
+there), and a running job whose effect is already unknown to `unknown`. A running
+job with an effect `sending` is left alone: it loses renewal, its lease ends
+within one lease (30 s), and recovery makes the effect `unknown`; it is never
+sent again. A gate read that FAILS refuses the claim but ends nothing: only
+`Revoked` true ends jobs, so a disk hiccup can't throw away a live integration's
+work. Held jobs stay held after Turn on again.
+
+### The AI key in the store, and the credentials command (GYST-201 K5)
+
+The saved AI key is one `ai_key` row per provider (the integration is the
+provider name, the account is empty). `ai_settings` keeps only the provider and
+the two model names. At start `Service.MoveAIKey` moves a key saved by an older
+binary: open the old ciphertext in memory, write and fsync the new key file,
+then in ONE transaction insert the new row and NULL the old columns, then delete
+`ai_settings.key`. A crash before the transaction leaves the old copy working;
+after it, the new row works and the next start deletes the old file. A revoke
+marker or a revoked gate wins: nothing is copied and the old columns are
+cleared. A key that can't be opened (file missing or damaged) is left alone and
+Settings says it can't be read. An older binary after the move shows AI off and
+asks for the key again.
+
+Reading the key: the Settings page asks only whether a row exists and its saved
+date (`hasStoredAIKey`, `aiKeyOpen`, which asks the gate first and refuses a
+switched-off provider). The key text leaves the `Secret` type in one place,
+`aiKeyText` in `ai_key_move.go`, on its way to the provider client through
+`AIEffective`.
+
+Remove deletes the row and its key file but does not touch the gate; Revoke is
+the final step. `lifeops credentials list` shows gate state, marker and the
+count of stored credentials (no secret, read-only). `lifeops credentials rotate
+<integration>` re-seals each active credential under a new key file; it takes an
+exclusive lock that the running server holds shared, so it refuses while the
+server runs, and it refuses a revoked integration.
