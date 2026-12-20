@@ -50,6 +50,11 @@ type Integrations struct {
 	Now   func() time.Time
 	// Audit builds the audit row written inside the revoke transaction.
 	Actor repository.AuditEvent
+	// EndJobs ends the open jobs that depend on an integration (GYST-201 K4).
+	// It is the job engine's EndJobsOfIntegration, set by SetEndJobs once the engine exists. It runs AFTER
+	// the gate commit, in its own transaction, and a failure leaves the revoke
+	// pending so RetryPending runs it again (plan review C4).
+	endJobs func(ctx context.Context, integration string) error
 
 	mu      sync.Mutex
 	known   map[string]bool
@@ -238,6 +243,14 @@ func (m *Integrations) finishRevoke(ctx context.Context, integration string, res
 	}
 	res.KeysRemoved = true
 	m.mu.Lock()
+	endJobs := m.endJobs
+	m.mu.Unlock()
+	if endJobs != nil {
+		if err := endJobs(context.WithoutCancel(ctx), integration); err != nil {
+			return res, ErrRevokeUnfinished
+		}
+	}
+	m.mu.Lock()
 	delete(m.pending, integration)
 	m.mu.Unlock()
 	return res, nil
@@ -334,6 +347,29 @@ func (m *Integrations) TurnOnAs(ctx context.Context, integration string, actor r
 	delete(m.latched, integration)
 	m.mu.Unlock()
 	return nil
+}
+
+// SetEndJobs wires the job engine's end of jobs into the revoke. Safe while
+// requests run (the engine is built later than the gate).
+func (m *Integrations) SetEndJobs(f func(ctx context.Context, integration string) error) {
+	m.mu.Lock()
+	m.endJobs = f
+	m.mu.Unlock()
+}
+
+// RunRetry calls RetryPending every 5 s until ctx ends, so a revoke whose
+// marker, key removal or job end failed finishes without a restart.
+func (m *Integrations) RunRetry(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.RetryPending(ctx)
+		}
+	}
 }
 
 // Names lists the registered integrations, sorted.

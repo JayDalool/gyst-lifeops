@@ -79,6 +79,20 @@ type JobKind struct {
 	// N13): a write to a provider and anything an approval gates are not built here.
 	ProviderWrite bool
 	Approval      bool
+
+	// Integration names the one integration this kind calls (GYST-201 K4), or
+	// "". A kind of a switched-off integration is not claimed, loses lease
+	// renewal and its permit, and its open jobs are ended 'held' (see
+	// EndJobsOfIntegration). The kind-to-integration link lives here, in code,
+	// so the jobs table needs no new column.
+	Integration string
+}
+
+// IntegrationGate is the part of *Integrations the engine needs: the same
+// fresh read (database gate, marker file, latch) that every request makes.
+type IntegrationGate interface {
+	Allowed(ctx context.Context, integration string) error
+	Names() []string
 }
 
 var kindName = regexp.MustCompile(`^[a-z0-9_.]{1,48}$`)
@@ -91,6 +105,7 @@ type JobEngine struct {
 	lease   time.Duration
 	renew   time.Duration
 	allowAI bool
+	integ   IntegrationGate
 
 	mu       sync.Mutex
 	kinds    map[string]JobKind
@@ -110,6 +125,14 @@ func NewJobEngine(repo *repository.Repository, mark *Mark, now func() time.Time,
 // AllowAIKinds lets AI adapter kinds register. Production leaves it off until
 // GYST-199 A2 is live (tech review GATE J2-2).
 func (e *JobEngine) AllowAIKinds() { e.allowAI = true }
+
+// SetIntegrations gives the engine the integration gate. A kind that names an
+// integration can only be registered after this call (K4).
+func (e *JobEngine) SetIntegrations(g IntegrationGate) {
+	e.mu.Lock()
+	e.integ = g
+	e.mu.Unlock()
+}
 
 // Register refuses kinds the engine must not run (startup fails on the error).
 func (e *JobEngine) Register(k JobKind) error {
@@ -148,6 +171,20 @@ func (e *JobEngine) Register(k JobKind) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if k.Integration != "" {
+		// A kind that names an integration is only safe with the gate behind it,
+		// and only for an integration the gate knows (a typo would never close).
+		if e.integ == nil {
+			return fmt.Errorf("job kind %q: names an integration but the engine has no integration gate", k.Name)
+		}
+		known := false
+		for _, n := range e.integ.Names() {
+			known = known || n == k.Integration
+		}
+		if !known {
+			return fmt.Errorf("job kind %q: unknown integration %q", k.Name, k.Integration)
+		}
+	}
 	if _, dup := e.kinds[k.Name]; dup {
 		return fmt.Errorf("job kind %q registered twice", k.Name)
 	}
@@ -199,7 +236,81 @@ func (e *JobEngine) ClaimableKinds(lane string) []string {
 	return out
 }
 
+// claimableNow is ClaimableKinds minus the kinds of an integration that is
+// switched off (gate check 1 of 4: the claim).
+func (e *JobEngine) claimableNow(ctx context.Context, lane string) []string {
+	var out []string
+	for _, n := range e.ClaimableKinds(lane) {
+		e.mu.Lock()
+		k := e.kinds[n]
+		e.mu.Unlock()
+		if e.integrationOpen(ctx, k) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func token() string { return newMarkID() }
+
+// integrationOpen is the gate read of a kind: true for a kind with no
+// integration. Any refusal or read error is closed.
+func (e *JobEngine) integrationOpen(ctx context.Context, k JobKind) bool {
+	if k.Integration == "" {
+		return true
+	}
+	e.mu.Lock()
+	g := e.integ
+	e.mu.Unlock()
+	return g != nil && g.Allowed(ctx, k.Integration) == nil
+}
+
+// kindsOf lists the registered kinds of an integration.
+func (e *JobEngine) kindsOf(integration string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for n, k := range e.kinds {
+		if k.Integration == integration {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// EndJobsOfIntegration ends the open jobs of every kind of the integration
+// (GYST-201 K4): ready ones 'held', planned effects not_sent 'held', running
+// ones without a call in flight 'held'. It is the second, retried transaction
+// of a revoke (never part of the gate commit) and is idempotent.
+func (e *JobEngine) EndJobsOfIntegration(ctx context.Context, integration string) error {
+	_, err := e.repo.EndJobsOfKinds(ctx, e.kindsOf(integration), e.now())
+	return err
+}
+
+// endClosedIntegrations is the same end, for every integration whose gate is
+// closed right now. It runs before each claim, so a job enqueued after the
+// revoke (the next six-hour slot), a revoke made by another process and a
+// restored database are all caught. One read per tick when nothing is open.
+func (e *JobEngine) endClosedIntegrations(ctx context.Context) {
+	e.mu.Lock()
+	byInteg := map[string][]string{}
+	for n, k := range e.kinds {
+		if k.Integration != "" {
+			byInteg[k.Integration] = append(byInteg[k.Integration], n)
+		}
+	}
+	e.mu.Unlock()
+	for integ, kinds := range byInteg {
+		if e.integrationOpen(ctx, JobKind{Integration: integ}) {
+			continue
+		}
+		if n, err := e.repo.OpenJobsOfKinds(ctx, kinds); err != nil || n == 0 {
+			continue
+		}
+		_, _ = e.repo.EndJobsOfKinds(ctx, kinds, e.now())
+	}
+}
 
 // ClaimAndRun claims one job of lane and processes it. ran is false when
 // nothing was due. An error is a store failure; a job's own failure is
@@ -207,7 +318,8 @@ func token() string { return newMarkID() }
 func (e *JobEngine) ClaimAndRun(ctx context.Context, lane string) (ran bool, err error) {
 	e.point("before_claim")
 	tok := token()
-	j, err := e.repo.ClaimJob(ctx, e.now(), lane, e.ClaimableKinds(lane), e.lease, tok)
+	e.endClosedIntegrations(ctx)
+	j, err := e.repo.ClaimJob(ctx, e.now(), lane, e.claimableNow(ctx, lane), e.lease, tok)
 	if err != nil || j == nil {
 		return false, err
 	}
@@ -243,7 +355,7 @@ func (e *JobEngine) Process(ctx context.Context, j *repository.Job) {
 				slog.Error("job renewal panicked", "event", "jobs.renew_panic", "type", typ, "at", at)
 			}
 		}()
-		e.renewLoop(runCtx, j, stopRenew, lost, cancel)
+		e.renewLoop(runCtx, j, kind, stopRenew, lost, cancel)
 	}()
 	defer func() { close(stopRenew); wg.Wait() }()
 
@@ -253,6 +365,13 @@ func (e *JobEngine) Process(ctx context.Context, j *repository.Job) {
 			e.failTry(ctx, j, "panic")
 		}
 	}()
+	// Gate check 2 of 4: a claim that slipped in before the revoke is ended
+	// before any work. The kind is not run; the job and its planned effects are
+	// held by the second transaction, which this also runs.
+	if !e.integrationOpen(ctx, kind) {
+		e.endClosedIntegrations(ctx)
+		return
+	}
 	e.point("job_started")
 	switch kind.Class {
 	case repository.ClassInternal:
@@ -291,7 +410,7 @@ func (e *JobEngine) failTry(ctx context.Context, j *repository.Job, code string)
 // renewLoop keeps the lease until the work stops or the maximum run time ends
 // (then the lease runs out 30 s later and recovery takes over, N11). A lost
 // claim cancels the work.
-func (e *JobEngine) renewLoop(runCtx context.Context, j *repository.Job, stop <-chan struct{}, lost chan<- struct{}, cancel context.CancelFunc) {
+func (e *JobEngine) renewLoop(runCtx context.Context, j *repository.Job, kind JobKind, stop <-chan struct{}, lost chan<- struct{}, cancel context.CancelFunc) {
 	t := time.NewTicker(e.renew)
 	defer t.Stop()
 	for {
@@ -301,6 +420,13 @@ func (e *JobEngine) renewLoop(runCtx context.Context, j *repository.Job, stop <-
 		case <-runCtx.Done():
 			return
 		case <-t.C:
+			// Gate check 3 of 4: a switched-off integration loses its lease
+			// renewal and its work is cancelled, so the job leaves 'running' within
+			// one lease (30 s) and recovery turns a send in doubt into 'unknown'.
+			if !e.integrationOpen(runCtx, kind) {
+				cancel()
+				return
+			}
 			ok, err := e.repo.RenewJob(context.WithoutCancel(runCtx), j.ID, j.ClaimToken, e.now(), e.lease)
 			if err == nil && !ok {
 				close(lost)
@@ -324,6 +450,12 @@ func (e *JobEngine) runEffects(ctx, runCtx context.Context, j *repository.Job, k
 		if runCtx.Err() != nil {
 			break // maximum run time or lost claim: the rest is for recovery
 		}
+		if !e.integrationOpen(ctx, kind) {
+			// Switched off between effects: nothing more is committed as 'sending'.
+			// The planned rest is held by the second transaction of the revoke.
+			e.endClosedIntegrations(ctx)
+			return
+		}
 		eff, err := e.repo.BeginSend(ctx, j.ID, j.ClaimToken, e.now())
 		if errors.Is(err, repository.ErrNoPlannedEffect) {
 			break
@@ -343,6 +475,10 @@ func (e *JobEngine) runEffects(ctx, runCtx context.Context, j *repository.Job, k
 		}
 		e.point("after_mark_file")
 		permit := jobpermit.Mint(func() error {
+			// Gate check 4 of 4: the last read before the provider call.
+			if !e.integrationOpen(context.WithoutCancel(ctx), kind) {
+				return jobpermit.ErrTooLate
+			}
 			ok, err := e.repo.PermitStillValid(context.WithoutCancel(ctx), j.ID, j.ClaimToken, e.now())
 			if err != nil || !ok {
 				return jobpermit.ErrTooLate

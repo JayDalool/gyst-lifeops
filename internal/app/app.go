@@ -173,11 +173,14 @@ func New(cfg Config) (*App, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger}
+	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger, gate: gate}
 	spawn := func(name string, run func(context.Context)) {
 		startLoop(pushContext, &background, logger, name, run)
 	}
 	spawn("push", service.RunPushScheduler)
+	// An unfinished revoke (marker, key files or the end of its jobs) is tried
+	// again every 5 s (GYST-201 K2, K4).
+	spawn("integrations", gate.RunRetry)
 	// Synchronous, before the loop: it cannot race Close.
 	service.SweepSessionsAtStart()
 	spawn("sessions", service.RunSessionSweeper)
