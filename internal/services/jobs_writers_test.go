@@ -108,11 +108,17 @@ func TestJobsPlainWritersAmongBusyLanes(t *testing.T) {
 			return repo.CreateSession(fmt.Sprintf("hash-%d", i), time.Now().Add(time.Hour), time.Now())
 		},
 	}
+	// 250 writes per writer (1000 in all) is the J2-3 gate and runs in the non-race
+	// job with the 1 s bound; under -race (4.6 s plain, 60 s raced) 50 per writer.
+	per := 250
+	if raceBuild {
+		per = 50
+	}
 	for w := 0; w < 4; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
-			for i := 0; i < 250; i++ {
+			for i := 0; i < per; i++ {
 				s := time.Now()
 				rec(s, kinds[w](w*1000+i))
 				time.Sleep(time.Duration(4+i%5) * time.Millisecond)
@@ -125,9 +131,9 @@ func TestJobsPlainWritersAmongBusyLanes(t *testing.T) {
 	lanes.Wait()
 	sort.Slice(waits, func(i, j int) bool { return waits[i] < waits[j] })
 	worst := waits[len(waits)-1]
-	t.Logf("1000 plain writes among busy lanes: writes=%d failed=%d worst=%v p99=%v median=%v | read jobs finished=%d, claims=%d",
-		len(waits), fails, worst, waits[len(waits)*99/100], waits[len(waits)/2], ran.Load(), renewals)
-	if len(waits) != 1000 || fails != 0 {
+	t.Logf("%d plain writes among busy lanes: writes=%d failed=%d worst=%v p99=%v median=%v | read jobs finished=%d, claims=%d",
+		4*per, len(waits), fails, worst, waits[len(waits)*99/100], waits[len(waits)/2], ran.Load(), renewals)
+	if len(waits) != 4*per || fails != 0 {
 		t.Fatalf("writes=%d failed=%d", len(waits), fails)
 	}
 	if ran.Load() == 0 {
