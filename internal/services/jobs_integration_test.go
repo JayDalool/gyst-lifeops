@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/sealbox"
 	"lifeops-tracker/internal/services/jobpermit"
 )
 
@@ -349,5 +351,235 @@ func TestTrainingStepNamesHevy(t *testing.T) {
 // need the registration rule).
 type openGate []string
 
-func (g openGate) Allowed(context.Context, string) error { return nil }
-func (g openGate) Names() []string                       { return g }
+func (g openGate) Allowed(context.Context, string) error         { return nil }
+func (g openGate) Revoked(context.Context, string) (bool, error) { return false, nil }
+func (g openGate) Names() []string                               { return g }
+
+// brokenGate wraps the real gate and fails every read: Allowed refuses (fail
+// closed) and Revoked is a read error, not a verdict.
+type brokenGate struct {
+	*Integrations
+	broken bool
+}
+
+func (g *brokenGate) Allowed(ctx context.Context, n string) error {
+	if g.broken {
+		return ErrIntegrationRevoked
+	}
+	return g.Integrations.Allowed(ctx, n)
+}
+func (g *brokenGate) Revoked(ctx context.Context, n string) (bool, error) {
+	if g.broken {
+		return false, errors.New("read failed")
+	}
+	return g.Integrations.Revoked(ctx, n)
+}
+
+// C4 / rework 1: a gate read that FAILS refuses the claim but ends nothing;
+// the jobs wait and run again once the read works. Only a real revoke ends them.
+func TestFailedGateReadEndsNothingAndRetries(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 30*time.Second, false)
+	bg := &brokenGate{Integrations: x.Gate, broken: true}
+	x.E.SetIntegrations(bg)
+	ran := 0
+	x.kind(t, "probe.a_read", "ia", repository.ClassRead, func(context.Context, *repository.Job) error { ran++; return nil })
+	x.kind(t, "probe.a_fx", "ia", repository.ClassEffect, nil)
+	r := x.job(t, 1, "probe.a_read", repository.ClassRead, 0)
+	f := x.job(t, 2, "probe.a_fx", repository.ClassEffect, 2)
+	for i := 0; i < 3; i++ {
+		if got, err := x.E.ClaimAndRun(ctx, repository.LaneNormal); err != nil || got {
+			t.Fatalf("claimed on a failed gate read: %v %v", got, err)
+		}
+	}
+	for _, id := range []int64{r, f} {
+		if s, _ := x.state(id); s != "ready" {
+			t.Fatalf("job %d is %s after failed reads, want ready (a failed read ends nothing)", id, s)
+		}
+	}
+	if n := x.effects(f, "planned", ""); n != 2 {
+		t.Fatalf("planned effects touched by a failed read: %d planned", n)
+	}
+	bg.broken = false
+	if got, _ := x.E.ClaimAndRun(ctx, repository.LaneNormal); !got || ran != 1 {
+		t.Fatalf("job did not run once the read worked: ran=%d", ran)
+	}
+}
+
+// C4: an unknown-effect job, a retry-waiting job and a held job.
+func TestRevokeWithUnknownRetryWaitingAndHeldJobs(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 30*time.Second, false)
+	x.kind(t, "probe.a_fx", "ia", repository.ClassEffect, nil)
+	x.kind(t, "probe.a_read", "ia", repository.ClassRead, noRun)
+	unk := x.job(t, 1, "probe.a_fx", repository.ClassEffect, 2)
+	wait := x.job(t, 2, "probe.a_read", repository.ClassRead, 0)
+	held := x.job(t, 3, "probe.a_read", repository.ClassRead, 0)
+
+	// unk: running, first effect unknown (a crash), second still planned.
+	tok := token()
+	x.DB.Exec(`UPDATE jobs SET state='running', claim_token=?, lease_until=?, attempts=1 WHERE id=?`, tok, clock.FormatInstant(x.Clk.Now().Add(30*time.Second)), unk)
+	if _, err := x.Repo.BeginSend(ctx, unk, tok, x.Clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.DB.Exec(`UPDATE job_effects SET state='unknown', code='crash', settled_at=? WHERE job_id=? AND state='sending'`, clock.FormatInstant(x.Clk.Now()), unk); err != nil {
+		t.Fatal(err)
+	}
+	// wait: back to ready after a failure, retry due in the future.
+	x.DB.Exec(`UPDATE jobs SET next_at=?, failures=1 WHERE id=?`, clock.FormatInstant(x.Clk.Now().Add(time.Hour)), wait)
+	// held: already ended by an earlier restore.
+	if _, err := x.DB.Exec(`UPDATE jobs SET state='held', code='restored', finished_at=? WHERE id=?`, clock.FormatInstant(x.Clk.Now()), held); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := x.Gate.Revoke(ctx, "ia"); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if s, c := x.state(unk); s != "unknown" || c != "gate_closed" {
+		t.Errorf("unknown-effect job: %s %s, want unknown gate_closed", s, c)
+	}
+	if n := x.effects(unk, "unknown", "crash"); n != 1 {
+		t.Errorf("the effect in doubt changed: %d", n)
+	}
+	if n := x.effects(unk, "not_sent", "held"); n != 1 {
+		t.Errorf("planned sibling of the unknown effect: %d held, want 1", n)
+	}
+	if s, c := x.state(wait); s != "held" || c != "gate_closed" {
+		t.Errorf("retry-waiting job: %s %s, want held gate_closed", s, c)
+	}
+	if s, c := x.state(held); s != "held" || c != "restored" {
+		t.Errorf("already-held job changed: %s %s, want held restored", s, c)
+	}
+}
+
+// C4: a request that ignores cancel. Its work never returns, so only the lost
+// renewal ends the job: out of 'running' by t+60 s on the fake clock.
+func TestRequestThatIgnoresCancelLeavesRunningWithin60s(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 30*time.Second, false)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	x.kind(t, "probe.a_read", "ia", repository.ClassRead, func(context.Context, *repository.Job) error {
+		close(started)
+		<-release // ignores ctx on purpose
+		return nil
+	})
+	x.kind(t, "probe.free", "", repository.ClassRead, noRun)
+	id := x.job(t, 1, "probe.a_read", repository.ClassRead, 0)
+	go x.E.ClaimAndRun(ctx, repository.LaneNormal)
+	<-started
+	t0 := x.Clk.Now()
+	// The end of jobs fails here, so only the engine's own tick can end the job.
+	x.Gate.SetEndJobs(func(context.Context, string) error { return errors.New("down") })
+	if _, err := x.Gate.Revoke(ctx, "ia"); !errors.Is(err, ErrRevokeUnfinished) {
+		t.Fatalf("revoke: %v", err)
+	}
+	for _, step := range []time.Duration{10, 20, 30, 40, 50, 60} {
+		x.Clk.Set(t0.Add(step * time.Second))
+		x.E.ClaimAndRun(ctx, repository.LaneNormal)
+		if s, _ := x.state(id); s != "running" {
+			return // out of running, within 60 s
+		}
+	}
+	s, _ := x.state(id)
+	t.Fatalf("job still %s at t+60 s", s)
+}
+
+// C4: the second process. This engine has no latch; the revoke is only in the
+// database row (and the marker). Permit.Use must still refuse.
+func TestSecondProcessPermitRefuses(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 30*time.Second, true)
+	ad := &holdAdapter{reached: make(chan struct{}), go_: make(chan struct{})}
+	x.E.RegisterAdapter(ad)
+	x.kind(t, "probe.a_fx", "ia", repository.ClassEffect, nil)
+	x.job(t, 1, "probe.a_fx", repository.ClassEffect, 1)
+	fin := make(chan struct{})
+	go func() { x.E.ClaimAndRun(ctx, repository.LaneNormal); close(fin) }()
+	<-ad.reached
+	// Another process revokes: only the gate row changes here.
+	if _, err := x.Repo.SetGateState(ctx, "ia", "revoked", clock.FormatInstant(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	close(ad.go_)
+	<-fin
+	if !errors.Is(ad.useErr, jobpermit.ErrTooLate) || ad.calls != 0 {
+		t.Fatalf("permit in a second process: err %v, provider calls %d", ad.useErr, ad.calls)
+	}
+}
+
+// C4: a transport without an integration fails, at build and at request time.
+func TestTransportWithoutIntegrationFails(t *testing.T) {
+	x := newIntegEnv(t, time.Second, false)
+	p := Profile{Integration: "", Ops: HevyProfile().Ops}
+	tok := func(context.Context) (sealbox.Secret, error) {
+		return sealbox.NewSecret([]byte("fictional-token-0001")), nil
+	}
+	if _, err := NewScopedClient(x.Gate, p, tok, nil); err == nil {
+		t.Fatal("a client was built with no integration")
+	}
+	tr := &ScopedTransport{Gate: x.Gate, Profile: p, Token: tok, Next: roundTripFail{}}
+	req, _ := http.NewRequest(http.MethodGet, "https://api.hevyapp.com/v1/workouts", nil)
+	if _, err := tr.RoundTrip(req); err == nil {
+		t.Fatal("a request went out with no integration")
+	}
+}
+
+type roundTripFail struct{}
+
+func (roundTripFail) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("must not be reached")
+}
+
+// Rework 4: reconciliation asks the provider only while the integration is on.
+type queryAdapter struct {
+	integ string
+	asked int
+}
+
+func (a *queryAdapter) Name() string        { return "fake" }
+func (a *queryAdapter) Integration() string { return a.integ }
+func (a *queryAdapter) CanQuery() bool      { return true }
+func (a *queryAdapter) Send(context.Context, *jobpermit.Permit, repository.Effect) SendResult {
+	return UnknownResult("x")
+}
+func (a *queryAdapter) Query(context.Context, repository.Effect) (QueryAnswer, error) {
+	a.asked++
+	return QueryAbsent, nil
+}
+
+func TestReconcileUnknownAsksOnlyWhileOn(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 30*time.Second, false)
+	ad := &queryAdapter{integ: "ia"}
+	x.E.RegisterAdapter(ad)
+	x.kind(t, "probe.a_fx", "ia", repository.ClassEffect, nil)
+	id := x.job(t, 1, "probe.a_fx", repository.ClassEffect, 1)
+	tok := token()
+	x.DB.Exec(`UPDATE jobs SET state='running', claim_token=?, lease_until=?, attempts=1 WHERE id=?`, tok, clock.FormatInstant(x.Clk.Now().Add(30*time.Second)), id)
+	if _, err := x.Repo.BeginSend(ctx, id, tok, x.Clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	x.DB.Exec(`UPDATE job_effects SET state='unknown', code='crash', settled_at=? WHERE job_id=?`, clock.FormatInstant(x.Clk.Now()), id)
+	x.DB.Exec(`UPDATE jobs SET state='unknown', code='crash', claim_token=NULL, lease_until=NULL, finished_at=? WHERE id=?`, clock.FormatInstant(x.Clk.Now()), id)
+	x.Clk.Add(2 * time.Minute)
+	if _, err := x.Gate.Revoke(ctx, "ia"); err != nil {
+		t.Fatal(err)
+	}
+	if due, _ := x.E.UnknownCheckDue(ctx); due {
+		t.Fatal("a recheck is due for a switched-off integration")
+	}
+	if n, err := x.E.ReconcileUnknown(ctx); err != nil || n != 0 || ad.asked != 0 {
+		t.Fatalf("switched off: answered %d, provider asked %d, err %v", n, ad.asked, err)
+	}
+	if c := n1(x.DB, `SELECT checks FROM job_effects WHERE job_id = ?`, id); c != 0 {
+		t.Fatalf("a check was counted while off: %d", c)
+	}
+	if err := x.Gate.TurnOn(ctx, "ia"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := x.E.ReconcileUnknown(ctx); n != 1 || ad.asked != 1 {
+		t.Fatalf("turned on again: answered %d, asked %d", n, ad.asked)
+	}
+}

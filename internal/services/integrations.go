@@ -136,6 +136,36 @@ func (m *Integrations) Allowed(ctx context.Context, integration string) error {
 	return nil
 }
 
+// Revoked says whether the integration is REALLY switched off: its latch is
+// set, its marker exists, or its gate row says "revoked". A read error is
+// neither: it returns (false, err), because Allowed refuses on a failed read
+// (fail closed) but a failed read must never END anything (GYST-201 K4: only a
+// real revoke ends the jobs; a read that fails is tried again).
+func (m *Integrations) Revoked(ctx context.Context, integration string) (bool, error) {
+	if !m.known[integration] {
+		return false, ErrIntegrationUnknown
+	}
+	m.mu.Lock()
+	latched := m.latched[integration]
+	m.mu.Unlock()
+	if latched {
+		return true, nil
+	}
+	if _, err := os.Lstat(m.markerPath(integration)); err == nil {
+		return true, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	g, err := m.Repo.GetGate(ctx, integration)
+	if err != nil {
+		return false, err
+	}
+	if g == nil {
+		return false, nil // no gate row yet: not revoked, and Allowed refuses meanwhile
+	}
+	return g.State == "revoked", nil
+}
+
 // Track registers a running request FIRST and then reads the gate, so a
 // revoke that lands between the two cancels it (plan: track, then read).
 // release must be called when the response body is closed (C8).

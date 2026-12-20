@@ -92,6 +92,8 @@ type JobKind struct {
 // fresh read (database gate, marker file, latch) that every request makes.
 type IntegrationGate interface {
 	Allowed(ctx context.Context, integration string) error
+	// Revoked is true only for a real revoke; a failed read is (false, err).
+	Revoked(ctx context.Context, integration string) (bool, error)
 	Names() []string
 }
 
@@ -303,6 +305,15 @@ func (e *JobEngine) endClosedIntegrations(ctx context.Context) {
 	e.mu.Unlock()
 	for integ, kinds := range byInteg {
 		if e.integrationOpen(ctx, JobKind{Integration: integ}) {
+			continue
+		}
+		// Closed is not the same as revoked: a gate read that failed refuses the
+		// claim (fail closed) but ends nothing. Only a real revoke ends jobs; a
+		// failed read is asked again on the next tick.
+		e.mu.Lock()
+		g := e.integ
+		e.mu.Unlock()
+		if revoked, err := g.Revoked(ctx, integ); err != nil || !revoked {
 			continue
 		}
 		if n, err := e.repo.OpenJobsOfKinds(ctx, kinds); err != nil || n == 0 {
@@ -543,6 +554,18 @@ func (e *JobEngine) settle(ctx context.Context, j *repository.Job, eff *reposito
 	}
 }
 
+// adapterOpen is the gate check of reconciliation (GYST-201 K4). A query
+// goes to the provider too, so an adapter that names its integration (an
+// optional Integration() string) is asked only while that integration is on.
+// An adapter that names none is not gated.
+func (e *JobEngine) adapterOpen(ctx context.Context, a JobAdapter) bool {
+	n, ok := a.(interface{ Integration() string })
+	if !ok || n.Integration() == "" {
+		return true
+	}
+	return e.integrationOpen(ctx, JobKind{Integration: n.Integration()})
+}
+
 // ---- reconciliation of unknown effects (c4) ----
 
 // unknownCheckDue is the query schedule: at 1, 5 and 30 minutes after the
@@ -570,6 +593,9 @@ func (e *JobEngine) UnknownCheckDue(ctx context.Context) (bool, error) {
 		// minute for ever (GYST-200 security LOW): it is only listed.
 		if q, ok := a.(interface{ CanQuery() bool }); ok && !q.CanQuery() {
 			continue
+		}
+		if !e.adapterOpen(ctx, a) {
+			continue // switched off: no recheck job is made for it either
 		}
 		if unknownCheckDue(eff.Checks, e.now().Sub(eff.SendingAt)) {
 			return true, nil
@@ -601,6 +627,11 @@ func (e *JobEngine) ReconcileUnknown(ctx context.Context) (int, error) {
 		}
 		if q, ok := a.(interface{ CanQuery() bool }); ok && !q.CanQuery() {
 			continue // an adapter that cannot ask is only listed
+		}
+		if !e.adapterOpen(ctx, a) {
+			// Switched off (or the gate can't be read): the provider is not asked,
+			// and the check is not counted, so it is asked again once it is on.
+			continue
 		}
 		// Take the check first: a second caller at the same moment (the
 		// six-hour step and a recheck job) gets claimed == false and does not
