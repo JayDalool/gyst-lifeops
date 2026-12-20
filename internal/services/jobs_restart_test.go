@@ -2,12 +2,15 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"lifeops-tracker/internal/clock"
+	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/repository"
 )
 
@@ -143,14 +146,35 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A second handle reads the proof: env.DB has 4 pooled connections that blocked
+	// writers can all hold.
+	side, err := db.Open(env.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { side.Close() })
 	var once atomic.Bool
 	released := make(chan struct{})
+	var heldID int64
+	var heldToken, proof string
 	env.Repo.SetJobsHook(func(p string) {
 		if p == "after_sending_commit" && once.CompareAndSwap(false, true) {
+			// the job whose effect was just committed 'sending', and its claim
+			side.QueryRow(`SELECT j.id, j.claim_token FROM job_effects e JOIN jobs j ON j.id = e.job_id
+ WHERE e.state = 'sending' AND j.state = 'running' ORDER BY e.id LIMIT 1`).Scan(&heldID, &heldToken)
 			if _, err := holder.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
 				t.Error(err)
 			}
 			time.AfterFunc(7*time.Second, func() {
+				// Just before the lock goes: the lease has run out while the owner still
+				// holds the job (no renewal or claim could write), which is what the
+				// test needs. Whether a claimer or the owner's renewal wins after the
+				// release is both valid and checked by the assertions below.
+				var state, token, lease string
+				side.QueryRow(`SELECT state, coalesce(claim_token, ''), coalesce(lease_until, '') FROM jobs WHERE id = ?`, heldID).Scan(&state, &token, &lease)
+				if heldID == 0 || state != "running" || token != heldToken || lease >= clock.FormatInstant(clk()) {
+					proof = fmt.Sprintf("job %d state=%q same claim=%v lease_until=%q now=%q", heldID, state, token == heldToken, lease, clock.FormatInstant(clk()))
+				}
 				holder.ExecContext(context.Background(), `ROLLBACK`)
 				holder.Close()
 				close(released)
@@ -177,6 +201,9 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the lock was never released")
 	}
+	if proof != "" {
+		t.Fatalf("VACUOUS: the lease did not run out while the owner still held the job: %s", proof)
+	}
 	end := time.Now().Add(40 * time.Second)
 	for time.Now().Before(end) && n1(env.DB, `SELECT count(*) FROM jobs WHERE state IN ('ready','running')`) > 0 {
 		skew.Add(int64(3 * time.Minute)) // retries wait 1, 5, 30 min: every pass makes the next due
@@ -195,23 +222,11 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	if twice := n1(env.DB, `SELECT count(*) FROM (SELECT job_id FROM probe_runs GROUP BY job_id HAVING count(*)>1)`); twice != 0 {
 		t.Fatalf("%d DB-only jobs ran twice", twice)
 	}
-	// Not vacuous: the busy lock must have cost at least one lease, or renewals
-	// never failed and the test proved nothing.
-	if n1(env.DB, `SELECT coalesce(sum(attempts),0) FROM jobs`) <= n1(env.DB, `SELECT count(*) FROM jobs`) &&
-		n1(env.DB, `SELECT count(*) FROM job_effects WHERE state='unknown'`) == 0 {
-		rows, _ := env.DB.Query(`SELECT id, kind, state, attempts, failures, coalesce(code,'') FROM jobs ORDER BY id`)
-		for rows.Next() {
-			var id, at, fa int
-			var k, st, c string
-			rows.Scan(&id, &k, &st, &at, &fa, &c)
-			t.Logf("job %d %s %s attempts=%d failures=%d code=%s", id, k, st, at, fa, c)
-		}
-		rows.Close()
-		t.Fatal("VACUOUS: the busy lock cost no lease and no send")
-	}
 	// A send the lock cut off is unknown (it may have gone out), never "not sent":
-	// not_sent would let a later run send it again.
-	if n := n1(env.DB, `SELECT count(*) FROM job_effects WHERE state IN ('not_sent','planned')`); n != 0 {
+	// not_sent would let a later run send it again. A job that ran past its own 1 h
+	// expires_at (the skew loop moves 3 minutes a pass) ends "not_sent, expired":
+	// that is the expiry rule, not a lost lease, so it is left out.
+	if n := n1(env.DB, `SELECT count(*) FROM job_effects WHERE state IN ('not_sent','planned') AND coalesce(code, '') <> 'expired'`); n != 0 {
 		t.Fatalf("%d effects were recovered as not sent or still planned after a lost lease", n)
 	}
 	jobsReport(t, env.DB, p, "busy lock")
