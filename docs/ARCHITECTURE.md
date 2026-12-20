@@ -796,7 +796,11 @@ environment (Hevy, GitHub, Jira, Slack, push, OAuth client secrets) have no kind
   nonce per seal, associated data = length-prefixed `gyst:credential:v1`, uid,
   integration, kind, account, scope profile, key id, then the generation. A
   `sealbox.Secret` prints `[redacted]` through fmt, JSON, slog and errors;
-  only `sealbox` and `services/credentials.go` may call `Reveal` (a guard test).
+  only four production files may call `Reveal` (`TestOnlyTheStoreRevealsASecret`,
+  `internal/guard/secret_guard_test.go`): `sealbox/sealbox.go`,
+  `services/credentials.go` (seal and rotate), `services/scoped_transport.go`
+  (attaches the token to an allowed request) and `services/ai_key_move.go`
+  (`aiKeyText`, the saved AI key handed to the provider client).
 - **Revoke is final** because deleting the key file is final: the gate
   statement clears every ciphertext of the integration in SQL (trigger), and
   every key file named for that integration is then deleted by name
@@ -875,6 +879,12 @@ marker or a revoked gate wins: nothing is copied and the old columns are
 cleared. A key that can't be opened (file missing or damaged) is left alone and
 Settings says it can't be read. An older binary after the move shows AI off and
 asks for the key again.
+
+Reading the key: the Settings page asks only whether a row exists and its saved
+date (`hasStoredAIKey`, `aiKeyOpen`, which asks the gate first and refuses a
+switched-off provider). The key text leaves the `Secret` type in one place,
+`aiKeyText` in `ai_key_move.go`, on its way to the provider client through
+`AIEffective`.
 
 Remove deletes the row and its key file but does not touch the gate; Revoke is
 the final step. `lifeops credentials list` shows gate state, marker and the
