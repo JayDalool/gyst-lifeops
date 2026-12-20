@@ -156,6 +156,15 @@ func TestEveryGoStatementIsGuarded(t *testing.T) {
 	allowed := map[string]bool{
 		"internal/app/background.go startLoop":                 true,
 		"internal/secretary/fresh.go (*Freshener).EnsureFresh": true,
+		// GYST-200: the lease renewal goroutine recovers and logs type and place only.
+		"internal/services/jobs_engine.go (*JobEngine).Process": true,
+		// GYST-200 J2: each entry names a whole function, so the test cannot tell WHICH go statement in it is
+		// guarded; reviewers check by reading. Every goroutine they start recovers and logs type and place only:
+		// Start -> scheduler, spawn -> worker, Close -> its wait goroutine, runOne -> the job goroutine.
+		"internal/services/jobs_runner.go (*JobRunner).Start":  true,
+		"internal/services/jobs_runner.go (*JobRunner).spawn":  true,
+		"internal/services/jobs_runner.go (*JobRunner).Close":  true,
+		"internal/services/jobs_runner.go (*JobRunner).runOne": true,
 	}
 	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

@@ -305,6 +305,9 @@ func (c *Catalogue) briefCalendar(day Day, asOf func(time.Time) any) (json.RawMe
 	for _, e := range snap.Events {
 		env, _ := Wrap("calendar", e.Title, TitleCap)
 		items = append(items, item{e.Start.In(loc).Format(minuteLayout), e.End.In(loc).Format(minuteLayout), e.Busy, env})
+		// The brief now holds text written by someone else (S11), whether or not a
+		// later cut keeps this title: fail closed.
+		c.MarkTainted()
 	}
 	raw := fitList("calendar", capCalendar, items, func(listed []item, more int) any {
 		if listed == nil {

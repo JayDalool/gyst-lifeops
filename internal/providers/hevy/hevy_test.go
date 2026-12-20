@@ -31,7 +31,7 @@ func TestImportPagesAndNullableSets(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	c := New("test-only-key")
+	c := newKeyed("test-only-key")
 	c.base = server.URL
 	entries, err := c.Fetch(context.Background())
 	if err != nil {
@@ -67,7 +67,7 @@ func TestFailuresDoNotLeakKeyOrFollowRedirect(t *testing.T) {
 				fmt.Fprint(w, "private-key-and-invalid-json")
 			}))
 			defer server.Close()
-			c := New("private-key")
+			c := newKeyed("private-key")
 			c.base = server.URL
 			_, err := c.Fetch(context.Background())
 			if err == nil || strings.Contains(err.Error(), "private-key") {
@@ -95,7 +95,7 @@ func TestTreadmillNotesBecomeInclineAndSpeed(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	c := New("test-only-key")
+	c := newKeyed("test-only-key")
 	c.base = server.URL
 	entries, err := c.Fetch(context.Background())
 	if err != nil {

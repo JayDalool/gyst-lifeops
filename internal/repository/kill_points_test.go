@@ -96,13 +96,7 @@ func TestKillPoints(t *testing.T) {
 	} {
 		t.Run(tc.point, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "kill.db")
-			setup, err := db.Open(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.Migrate(setup, filepath.Join("..", "..", "migrations")); err != nil {
-				t.Fatal(err)
-			}
+			setup := migratedDBAt(t, path)
 			setup.Close()
 
 			cmd := exec.Command(os.Args[0], "-test.run=^TestKillPointChild$")
