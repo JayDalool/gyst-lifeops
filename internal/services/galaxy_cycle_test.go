@@ -8,7 +8,6 @@ import (
 	"sort"
 	"testing"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 )
@@ -17,13 +16,7 @@ import (
 // parent cycle that the repository now refuses to write.
 func serviceWithDB(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("migrate db: %v", err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
 	return New(repository.New(database)), database
 }
