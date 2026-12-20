@@ -835,8 +835,11 @@ key files. A step that fails leaves access off and the revoke pending;
 other grant). Turning on again commits the gate change first, removes the marker
 after, clears the latch last, and re-opens nothing that was ended.
 
-The scoped transport (`ScopedTransport`) is the only client that attaches a
-stored token. It matches the request against a fixed list of operations (method,
+The scoped transport (`ScopedTransport`) is the client that attaches a stored
+token to a request for the integrations on it (Hevy today). The one other place
+a stored token leaves its `Secret` type is the AI key: `aiKeyText` hands the
+saved key (kind `ai_key` only) to the AI provider client through `AIEffective`,
+after the gate was asked. The scoped transport matches the request against a fixed list of operations (method,
 host, path template, query keys, header) per integration, tracks the request
 BEFORE it reads the gate (so a revoke between the two cancels it), follows no
 redirect, and fails when its integration is empty or not in the registry. No
