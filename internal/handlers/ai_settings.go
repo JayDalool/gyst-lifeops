@@ -152,7 +152,7 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 		serverError(w, err)
 		return
 	}
-	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Backup: h.backupView()})
+	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Backup: h.backupView(), Jobs: h.jobsRowFor(r.Context())})
 }
 
 // aiAudit writes one settings.ai_key.* row. It has no detail, and a failure
