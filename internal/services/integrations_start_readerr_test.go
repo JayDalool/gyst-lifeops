@@ -127,11 +127,11 @@ func TestStartWithARealMarkerStillRevokes(t *testing.T) {
 	}
 }
 
-// aiKeyText opens the ai_key row of the provider itself: a stored OAuth token
-// under the same integration name is never returned, and an ai_key row is.
+// aiKeyText opens the ai_key row of the provider itself, gate first: a stored
+// OAuth token is never returned, an ai_key row is, a revoked provider gives none.
 func TestAIKeyTextNeverRevealsAnotherCredential(t *testing.T) {
 	ctx := context.Background()
-	e, gate := newGateEnv(t, "ia", "ib")
+	e, gate := newGateEnv(t, "ia", "anthropic")
 	svc := &Service{Gate: gate}
 	acct, _ := NewAccountRef()
 	if err := e.store.Store(ctx, StoreInput{Integration: "ia", Kind: CredentialKindOAuthRefresh, Account: acct, ScopeProfile: "ia.read", Secret: sealboxSecret("fictional-refresh-0002-abcdefgh")}); err != nil {
@@ -140,10 +140,17 @@ func TestAIKeyTextNeverRevealsAnotherCredential(t *testing.T) {
 	if got, err := svc.aiKeyText(ctx, "ia"); err == nil || got != "" {
 		t.Fatalf("aiKeyText returned %q (err %v) with only an OAuth token stored", got, err)
 	}
-	if err := e.store.Store(ctx, StoreInput{Integration: "ib", Kind: CredentialKindAIKey, Account: "", ScopeProfile: aiKeyScope, Secret: sealboxSecret("fictional-ai-key-0003-abcdefgh")}); err != nil {
+	if err := e.store.Store(ctx, StoreInput{Integration: "anthropic", Kind: CredentialKindAIKey, Account: "", ScopeProfile: aiKeyScope, Secret: sealboxSecret("fictional-ai-key-0003-abcdefgh"), ClearLegacyAIKey: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := svc.aiKeyText(ctx, "ib"); err != nil || got != "fictional-ai-key-0003-abcdefgh" {
+	if got, err := svc.aiKeyText(ctx, "anthropic"); err != nil || got != "fictional-ai-key-0003-abcdefgh" {
 		t.Fatalf("aiKeyText of the ai_key row: %q, %v", got, err)
+	}
+	// The gate is asked first: a switched-off provider gives no key.
+	if _, err := gate.Revoke(ctx, "anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.aiKeyText(ctx, "anthropic"); err == nil || got != "" {
+		t.Fatalf("aiKeyText returned %q (err %v) for a revoked provider", got, err)
 	}
 }
