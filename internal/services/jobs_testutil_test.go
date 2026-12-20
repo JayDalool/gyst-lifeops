@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -216,7 +217,12 @@ var (
 
 func childPoint(name string) {
 	if name == os.Getenv("JOBS_PAUSE") && childPauseN.Add(1) == 1 {
-		syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+		// Stop this very thread: kill(getpid) is delivered to the process leader, and this
+		// thread kept running for a moment (it read the old clock file and a send went
+		// out after the test moved the clock). tgkill stops it on return from the call.
+		runtime.LockOSThread()
+		syscall.Tgkill(os.Getpid(), syscall.Gettid(), syscall.SIGSTOP)
+		runtime.UnlockOSThread()
 	}
 	if name == os.Getenv("JOBS_KILL") && childKillN.Add(-1) == 0 {
 		syscall.Kill(os.Getpid(), syscall.SIGKILL)
