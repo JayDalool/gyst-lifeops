@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 	"modernc.org/sqlite"
@@ -67,13 +66,7 @@ func (c commitHookConn) ExecContext(ctx context.Context, q string, args []driver
 func hookedService(t *testing.T) (*Service, *sql.DB, *commitHook, context.Context) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "commit.db")
-	setup, err := db.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(setup, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	setup := migratedDBAt(t, path)
 	setup.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
