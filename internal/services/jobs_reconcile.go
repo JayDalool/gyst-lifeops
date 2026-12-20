@@ -31,7 +31,9 @@ func RegisterReconcileKinds(e *JobEngine, training TrainingSyncer, loc *time.Loc
 		{Name: SlotKind, Lane: repository.LaneNormal, Class: repository.ClassInternal, MaxRun: 5 * time.Minute, Tx: slotJob},
 		{Name: ReconEffectsKind, Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: 5 * time.Minute,
 			Run: func(ctx context.Context, _ *repository.Job) error { _, err := e.ReconcileUnknown(ctx); return err }},
-		{Name: ReconTrainingKind, Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: 5 * time.Minute,
+		// The Hevy sync names its integration (K4): once Hevy is switched off the
+		// step is not claimed and its open jobs are held.
+		{Name: ReconTrainingKind, Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: 5 * time.Minute, Integration: IntegrationHevy,
 			Run: func(ctx context.Context, _ *repository.Job) error {
 				if training == nil {
 					return nil

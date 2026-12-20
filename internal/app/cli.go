@@ -43,6 +43,10 @@ func Run() {
 		runPasswordHashAndExit()
 		return
 	}
+	if credentialsRequested(os.Args) {
+		runCredentialsAndExit()
+		return
+	}
 	if tzinfoRequested(os.Args) {
 		runTzinfoAndExit()
 		return
@@ -66,7 +70,7 @@ func Run() {
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(os.Stderr, "usage: lifeops [-addr] [-db] [-migrations] [-seed-file] [-templates] [-static] [-seed]")
-			fmt.Fprintln(os.Stderr, "       lifeops config | backup | foods | jobs | healthcheck | passwordhash")
+			fmt.Fprintln(os.Stderr, "       lifeops config | backup | foods | jobs | healthcheck | passwordhash | credentials")
 			return
 		}
 		// Named errors only: they never contain a secret value.

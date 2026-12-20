@@ -21,6 +21,9 @@ type jobsRuntime struct {
 	fresh   bool
 	hevy    bool
 	logger  *slog.Logger
+	// gate is the integration gate (GYST-201 K4): kinds that name an integration
+	// are checked against it, and a revoke ends their jobs through the engine.
+	gate *services.Integrations
 
 	mu     sync.Mutex
 	runner *services.JobRunner
@@ -65,6 +68,10 @@ func (a *App) Start(ctx context.Context) error {
 	c := clock.System()
 	mark := services.NewMark(j.dataDir)
 	e := services.NewJobEngine(j.repo, mark, c.Now, 30*time.Second)
+	if j.gate != nil {
+		e.SetIntegrations(j.gate)
+		j.gate.SetEndJobs(e.EndJobsOfIntegration)
+	}
 	var training services.TrainingSyncer
 	if j.hevy {
 		training = j.service

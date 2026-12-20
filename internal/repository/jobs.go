@@ -819,3 +819,75 @@ func (r *Repository) PruneJobs(ctx context.Context, now time.Time, keepKind stri
 	})
 	return jobs, events, err
 }
+
+// EndJobsOfKinds ends the open jobs of the given kinds because the integration
+// they depend on is switched off (GYST-201 K4). It is its OWN transaction, never
+// part of the revoke: the revoke commits only the gate, the rows and the audit
+// (plan review C4), and this runs after it and again until it succeeds.
+//
+// What it does, per job, with no open effect left behind (jobs_end refuses it):
+//   - planned effects become not_sent 'held' (SQL allows only expired, cancelled
+//     or held there; 'gate_closed' would roll the whole transaction back);
+//   - a ready job, or a running job with no call in flight, becomes 'held' and
+//     loses its claim, so its owner stops with ErrJobLost and touches nothing;
+//   - a running job whose effect is already 'unknown' becomes 'unknown'.
+//
+// A running job with an effect 'sending' is left alone on purpose: its call may
+// be on the wire. It loses renewal, so its lease ends within one lease and
+// recoverJobs turns the sending effect into 'unknown' (never sent again).
+// Nothing here ever re-opens a job: turning the integration on again leaves
+// every held job held.
+func (r *Repository) EndJobsOfKinds(ctx context.Context, kinds []string, now time.Time) (int, error) {
+	if len(kinds) == 0 {
+		return 0, nil
+	}
+	ended := 0
+	err := r.immediateTx(ctx, func(conn *sql.Conn) error {
+		args := []any{clock.FormatInstant(now)}
+		marks := make([]string, len(kinds))
+		for i, k := range kinds {
+			args = append(args, k)
+			marks[i] = fmt.Sprintf("?%d", i+2)
+		}
+		in := strings.Join(marks, ",")
+		// Open jobs of the kinds, minus any with a call that may be in flight.
+		open := `SELECT id FROM jobs WHERE kind IN (` + in + `) AND state IN ('ready', 'running')
+ AND NOT EXISTS (SELECT 1 FROM job_effects s WHERE s.job_id = jobs.id AND s.state = 'sending')`
+		steps := []string{
+			`UPDATE job_effects SET state = 'not_sent', code = 'held', settled_at = ?1 WHERE state = 'planned' AND job_id IN (` + open + `)`,
+			`UPDATE jobs SET state = 'unknown', code = 'gate_closed', claim_token = NULL, lease_until = NULL, finished_at = ?1
+ WHERE id IN (` + open + `) AND EXISTS (SELECT 1 FROM job_effects e WHERE e.job_id = jobs.id AND e.state = 'unknown')`,
+			`UPDATE jobs SET state = 'held', code = 'gate_closed', claim_token = NULL, lease_until = NULL, finished_at = ?1
+ WHERE id IN (` + open + `)`,
+		}
+		for i, s := range steps {
+			res, err := conn.ExecContext(ctx, s, args...)
+			if err != nil {
+				return fmt.Errorf("end jobs of a switched-off integration: %w", err)
+			}
+			if i > 0 {
+				n, _ := res.RowsAffected()
+				ended += int(n)
+			}
+		}
+		return nil
+	})
+	return ended, err
+}
+
+// OpenJobsOfKinds counts the ready and running jobs of the kinds (the engine
+// asks it so a closed integration costs one read per tick, not one write).
+func (r *Repository) OpenJobsOfKinds(ctx context.Context, kinds []string) (int, error) {
+	if len(kinds) == 0 {
+		return 0, nil
+	}
+	args := make([]any, len(kinds))
+	for i, k := range kinds {
+		args[i] = k
+	}
+	var n int
+	err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE state IN ('ready', 'running')
+ AND NOT EXISTS (SELECT 1 FROM job_effects s WHERE s.job_id = jobs.id AND s.state = 'sending')
+ AND kind IN (`+strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")+`)`, args...).Scan(&n)
+	return n, err
+}

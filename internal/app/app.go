@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/config"
@@ -18,6 +19,7 @@ import (
 	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/providers/hevy"
 	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/sealbox"
 	"lifeops-tracker/internal/services"
 	"lifeops-tracker/internal/spendmeter"
 	"lifeops-tracker/internal/tzdb"
@@ -35,6 +37,9 @@ type App struct {
 	// background counts the goroutines New started; Close waits for them so
 	// none is still using the database when it is closed.
 	background *sync.WaitGroup
+	// unlock releases the shared serving lock (GYST-201): while it is held,
+	// `lifeops credentials rotate` refuses to run.
+	unlock func()
 
 	// The job engine (GYST-200). Built by New, started only by Start, which the
 	// server calls after its listener is bound: no lane runs in a subcommand or
@@ -49,6 +54,9 @@ func (a *App) Close() error {
 	a.jobs.close()
 	if a.background != nil {
 		a.background.Wait()
+	}
+	if a.unlock != nil {
+		a.unlock()
 	}
 	return a.DB.Close()
 }
@@ -126,6 +134,38 @@ func New(cfg Config) (*App, error) {
 			log.Printf("audit write failed: session.revoked_all")
 		}
 	}
+	// The integration gate (GYST-201 K2): markers and gate rows are read before
+	// any loop starts, so a restored older database can't bring a revoked
+	// integration back. A failure stops startup rather than run ungated.
+	credDir := filepath.Join(filepath.Dir(cfg.DBPath), "credentials")
+	// A shared lock for the life of the server: a credential rotation takes the
+	// same lock exclusively, so the two can never overlap (plan review C5).
+	unlock, lerr := sealbox.LockFile(filepath.Join(filepath.Dir(cfg.DBPath), "lifeops.serving.lock"), false)
+	if lerr != nil {
+		database.Close()
+		return nil, fmt.Errorf("serving lock: %w", lerr)
+	}
+	credStore := &services.CredentialStore{Repo: repo, Dir: credDir, Now: service.Now}
+	gate, err := services.NewIntegrations(repo, credStore, services.GatedIntegrations...)
+	if err != nil {
+		database.Close()
+		return nil, fmt.Errorf("integration gate: %w", err)
+	}
+	gate.Now = service.Now
+	gate.Actor = repository.AuditEvent{ActorType: services.AuditActorHuman, ActorRef: "owner", Ingress: services.AuditIngressInternal}
+	if _, err := gate.Start(context.Background()); err != nil {
+		database.Close()
+		return nil, fmt.Errorf("integration gate start: %w", err)
+	}
+	service.Gate = gate
+	// Every AI send passes the meter, so the gate sits there, before 199's
+	// reservation (GYST-201 K2b).
+	spendMeter.Gate = gate
+	// K5: a key saved by an older binary moves into the store before any loop
+	// can ask for it. A failure leaves the old columns as they were.
+	if err := service.MoveAIKey(context.Background()); err != nil {
+		slog.Warn("ai key move did not finish", slog.String("code", "ai_key_move"))
+	}
 	pushContext, cancelPush := context.WithCancel(context.Background())
 	// pushContext is cancelled by Close and drives every background loop.
 	var background sync.WaitGroup
@@ -133,18 +173,31 @@ func New(cfg Config) (*App, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger}
+	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger, gate: gate}
 	spawn := func(name string, run func(context.Context)) {
 		startLoop(pushContext, &background, logger, name, run)
 	}
 	spawn("push", service.RunPushScheduler)
+	// An unfinished revoke (marker, key files or the end of its jobs) is tried
+	// again every 5 s (GYST-201 K2, K4).
+	spawn("integrations", gate.RunRetry)
 	// Synchronous, before the loop: it cannot race Close.
 	service.SweepSessionsAtStart()
 	spawn("sessions", service.RunSessionSweeper)
 	service.PruneAuditAtStart(pushContext)
 	spawn("audit", service.RunAuditPruneLoop)
 	if cfg.HevyAPIKey != "" {
-		service.Training = &services.TrainingSync{Provider: hevy.New(cfg.HevyAPIKey)}
+		hevyKey := cfg.HevyAPIKey
+		hevyHTTP, herr := services.NewScopedClient(gate, services.HevyProfile(), func(context.Context) (sealbox.Secret, error) {
+			return sealbox.NewSecret([]byte(hevyKey)), nil
+		}, nil)
+		if herr != nil {
+			cancelPush()
+			database.Close()
+			return nil, fmt.Errorf("hevy client: %w", herr)
+		}
+		hevyHTTP.Timeout = 20 * time.Second
+		service.Training = &services.TrainingSync{Provider: hevy.NewScoped(hevyHTTP)}
 		spawn("training", service.RunTrainingSync)
 	}
 	webHandler := handlers.New(service, cfg.TemplateDir)
@@ -213,7 +266,7 @@ func New(cfg Config) (*App, error) {
 	// favicon are matched above and so stay reachable while signed out.
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
-	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, jobs: jobs}, nil
+	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, unlock: unlock, jobs: jobs}, nil
 }
 
 // panicGuard is the outer panic guard of every route (GYST-218). It is a variable only so the tests can

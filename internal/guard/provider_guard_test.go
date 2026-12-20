@@ -39,6 +39,7 @@ var httpAllowed = map[string]bool{
 	"internal/healthcoach/anthropic.go":        true,
 	"internal/healthcoach/openai.go":           true,
 	"internal/spendmeter/meter.go":             true, // the meter's own Next, http.DefaultTransport
+	"internal/services/scoped_transport.go":    true, // GYST-201 K2: the scoped client of integrations, no redirects
 	// GYST-200 J4: the job engine's web push adapter (an http.Client with no redirects and a 10 s
 	// timeout, an httptrace). Not wired into the app yet (R1 A). Protected control changed.
 	"internal/services/jobs_push.go": true,

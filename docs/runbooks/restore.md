@@ -400,6 +400,16 @@ work": a deleted mark closes sends, which is the safe way to fail.
 - After GYST-069 (off-host backups), an off-host copy is decrypted on a trusted
   device first, then copied in as `$S/source.db`.
 
+- After GYST-201 K1 (credential store): `data/credentials/` holds one key file per
+  stored integration credential (`<integration>.<key_id>.key`, 0600, folder 0700).
+  It is NEVER part of a backup bundle, and never copied off the server: a restore
+  brings back database rows without keys, and each connection shows "Connect
+  again". A restore must not copy the folder from an older state over a newer one
+  (a revoked key could come back). Key files named by no row are listed by
+  `Sweep`, never deleted by hand. Rollback to an older binary leaves both tables,
+  the folder and any marker in place; remove an environment variable first for
+  anything revoked.
+
 ## Records
 
 (None yet. The first drill is Issue #112.)

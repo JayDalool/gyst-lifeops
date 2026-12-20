@@ -1,3 +1,4 @@
+- [ ] GYST-201 · Settings > Integrations: revoke GitHub, see Switched off, turn on again (private address) · /settings#integrations
 - [ ] GYST-200 · Settings > Data > Background jobs; open the list; 390 and 1280, light and dark
 - [ ] GYST-214 · Prayer save: no console error; scroll kept; note cache name lifeops-shell-v107-chart-labels-form-shadow-device-alerts, 19:00 boundary, page open past midnight · https://github.com/JayDalool/gyst-lifeops/issues/3
 - [ ] GYST-269 · Chat adds a task or project only after Confirm; typed yes does nothing

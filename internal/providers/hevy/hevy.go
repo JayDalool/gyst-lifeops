@@ -17,8 +17,17 @@ type Client struct {
 	http      *http.Client
 }
 
-func New(key string) *Client {
+// newKeyed builds a client that holds its own key and is NOT behind the
+// integration gate. It is unexported on purpose: only this package's tests use
+// it, and production uses NewScoped.
+func newKeyed(key string) *Client {
 	return &Client{key: key, base: "https://api.hevyapp.com", http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// NewScoped uses a client whose transport adds the key (the services scoped
+// client, GYST-201 K2). The Client then holds no key and sets no header.
+func NewScoped(h *http.Client) *Client {
+	return &Client{base: "https://api.hevyapp.com", http: h}
 }
 
 type template struct {
@@ -52,7 +61,9 @@ func (c *Client) pages(ctx context.Context, path, field string, size int, consum
 		if err != nil {
 			return errors.New("Hevy request could not be created")
 		}
-		req.Header.Set("api-key", c.key)
+		if c.key != "" {
+			req.Header.Set("api-key", c.key)
+		}
 		res, err := c.http.Do(req)
 		if err != nil {
 			return errors.New("Hevy could not be reached; cached data retained")

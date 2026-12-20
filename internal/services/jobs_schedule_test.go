@@ -68,6 +68,7 @@ func newSlotFixture(t *testing.T) (*laneFixture, *time.Location, *fakeTraining) 
 	f := newLaneFixture(t)
 	loc := mustZone(t, "America/Winnipeg")
 	tr := &fakeTraining{}
+	f.E.SetIntegrations(openGate{IntegrationHevy}) // the training step names Hevy (K4)
 	if err := RegisterReconcileKinds(f.E, tr, loc); err != nil {
 		t.Fatal(err)
 	}

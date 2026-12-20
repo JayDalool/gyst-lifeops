@@ -249,7 +249,14 @@ func (r *JobRunner) workerLoop(ctx context.Context, lane string, id int32) {
 func (r *JobRunner) runOne(ctx context.Context, lane string) (ran, stuck bool) {
 	type result struct{ ran bool }
 	done := make(chan result, 1)
+	// The claim goroutine is counted in the runner's wait group (GYST-200 runner
+	// fix: Close waited for no in-flight claim). Without it, Close and App.Close
+	// returned while a claim was still writing, after the database was closed and
+	// its folder removed. Add runs inside a worker, which holds a count itself, so
+	// it never races Close's Wait; Close still gives up after its own bound.
+	r.wg.Add(1)
 	go func() {
+		defer r.wg.Done()
 		// The one panic rule for this goroutine (TestEveryGoStatementIsGuarded).
 		defer func() {
 			if rec := recover(); rec != nil {
