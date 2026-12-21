@@ -159,8 +159,15 @@ screen shows the result; saving a reviewed meal is described in
   sentence; it is matched on status, error type and message prefix together.
 - Browser checks: `go build -tags browsercheck` adds `GYST_BROWSERCHECK_ANTHROPIC_URL`
   (only `http://127.0.0.1:<port>/`, otherwise the program refuses to start) and
-  `cmd/fakeanthropic`, a loopback fake (`-mode=ok|credit|spend`). The Dockerfile,
-  Makefile, compose file and CI never use the tag.
+  `cmd/fakeanthropic`, a loopback fake (`-mode=ok|credit|spend`) that echoes the
+  requested model (up to 64 bytes, else `fake`). Since GYST-305 the tagged build
+  also gives the spend meter exactly two routes for that URL (`/v1/messages` and
+  `?beta=true`, `http://127.0.0.1:<port>` only, port 1-65535, else start-up stops)
+  and no real provider route; every other meter check still runs. The plain
+  build keeps the three real routes. The Dockerfile, Makefile, compose file and
+  CI never use the tag, so the tagged tests (`go test -tags browsercheck
+  ./internal/spendmeter/ ./internal/healthcoach/ ./cmd/fakeanthropic/`) are run
+  by hand on each head.
 - The model identifies and, since GYST-180, estimates calories, protein, carbs
   and fat for the grams it gives (`est_kcal`, `est_protein_g`, `est_carbs_g`,
   `est_fat_g`, each a number or null, same pattern as `est_grams`). Only the
