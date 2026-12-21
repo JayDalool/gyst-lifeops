@@ -2,13 +2,9 @@ package repository
 
 import (
 	"database/sql"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-
-	"lifeops-tracker/internal/db"
 )
 
 // GYST-200 J1: the job tables refuse every hole the plan's review found,
@@ -214,50 +210,12 @@ func cases() []sc {
 	}
 }
 
-var jobsTemplate struct {
-	sync.Once
-	path string
-	err  error
-}
-
-// newJobsDB copies a once-migrated database so 150 cases do not migrate 150 times.
+// newJobsDB hands each of the 150 cases its own copy of the package's one
+// migrated template. The old private template made its own temp dir that no
+// one removed, so every run leaked one.
 func newJobsDB(t *testing.T) *sql.DB {
 	t.Helper()
-	jobsTemplate.Do(func() {
-		dir, err := os.MkdirTemp("", "jobs-template")
-		if err != nil {
-			jobsTemplate.err = err
-			return
-		}
-		jobsTemplate.path = filepath.Join(dir, "t.db")
-		d, err := db.Open(jobsTemplate.path)
-		if err == nil {
-			err = db.Migrate(d, filepath.Join("..", "..", "migrations"))
-		}
-		if err == nil {
-			_, err = d.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-		}
-		if d != nil {
-			d.Close()
-		}
-		jobsTemplate.err = err
-	})
-	if jobsTemplate.err != nil {
-		t.Fatal(jobsTemplate.err)
-	}
-	b, err := os.ReadFile(jobsTemplate.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := filepath.Join(t.TempDir(), "case.db")
-	if err := os.WriteFile(p, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d, err := db.Open(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d
+	return migratedDBAt(t, filepath.Join(t.TempDir(), "case.db"))
 }
 
 func n1(d *sql.DB, q string) int {
