@@ -43,10 +43,19 @@ func TestUIShellFiveLinksAndNestedSelection(t *testing.T) {
 				nav = nav[:i] + nav[i+end+len("</div>"):]
 			}
 		}
-		if strings.Count(nav, "<a ") != 6 || strings.Count(nav, `aria-current="page"`) != 1 {
+		// GYST-298: Galaxy's bar is a five-column grid below 1024 px, so it keeps its five links
+		// and has no Secretary link (TestGalaxyBarStaysAtFiveLinks).
+		links := 6
+		if tt.path == "/galaxy" {
+			links = 5
+		}
+		if strings.Count(nav, "<a ") != links || strings.Count(nav, `aria-current="page"`) != 1 {
 			t.Fatalf("invalid nav: %s", nav)
 		}
 		for _, path := range []string{"today", "projects", "health", "learn", "assistant", "more"} {
+			if path == "assistant" && tt.path == "/galaxy" {
+				continue
+			}
 			if !strings.Contains(nav, `href="/`+path+`"`) {
 				t.Fatalf("missing destination %s", path)
 			}
@@ -54,8 +63,8 @@ func TestUIShellFiveLinksAndNestedSelection(t *testing.T) {
 		if !strings.Contains(nav, `href="/`+tt.current+`" aria-current="page"`) {
 			t.Fatalf("wrong active state at %s: %s", tt.path, nav)
 		}
-		if strings.Count(nav, "<svg") != 6 {
-			t.Fatal("navigation must use six SVG icons")
+		if strings.Count(nav, "<svg") != links {
+			t.Fatal("navigation icon count must match its links")
 		}
 		for _, hook := range []string{`data-command-open`, `data-quick-task`, `href="#main-content"`} {
 			if !strings.Contains(rec.Body.String(), hook) {
@@ -64,6 +73,27 @@ func TestUIShellFiveLinksAndNestedSelection(t *testing.T) {
 		}
 	}
 }
+// GYST-298: below 1024 px Galaxy's own bar is a five-column grid (ui-shell.css), so a sixth link
+// would wrap More onto a second row over the canvas. Galaxy is protected (17A): five links, no Secretary.
+func TestGalaxyBarStaysAtFiveLinks(t *testing.T) {
+	h := testHandler(t)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/galaxy", nil))
+	if rec.Code != 200 {
+		t.Fatalf("/galaxy: %d", rec.Code)
+	}
+	nav := primaryMarkup(t, rec.Body.String())
+	if n := strings.Count(nav, "<a "); n != 5 {
+		t.Fatalf("Galaxy's bar must keep five links, got %d: %s", n, nav)
+	}
+	if strings.Contains(nav, `href="/assistant"`) || strings.Contains(nav, "Secretary") {
+		t.Fatalf("Galaxy's bar must not carry the Secretary link: %s", nav)
+	}
+	if !strings.Contains(nav, `href="/more"`) {
+		t.Fatal("Galaxy's bar lost More")
+	}
+}
+
 func TestMoreMethodAndReachability(t *testing.T) {
 	h := testHandler(t)
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
