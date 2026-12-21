@@ -86,3 +86,60 @@ func TestTemplatesHaveNoInlineScriptOrHandlers(t *testing.T) {
 		}
 	}
 }
+
+// GYST-293: the lab policies are the globals plus exactly the grants the VX-1
+// page needs, by directive, so the global shape cannot drift from them.
+func TestLabVoicePoliciesDifferFromGlobalsByExactlyTheGrants(t *testing.T) {
+	directives := func(policy string) map[string][]string {
+		m := map[string][]string{}
+		for _, d := range strings.Split(policy, "; ") {
+			f := strings.Fields(d)
+			m[f[0]] = f[1:]
+		}
+		return m
+	}
+	global, lab := directives(contentSecurityPolicy), directives(labVoiceCSP)
+	if len(global) != len(lab) {
+		t.Fatalf("directive count differs: %d vs %d", len(global), len(lab))
+	}
+	added := map[string]string{"script-src": "'wasm-unsafe-eval' 'unsafe-eval'", "worker-src": "blob:"}
+	for name, sources := range global {
+		want := strings.Join(sources, " ")
+		if extra, ok := added[name]; ok {
+			want += " " + extra
+		}
+		if got := strings.Join(lab[name], " "); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if labVoicePermissions != strings.Replace(permissionsPolicy, "microphone=()", "microphone=(self)", 1) || labVoicePermissions == permissionsPolicy {
+		t.Errorf("labVoicePermissions = %q", labVoicePermissions)
+	}
+	if !strings.Contains(permissionsPolicy, "microphone=()") {
+		t.Error("the global policy must keep the microphone off")
+	}
+}
+
+func TestWithSourcesPanicsOnAMissingDirective(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("withSources must panic when the directive is absent")
+		}
+	}()
+	withSources("default-src 'self'", "worker-src", "blob:")
+}
+
+// GYST-293: two real routes through the production chain, one lab and one not.
+func TestLabVoiceHeadersAreScopedToOneRoute(t *testing.T) {
+	chain, cookie := labChain(t, true)
+	for _, path := range []string{"/today", "/assistant", "/more", "/login"} {
+		rec := labDo(chain, http.MethodGet, path, cookie)
+		wantGlobalHeaders(t, path, rec)
+	}
+	rec := labDo(chain, http.MethodGet, "/lab/voice", cookie)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Security-Policy-Report-Only") != labVoiceCSP || rec.Header().Get("Permissions-Policy") != labVoicePermissions {
+		t.Errorf("/lab/voice = %d, CSP %q, PP %q", rec.Code, rec.Header().Get("Content-Security-Policy-Report-Only"), rec.Header().Get("Permissions-Policy"))
+	}
+	// A later request must not inherit anything: headers are set per response.
+	wantGlobalHeaders(t, "/today after the lab", labDo(chain, http.MethodGet, "/today", cookie))
+}

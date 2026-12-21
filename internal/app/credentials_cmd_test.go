@@ -142,3 +142,48 @@ func TestCredentialsRotateRefusesBesideAServerAndOnARevokedIntegration(t *testin
 		t.Fatal("unknown subcommand accepted")
 	}
 }
+
+// GYST-290: a client secret row (its own table) is covered by the same CLI
+// list and rotate, and neither prints the secret.
+func TestCredentialsListAndRotateCoverAClientSecret(t *testing.T) {
+	dbPath, store, _, closeDB := cliDB(t)
+	clientSecret := leakscan.Planted()[10].Value
+	if err := store.Store(context.Background(), services.StoreInput{Integration: "google_calendar_client",
+		Kind: services.CredentialKindOAuthClient, ScopeProfile: services.OAuthClientScope, Secret: sealbox.NewSecret([]byte(clientSecret))}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(filepath.Dir(dbPath), "credentials")
+	before := keyFiles(t, dir)
+	closeDB()
+	var out bytes.Buffer
+	if err := RunCredentials(&out, []string{"list", "-db", dbPath}, ""); err != nil {
+		t.Fatal(err)
+	}
+	var line string
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(l, "google_calendar_client") {
+			line = l
+		}
+	}
+	if line == "" || !strings.Contains(line, " 1 ") {
+		t.Fatalf("list lacks the client secret: %q", out.String())
+	}
+	out.Reset()
+	if err := RunCredentials(&out, []string{"rotate", "-db", dbPath, "google_calendar_client"}, ""); err != nil || !strings.Contains(out.String(), "rotated 1") {
+		t.Fatalf("rotate: %v %q", err, out.String())
+	}
+	after := keyFiles(t, dir)
+	if len(after) != 1 || after[0] == before[0] {
+		t.Fatalf("key files %v -> %v", before, after)
+	}
+	d, _ := db.Open(dbPath)
+	defer d.Close()
+	store.Repo = repository.New(d)
+	o, err := store.Open(context.Background(), "google_calendar_client", services.CredentialKindOAuthClient, "")
+	if err != nil || string(o.Secret.Reveal()) != clientSecret || o.Row.Generation != 2 {
+		t.Fatalf("after rotate: %v gen %d", err, o.Row.Generation)
+	}
+	for _, f := range leakscan.New(leakscan.Planted()).Scan("cli", out.Bytes()) {
+		t.Errorf("%s", f.String())
+	}
+}

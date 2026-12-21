@@ -73,7 +73,8 @@
 	// this is the browser half. The marker holds only 'off' (an off() sent, or may have sent, the DELETE; the browser
 	// subscription still has to go) or 'pending' (an on() has not confirmed), never data. With a subscription still
 	// present either value reads Not confirmed, so a reload or a second tab cannot show a false On or a false Off.
-	// Only on() writes or clears 'pending'; state() and off() clear only 'off'.
+	// Only on() writes 'pending'. on() clears it; so does off() when no subscription exists (GYST-262: an On that failed
+	// before subscribing left 'pending' behind, so every later load said Not confirmed). state() clears only 'off'.
 	var DEVICE_KEY = "gyst-push-device";
 	var deviceAlerts = (function () {
 	  var TEXT = {
@@ -165,7 +166,8 @@
 		if (!supported()) return Promise.resolve(result("unsupported"));
 		return locked(function () {
 		  return subscription().then(function (sub) {
-			if (!sub) { clearIf("off"); return result("off"); }
+			// Under the lock no on() is mid-flight in this browser, and no POST was made without a subscription, so both markers are stale.
+			if (!sub) { clearIf("off"); clearIf("pending"); return result("off"); }
 			// A failed DELETE keeps the state it started from: an earlier unconfirmed turn-on stays Not confirmed.
 			var uncertain = read() === "pending" || read() === "off";
 			function failed(note) { return uncertain ? result("notconfirmed", note) : result("on", note); }

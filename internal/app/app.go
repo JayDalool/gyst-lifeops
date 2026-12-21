@@ -209,6 +209,7 @@ func New(cfg Config) (*App, error) {
 	webHandler.N8NURL = cfg.N8NURL
 	webHandler.Auth = services.AuthConfig{PasswordHash: cfg.PasswordHash}
 	webHandler.AuthDisabled = cfg.AuthDisabled
+	webHandler.LabVoice = cfg.LabVoice
 	webHandler.Meter = spendMeter
 	webHandler.Ledger = spendLedger
 	webHandler.AIEnvChatModel, webHandler.AIEnvPhotoModel = cfg.HealthAI.Model, cfg.HealthAI.VisionModel
@@ -241,6 +242,12 @@ func New(cfg Config) (*App, error) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(cfg.StaticDir))))
+	// The VX-1 lab's files (GYST-293) live outside the /static/ file root
+	// (web/lab_static), so no spelling of a /static/ path can reach them. Only
+	// this handler serves them: 404 unless GYST_LAB_VOICE=1, then no-store so the
+	// HTTP cache and the service worker (which skips no-store) never hold 47 MB.
+	// vosk keeps its own copy of the model in IndexedDB.
+	mux.Handle("/static/lab/", labStatic(cfg.LabVoice, filepath.Join(filepath.Dir(cfg.StaticDir), "lab_static")))
 	mux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		http.ServeFile(w, r, filepath.Join(cfg.StaticDir, "manifest.webmanifest"))
@@ -267,6 +274,20 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
 	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, unlock: unlock, jobs: jobs}, nil
+}
+
+// labStatic serves /static/lab/* from labDir when the lab is on, and is a plain
+// 404 when it is off.
+func labStatic(on bool, labDir string) http.Handler {
+	files := http.StripPrefix("/static/lab/", http.FileServer(http.Dir(labDir)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !on {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		files.ServeHTTP(w, r)
+	})
 }
 
 // panicGuard is the outer panic guard of every route (GYST-218). It is a variable only so the tests can

@@ -118,6 +118,13 @@ func credCases() []credCase {
 		{"UPDATE OR REPLACE uid", false, two(`UPDATE OR REPLACE integration_credentials SET uid='` + credUIDB + `' WHERE uid='` + credUIDA + `'`)},
 		{"UPDATE OR REPLACE gate rowid", false, []string{credGate, credGateAI, `UPDATE OR REPLACE integration_gates SET rowid=2 WHERE rowid=1`}},
 		{"local instant", false, []string{swap(credGate, credT0, "2026-12-01T00:00:00-06:00")}},
+		// GYST-290: the two guards on this table that keep it apart from
+		// integration_client_secrets.
+		{"credential under a client gate name", false, []string{cliGate, swap(credRow(credUIDA, credKeyA, credAcctA), "'google_calendar'", "'google_calendar_client'")}},
+		{"credential uid already a client secret", false, []string{credGate, cliGate, cliRow(credUIDA, credKeyA), credRow(credUIDA, credKeyB, credAcctA)}},
+		{"credential key id already a client secret", false, []string{credGate, cliGate, cliRow(credUIDA, credKeyA), credRow(credUIDB, credKeyA, credAcctA)}},
+		{"credential rotated onto a client secret key id", false, []string{credGate, cliGate, cliRow(credUIDA, credKeyA), credRow(credUIDB, credKeyB, credAcctA),
+			`UPDATE integration_credentials SET ciphertext=randomblob(41), nonce=randomblob(12), generation=2, key_id='` + credKeyA + `' WHERE uid='` + credUIDB + `'`}},
 		// must work
 		{"refresh", true, b(ref)},
 		{"rotation to a new key", true, b(swap(ref, "generation=generation+1", "generation=2, key_id='"+credKeyB+"'"))},
@@ -234,8 +241,9 @@ func TestCredentialTriggersEachMatter(t *testing.T) {
 	}
 	rows.Close()
 	done0()
-	if len(names) != 11 {
-		t.Fatalf("expected 11 credential triggers, found %d: %v", len(names), names)
+	// 11 of GYST-201 plus credential_client_guard_insert and _key (GYST-290).
+	if len(names) != 13 {
+		t.Fatalf("expected 13 credential triggers, found %d: %v", len(names), names)
 	}
 	for _, tr := range names {
 		changed := 0
