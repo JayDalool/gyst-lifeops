@@ -638,7 +638,9 @@
     fetch('/health/nutrition/photo/confirm', {
       method: 'POST', credentials: 'same-origin',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({nonce: nonce, slot: slot.value, portion: portion, items: rows})
+      body: JSON.stringify({nonce: nonce, slot: slot.value, portion: portion, items: rows,
+        // The server stores its per-value label decision only from a script that posts exactly what it displays (GYST-195).
+        script: 'review-1'})
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (res.status === 409) { setStatus('Still saving… wait a moment, then press Save meal again if the page does not move on.'); return; }

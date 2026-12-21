@@ -72,11 +72,11 @@ func TestFoodEstimatedNeverLabelsMissingValue(t *testing.T) {
 func TestItemEstimatedLinkedRowFollowsItsFood(t *testing.T) {
 	est := Nutrients{Kcal: fp(200), ProteinG: fp(10), CarbsG: fp(20), FatG: fp(6)}
 	saved := est // the same numbers as the photo's estimate, from the owner's own food
-	got := ItemEstimated(NutritionProvenanceAIEstimate, fp(100), fp(100), saved, est, &FoodLink{Provenance: "user"})
+	got := ItemEstimated(NutritionProvenanceAIEstimate, fp(100), fp(100), saved, est, &FoodLink{Provenance: "user"}, AIKept{})
 	if got.Any() {
 		t.Fatalf("owner-typed food with numbers equal to the photo's is labelled %+v", got)
 	}
-	got = ItemEstimated("user", fp(100), fp(100), saved, Nutrients{}, &FoodLink{Provenance: NutritionProvenanceAIEstimate, Mask: "ai:protein_g"})
+	got = ItemEstimated("user", fp(100), fp(100), saved, Nutrients{}, &FoodLink{Provenance: NutritionProvenanceAIEstimate, Mask: "ai:protein_g"}, AIKept{})
 	if got != (EstimatedValues{ProteinG: true}) {
 		t.Fatalf("one-value AI food labels %+v", got)
 	}

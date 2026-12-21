@@ -294,6 +294,11 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 .hv3-check.measured { border-style: dashed; cursor: default; }
 .hv3-check.measured.done { border-style: solid; }
 .hv3-row .hv3-btn, .hv3-row form { flex: none; margin: 0; }
+/* GYST-195: the diary row's "AI estimate: protein, carbs, fat" chip is nowrap by default and ran under the Remove button at 375 px; in a row it wraps inside the copy column instead. */
+.hv3-row-copy .hv3-chip { white-space: normal; max-width: 100%; }
+/* At 200 % zoom the copy column shrank to a sliver beside the nowrap Remove button; the row wraps so the button drops under the text instead. */
+.hv3-row:has(> .hv3-row-copy .hv3-chip) { flex-wrap: wrap; }
+.hv3-row-copy:has(.hv3-chip) { flex: 1 1 7rem; }
 .hv3-row.inactive .hv3-strong { color: var(--vn-ink-3); }
 .hv3-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: var(--vn-s3); align-items: end; margin: var(--vn-s3) 0; }
 .hv3-field { display: grid; gap: 6px; min-width: 0; font-size: var(--vn-t-foot); color: var(--vn-ink-2); font-weight: 550; }
