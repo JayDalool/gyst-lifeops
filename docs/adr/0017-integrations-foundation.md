@@ -206,13 +206,24 @@ labels.
 #### 2d. New: non-secret connection details
 
 One table in the same migration, `integration_connections(integration,
-client_id, display_label, external_ref, api_base, read_enabled, write_mode,
-last_test_at, last_test_outcome, last_sync_at, last_error_code)`. `write_mode`
+account_ref, account_label, client_id, display_label, external_ref, api_base,
+read_enabled, write_mode, last_test_at, last_test_outcome, last_sync_at,
+last_error_code)`. The key is `(integration, account_ref)`. A grant row has
+`account_ref ''` and holds `client_id` and `api_base`. An account row has a
+random 32-hex `account_ref` and an `account_label` ("main", "second"; 2 to 12
+lowercase letters, unique per integration among account rows). The row CHECKs
+keep grant fields and account fields apart. `write_mode`
 is `off` (default) or `ask` (Ask every time; no auto-confirm, 19A D6).
 `display_label` is the account's address, shown on the card only; never
 copied into credential rows, audit, logs, tickets or prompts. `external_ref` is
 the Zoho account id; `api_base` comes from the region table. Connected or not
 comes from the gate and the credential row, not from this table.
+
+Google: two accounts ("main" and "second") per Google integration, on one
+Google app (one project, the same two clients). Zoho: the read scopes
+`ZohoMail.messages.READ` and `ZohoMail.folders.READ` are added next to
+`ZohoMail.messages.CREATE` and `ZohoMail.accounts.READ`; sends still need
+approval each time.
 
 #### 2e. Owner rulings this follows (2026-12-19, relayed by the CTO)
 
