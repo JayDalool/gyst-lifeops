@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -89,7 +90,14 @@ func TestJobsTwoProcesses(t *testing.T) {
 	r := func(n int) int { mu.Lock(); defer mu.Unlock(); return rng.Intn(n) }
 	env := newJobsEnv(t)
 	at := time.Now().Add(-time.Minute)
-	for i := 1; i <= 120; i++ {
+	// 120 jobs is the full-size gate (non-race job). Under -race the final drain runs
+	// the jobs one after another (single write queue) and cost 24 s; the chaos only
+	// ever touched 5-13 of them, so 40 keep the same coverage.
+	jobsN := 120
+	if raceBuild {
+		jobsN = 40
+	}
+	for i := 1; i <= jobsN; i++ {
 		if i%2 == 0 {
 			addProbeJob(t, env.Repo, i, "probe.internal", repository.LaneNormal, repository.ClassInternal, 0, at, at)
 		} else {
@@ -104,7 +112,8 @@ func TestJobsTwoProcesses(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for time.Now().Before(stop) {
+			enough := func() bool { mu.Lock(); defer mu.Unlock(); return kills >= 100 }
+			for time.Now().Before(stop) && !enough() {
 				c := spawnJobsChild(env.Path, p.srv.URL, "", "JOBS_LEASE=80ms", "JOBS_WORKERS=3")
 				c.Start()
 				time.Sleep(time.Duration(r(400)) * time.Millisecond)
@@ -126,6 +135,7 @@ func TestJobsTwoProcesses(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	t.Logf("chaos: %d of %d jobs claimed %d times", n1(env.DB, `SELECT count(*) FROM jobs WHERE attempts>0`), jobsN, n1(env.DB, `SELECT coalesce(sum(attempts),0) FROM jobs`))
 	time.Sleep(300 * time.Millisecond)
 	out, _ := spawnJobsChild(env.Path, p.srv.URL, "", "JOBS_LEASE=10s").CombinedOutput()
 	t.Logf("last start: %.120s", strings.TrimSpace(string(out)))
@@ -136,6 +146,57 @@ func TestJobsTwoProcesses(t *testing.T) {
 	// a lost-lease reclaim is not a reported failure (C6): no DB-only job may be failed
 	if n := n1(env.DB, `SELECT count(*) FROM jobs WHERE class='internal' AND state='failed'`); n != 0 {
 		t.Errorf("%d DB-only jobs ended failed", n)
+	}
+}
+
+// waitStopped waits until the child is in state T (stopped at its pause point), up to
+// 10 s, and fails loudly if it never is: a fixed sleep proved nothing about that.
+// Linux only, like the SIGSTOP the pause points use.
+func waitStopped(t *testing.T, c *exec.Cmd, pt string) {
+	t.Helper()
+	end := time.Now().Add(10 * time.Second)
+	for time.Now().Before(end) {
+		if allThreadsStopped(c.Process.Pid) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("VACUOUS: child never paused at %s", pt)
+}
+
+// allThreadsStopped: every thread of the process is in state T. The leader alone
+// can show T while the thread that raised the SIGSTOP has not stopped yet.
+func allThreadsStopped(pid int) bool {
+	dirs, err := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	if err != nil || len(dirs) == 0 {
+		return false
+	}
+	for _, d := range dirs {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%s/stat", pid, d.Name()))
+		if err != nil {
+			return false
+		}
+		// "tid (comm) S ...": the state is the first field after the last ')'
+		i := strings.LastIndexByte(string(b), ')')
+		if i < 0 || len(b) <= i+2 || b[i+2] != 'T' {
+			return false
+		}
+	}
+	return true
+}
+
+// waitExit gives a resumed child up to d to finish by itself; the caller kills it after.
+func waitExit(c *exec.Cmd, d time.Duration) {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", c.Process.Pid)); err != nil ||
+			func() bool {
+				i := strings.LastIndexByte(string(b), ')')
+				return i >= 0 && len(b) > i+2 && (b[i+2] == 'Z')
+			}() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -158,7 +219,7 @@ func TestJobsPausedOwner(t *testing.T) {
 		writeClock(t, cf, at)
 		a := spawnJobsChild(env.Path, p.srv.URL, cf, "JOBS_PAUSE="+cfg.pt)
 		a.Start()
-		time.Sleep(900 * time.Millisecond)
+		waitStopped(t, a, cfg.pt)
 		at = at.Add(31 * time.Second)
 		writeClock(t, cf, at)
 		b := spawnJobsChild(env.Path, p.srv.URL, cf)
@@ -170,7 +231,7 @@ func TestJobsPausedOwner(t *testing.T) {
 		case <-time.After(2 * time.Second): // paused while holding the write lock or the flock
 		}
 		a.Process.Signal(syscall.SIGCONT)
-		time.Sleep(900 * time.Millisecond)
+		waitExit(a, 5*time.Second)
 		select {
 		case <-bdone:
 		case <-time.After(15 * time.Second):
@@ -196,11 +257,11 @@ func TestJobsPauseOverExpiry(t *testing.T) {
 	writeClock(t, cf, at)
 	a := spawnJobsChild(env.Path, p.srv.URL, cf, "JOBS_PAUSE=after_mark_file", "JOBS_LEASE=10m")
 	a.Start()
-	time.Sleep(900 * time.Millisecond)
+	waitStopped(t, a, "after_mark_file")
 	at = at.Add(25 * time.Second)
 	writeClock(t, cf, at)
 	a.Process.Signal(syscall.SIGCONT)
-	time.Sleep(900 * time.Millisecond)
+	waitExit(a, 5*time.Second)
 	a.Process.Kill()
 	a.Wait()
 	jobsReport(t, env.DB, p, "stopped after the mark, resumed past expiry")
