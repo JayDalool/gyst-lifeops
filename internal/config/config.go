@@ -98,6 +98,9 @@ type Config struct {
 	PasswordHash string
 	// AuthDisabled bypasses session enforcement entirely. Emergency use only.
 	AuthDisabled bool
+	// LabVoice (GYST_LAB_VOICE, exactly "1") turns on the VX-1 lab page
+	// /lab/voice and its files under /static/lab/ (served from web/lab_static/) (GYST-293). Off by default.
+	LabVoice bool
 	// Timezone is the application timezone (GYST_TIMEZONE). Empty means the
 	// clock package default. Every local calendar day is derived from it.
 	Timezone string
@@ -198,6 +201,7 @@ func Load(args []string, getenv func(string) string, readFile func(string) ([]by
 	// ParseBool treats an unset or invalid value as false.
 	c.AllowPublicFeeds, _ = strconv.ParseBool(getenv("ALLOW_PUBLIC_CALENDAR_FEEDS"))
 	c.AuthDisabled = getenv("GYST_AUTH_DISABLED") == "1"
+	c.LabVoice = getenv("GYST_LAB_VOICE") == "1"
 	c.Timezone = getenv("GYST_TIMEZONE")
 
 	c.HevyAPIKey = l.secret("HEVY_API_KEY")
@@ -324,6 +328,7 @@ func (c Config) Summary() []string {
 		"seed on empty database: " + onOff(c.LoadSeed),
 		"ALLOW_PUBLIC_CALENDAR_FEEDS: " + onOff(c.AllowPublicFeeds),
 		"GYST_AUTH_DISABLED: " + onOff(c.AuthDisabled),
+		"GYST_LAB_VOICE: " + onOff(c.LabVoice),
 		"HEALTH_AI_PROVIDER: " + aiProvider,
 		"HEALTH_AI_MODEL: " + aiModel,
 		"HEALTH_AI_VISION_MODEL: " + aiVisionModel,

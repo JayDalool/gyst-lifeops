@@ -56,6 +56,9 @@ type Handler struct {
 	// AuthDisabled is an emergency escape hatch for a lockout. It serves every
 	// route unauthenticated and logs loudly on each request; never leave it on.
 	AuthDisabled bool
+	// LabVoice turns the VX-1 lab page /lab/voice on (GYST_LAB_VOICE=1, GYST-293).
+	// Off, the route is a 404 like any unknown path.
+	LabVoice bool
 	// loginLimiter throttles failed sign-ins (GYST-VN-006). It is built in New.
 	// A nil limiter makes POST /login fail closed rather than run unthrottled.
 	loginLimiter *authlimit.Limiter
@@ -441,6 +444,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.galaxy(w, r)
 		}
+	case "lab":
+		h.lab(w, r)
 	case "more":
 		h.more(w, r)
 	case "apps":
@@ -2992,6 +2997,24 @@ func (h *Handler) render(w http.ResponseWriter, page string, data any) {
 // renderStatus renders a page with an explicit status, for a form re-shown
 // with its typed values and an error.
 func (h *Handler) renderStatus(w http.ResponseWriter, status int, page string, data any) {
+	tmpl, err := h.pageTemplate(page)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
+		serverError(w, err)
+	}
+}
+
+// pageTemplate parses the shared layout files and one page. renderStatus and
+// the lab page (lab_voice.go, which must hold its answer back until the render
+// has worked) both start here.
+func (h *Handler) pageTemplate(page string) (*template.Template, error) {
 	files := []string{
 		filepath.Join(h.TemplateDir, "layout.html"),
 		filepath.Join(h.TemplateDir, "rocket_route.html"),
@@ -3003,7 +3026,7 @@ func (h *Handler) renderStatus(w http.ResponseWriter, status int, page string, d
 		filepath.Join(h.TemplateDir, "health_components.html"),
 		filepath.Join(h.TemplateDir, page),
 	}
-	tmpl, err := template.New("layout.html").Funcs(template.FuncMap{
+	return template.New("layout.html").Funcs(template.FuncMap{
 		"primarySection": primarySection,
 		"phoneTab":       phoneTab,
 		"projectsArea":   projectsArea,
@@ -3098,17 +3121,6 @@ func (h *Handler) renderStatus(w http.ResponseWriter, status int, page string, d
 			return template.CSS(strconv.Itoa(value) + "%")
 		},
 	}).ParseFiles(files...)
-	if err != nil {
-		serverError(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if status != http.StatusOK {
-		w.WriteHeader(status)
-	}
-	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
-		serverError(w, err)
-	}
 }
 
 func taskFromRequest(r *http.Request) (models.Task, error) {

@@ -96,6 +96,19 @@ Browser behavior is intentionally small:
   project map. Three.js `0.180.0` is pinned at
   `web/static/js/vendor/three.module.js`; there is no package manager or build
   step. The adjacent project list remains the keyboard and WebGL fallback.
+- The VX-1 voice lab (`/lab/voice`, GYST-293; behind the session and
+  `GYST_LAB_VOICE=1`, off by default; temporary) uses vosk-browser `0.0.8`
+  (commit `9408929cf175`, Apache-2.0, `dist/vosk.js` sha256
+  `29504515526e974f4cb053cf08811c4de5fb2a74007c0a5a957db50eaa8d5d0c`) and the
+  small English model `vosk-model-small-en-us-0.15` (zip sha256
+  `30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498`), both
+  served from this origin under `/static/lab/vosk/` with `Cache-Control:
+  no-store`. The two binaries are not in git: `scripts/vosk/vendor.sh` fetches
+  them (npm, GitHub, alphacephei.com) and fails on any hash mismatch, run by the
+  `vosk` stage of the Dockerfile, with the pins in `web/lab_static/vosk/`
+  (`SHA256SUMS`, `PROVENANCE`). Licences: `web/lab_static/licenses/vosk-browser.txt`.
+  Only that page gets `'wasm-unsafe-eval' 'unsafe-eval'`, `worker-src blob:` and
+  `microphone=(self)`; every other response keeps the global policies.
 
 ## Data
 
@@ -863,8 +876,9 @@ A job kind may name one integration (`JobKind.Integration`; a code map, so the
 jobs table has no new column). The engine accepts such a kind only when it has
 the gate (`SetIntegrations`) and the name is in the registry. The gate is read at
 five places: the claim (a closed kind is not claimed), the start of `Process`,
-before each send, at every lease renewal (a closed gate cancels the work and
-stops renewing), and in `Permit.Use` (`ErrTooLate`). Reconciliation of effects in
+before each send, at every lease renewal (only a real revoke cancels the work
+and stops renewing; a failed read keeps renewing), and in `Permit.Use`
+(`ErrTooLate`). Reconciliation of effects in
 doubt asks a provider only while the adapter's integration is on, and does not
 count the check meanwhile.
 
@@ -879,7 +893,9 @@ job with an effect `sending` is left alone: it loses renewal, its lease ends
 within one lease (30 s), and recovery makes the effect `unknown`; it is never
 sent again. A gate read that FAILS refuses the claim but ends nothing: only
 `Revoked` true ends jobs, so a disk hiccup can't throw away a live integration's
-work. Held jobs stay held after Turn on again.
+work. A claimed job that meets a failed read at the start of `Process` or between
+effects goes back to `ready`, due one 5 s tick later, with no failure counted
+(`ReleaseJob`); the claim's own +1 on `attempts` stays. Held jobs stay held after Turn on again.
 
 ### The AI key in the store, and the credentials command (GYST-201 K5)
 
