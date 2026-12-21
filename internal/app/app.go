@@ -101,7 +101,9 @@ func New(cfg Config) (*App, error) {
 		// Fixed text only: the driver error can name tables and files.
 		log.Printf("spend ledger: expire stale reservations at startup failed")
 	}
-	spendMeter := &spendmeter.Meter{Ledger: spendLedger}
+	// Routes is nil in the plain build, which means the three real provider
+	// routes; only a -tags browsercheck build returns loopback routes (GYST-305).
+	spendMeter := &spendmeter.Meter{Ledger: spendLedger, Routes: spendmeter.BrowsercheckRoutes()}
 
 	repo := repository.New(database)
 	// Group projects that have no roadmap into the dashboard roadmap once, here,

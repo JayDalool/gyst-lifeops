@@ -21,9 +21,68 @@ const foods = `{"items":[` +
 	`{"name":"Test flatbread","role":"side","est_grams":null,"est_kcal":null,"est_protein_g":null,"est_carbs_g":null,"est_fat_g":null,"confidence":0.6,"visible":true,"notes":""}],` +
 	`"uncertainties":["Fictional reply from the fake provider"],"questions":[]}`
 
-func message(text string) string {
-	b := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text)
-	return `{"id":"msg_fake","type":"message","role":"assistant","model":"fake","stop_reason":"end_turn","content":[{"type":"text","text":"` + b + `"}],"usage":{"input_tokens":1,"output_tokens":1}}`
+// maxModelBytes caps the echoed model name; anything longer or empty becomes
+// "fake" so the reply stays small and the meter prices nothing odd.
+const maxModelBytes = 64
+
+// message builds the reply with json.Marshal. It echoes the requested model
+// (GYST-305): the spend meter prices a reply by its served model, and a fixed
+// "fake" resolved to no price, so every row settled unclear and three photos
+// in a row paused AI.
+func message(model, text string) string {
+	if model == "" || len(model) > maxModelBytes {
+		model = "fake"
+	}
+	type block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	type usage struct {
+		In  int `json:"input_tokens"`
+		Out int `json:"output_tokens"`
+	}
+	reply := struct {
+		ID         string  `json:"id"`
+		Type       string  `json:"type"`
+		Role       string  `json:"role"`
+		Model      string  `json:"model"`
+		StopReason string  `json:"stop_reason"`
+		Content    []block `json:"content"`
+		Usage      usage   `json:"usage"`
+	}{"msg_fake", "message", "assistant", model, "end_turn", []block{{"text", text}}, usage{1, 1}}
+	b, _ := json.Marshal(reply)
+	return string(b)
+}
+
+// newHandler is the fake's one route, split out of main so a test can drive it.
+func newHandler(mode string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		// Only the model name is printed, so a browser check can see which
+		// model the app asked for. The image and prompt are never logged.
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &req)
+		log.Printf("request: model=%q", req.Model)
+		w.Header().Set("Content-Type", "application/json")
+		switch mode {
+		case "credit":
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"billing_error","message":"fictional"}}`)
+		case "spend":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits (fictional)"}}`)
+		default:
+			if strings.Contains(string(body), "json_schema") {
+				_, _ = io.WriteString(w, message(req.Model, foods))
+			} else {
+				_, _ = io.WriteString(w, message(req.Model, "Fictional coach reply."))
+			}
+		}
+	})
+	return mux
 }
 
 func main() {
@@ -34,31 +93,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	http.HandleFunc("/v1/messages", func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-		// Only the model name is printed, so a browser check can see which
-		// model the app asked for. The image and prompt are never logged.
-		var req struct {
-			Model string `json:"model"`
-		}
-		_ = json.Unmarshal(body, &req)
-		log.Printf("request: model=%q", req.Model)
-		w.Header().Set("Content-Type", "application/json")
-		switch *mode {
-		case "credit":
-			w.WriteHeader(http.StatusPaymentRequired)
-			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"billing_error","message":"fictional"}}`)
-		case "spend":
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"You have reached your specified API usage limits (fictional)"}}`)
-		default:
-			if strings.Contains(string(body), "json_schema") {
-				_, _ = io.WriteString(w, message(foods))
-			} else {
-				_, _ = io.WriteString(w, message("Fictional coach reply."))
-			}
-		}
-	})
 	fmt.Printf("http://%s/\n", ln.Addr())
-	log.Fatal(http.Serve(ln, nil))
+	log.Fatal(http.Serve(ln, newHandler(*mode)))
 }
