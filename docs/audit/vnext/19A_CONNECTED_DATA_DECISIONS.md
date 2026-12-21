@@ -78,12 +78,26 @@ N1, N5 and S28 are superseded; S14 and S4 are superseded in part. They stay coun
 
 **Secrets layout** (the design these entries and ADR 0002 rely on; mail plan §5):
 
-- OAuth **client IDs and secrets** come from the environment file, set by Jay.
-  They are never stored in the database or the repository.
-- Each account's **refresh token**, or its IMAP app password, is encrypted in
-  the main database (AES-256-GCM, the same pattern as the AI key, with the
-  data key in a `0600` file beside the database). Refresh tokens are never
-  kept in environment variables or the repository.
+- OAuth **client secrets** are entered by Jay on the Integrations card in
+  Settings and stored as sealed `oauth_client` rows under GYST-201's
+  credential store rules (`internal/sealbox`, one key file each), beside
+  `integration_credentials`, where the AI key already lives; the **client
+  ID** is not a secret and is stored in plain form with the connection. Only
+  the preview instance may read them from a Jay-only `0600` file. Neither is
+  ever in the repository. (Amended by Jay's decision of 2026-12-19, which
+  replaced "client IDs and secrets come from the environment file"; see
+  [ADR 0017](../../adr/0017-integrations-foundation.md), pending, and the 09
+  §D.1 exception.)
+- Each account's **refresh token** is an `integration_credentials` row of
+  kind `oauth_refresh`, sealed with `internal/sealbox` (AES-256-GCM) under its
+  own 32-byte key file in `data/credentials/` (`0600`, folder `0700`, never in
+  the database, a backup or the environment), so deleting that one file on
+  revoke means a restored older backup cannot open it again. Refresh tokens
+  are never kept in environment variables or the repository. An IMAP app
+  password has no kind in the merged store (ADR 0017 connects Zoho with
+  OAuth). (Amended: the key layout is GYST-201's merged credential store,
+  migration `20261219100000_integration_credentials.sql`, which replaced one
+  shared data key file beside the database.)
 - Access tokens stay in memory. Connecting, reconnecting and removing an
   account need the GYST password again.
 
