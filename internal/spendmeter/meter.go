@@ -51,10 +51,25 @@ const (
 // reply before the caller sees the body.
 type Meter struct {
 	Ledger *Ledger
+	// Gate, when set, is the integration gate (GYST-201 K2b). It is asked
+	// before any reservation: a switched-off provider reserves and sends
+	// nothing, and a revoke cancels a request in flight. Nil in tests that
+	// don't use it.
+	Gate Gate
 	// Next performs the real send. Nil means http.DefaultTransport.
 	Next   http.RoundTripper
 	Routes []Route // nil means DefaultRoutes
 }
+
+// Gate tracks a running request of one provider and refuses it when that
+// provider's integration is switched off. services.Integrations implements it.
+type Gate interface {
+	Track(ctx context.Context, provider string) (context.Context, func(), error)
+}
+
+// ErrIntegrationOff: the provider's integration is switched off. Nothing was
+// reserved and nothing was sent.
+var ErrIntegrationOff = errors.New("spendmeter: this AI provider is switched off")
 
 // Label names the agent and task of one AI call. The adapter sets it on the
 // request context; a request without a known pair is refused. The spending
@@ -169,6 +184,19 @@ func (m *Meter) RoundTrip(req *http.Request) (*http.Response, error) {
 	amount, err := Bound(body)
 	if err != nil {
 		return nil, err
+	}
+
+	// The integration gate comes before the reservation (plan review C7): a
+	// switched-off provider reserves nothing, and a revoke cancels this request
+	// while it is on the wire. Tracking ends when this call returns, which is
+	// after the reply has been read.
+	if m.Gate != nil {
+		tctx, release, gerr := m.Gate.Track(req.Context(), provider)
+		if gerr != nil {
+			return nil, ErrIntegrationOff
+		}
+		defer release()
+		req = req.WithContext(tctx)
 	}
 
 	// A request cancelled while it was being checked never reserves.

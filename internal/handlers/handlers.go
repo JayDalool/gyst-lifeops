@@ -48,6 +48,9 @@ type Handler struct {
 	N8NURL        string
 	// automationLimit caps accepted events per minute.
 	automationLimit automationLimiter
+	// Jobs reports whether external sends are open (GYST-200 J5). Nil means the
+	// job runner has not started; the page says so.
+	Jobs JobsGate
 	// Auth holds the password hash used to sign in. Never rendered or logged.
 	Auth services.AuthConfig
 	// AuthDisabled is an emergency escape hatch for a lockout. It serves every
@@ -354,6 +357,8 @@ type SettingsData struct {
 	Backup        backupView
 	Spend         spendView
 	Secretary     secretaryCard
+	Integrations  integrationsCard
+	Jobs          jobsRow
 }
 
 // backupView is the Data card's backup line (GYST-184). It holds fixed words
@@ -2463,6 +2468,11 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		http.Redirect(w, r, "/settings#prayer", http.StatusSeeOther)
 		return
 	}
+	// GET and HEAD /settings/jobs: the read-only job list (GYST-200 J5).
+	if len(segments) == 2 && segments[1] == "jobs" {
+		h.jobsPage(w, r)
+		return
+	}
 	// POST /settings/ai: save or remove the AI provider settings and key
 	// (GYST-169). Needs the password again.
 	if len(segments) == 2 && segments[1] == "ai" {
@@ -2479,6 +2489,12 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 	// password again.
 	if len(segments) == 2 && segments[1] == "secretary" {
 		h.secretarySwitchPost(w, r)
+		return
+	}
+	// POST /settings/integrations/revoke and /on: switch an integration off or
+	// on again (GYST-201). Each needs the password on that request.
+	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "revoke" || segments[2] == "on") {
+		h.integrationsPost(w, r, segments[2] == "on")
 		return
 	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
@@ -2515,7 +2531,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary")), IntegrationsNotice: integrationsNotice(r.URL.Query().Get("integrations"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.

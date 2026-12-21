@@ -154,15 +154,15 @@ func countWrites(t *testing.T, database *sql.DB) int {
 // waiter must not reach the database before its handoff, and the waiting
 // critical writer must get BEGIN within a bound that follows the machine.
 //
-// GYST-263: the bound used to be a fixed 1 s, which a loaded CI runner broke
-// with no bug present: the bodies sleep longer, and the gap rule then adds
-// more 110 ms gaps. Each rep now first runs the same bodies one at a time
-// (same pools, same work, no queue contention) and the limit is
-// max(1 s, 2*baseline + one gap per gapAfter of chain time). Still proved on
-// every rep, never retried: strict FIFO order, no BEGIN before handoff, the
-// critical marker row, and that the chain pays at most the gap rule's cost
-// over the serial work, so a gap before every handoff or a lost handoff still
-// fails. No longer measured: absolute wall time on a loaded runner.
+// GYST-283: the GYST-263 bound came from a serial baseline measured before
+// the chain, so a runner stall inside the chain only (CI 2026-12-19: 1.53 s
+// against a 1.27 s limit, baseline 415 ms) failed it with no bug present. The
+// limit now follows the chain's own timeline, taken from the queue's clock and
+// timer seams: time the turn was held by work (body, INSERT, COMMIT, connection
+// return), plus the gaps the gap rule allows, plus a fixed allowance for all
+// handoffs together. Still proved on every rep, never retried: strict FIFO
+// order, no BEGIN before handoff, the critical marker row, and that a gap
+// before every handoff, a slow or lost handoff or out-of-order admission fails.
 func TestImmediateTxFIFOAdmissionAndCriticalWait(t *testing.T) {
 	type load struct {
 		name   string
@@ -184,7 +184,9 @@ func TestImmediateTxFIFOAdmissionAndCriticalWait(t *testing.T) {
 	for _, ld := range loads {
 		t.Run(ld.name, func(t *testing.T) {
 			var waits []time.Duration
-			var lastBaseline, lastLimit time.Duration
+			var overheads []time.Duration
+			var lastWork time.Duration
+			var lastGaps, lastAllowed int
 			for rep := 0; rep < reps; rep++ {
 				path := newWritesFile(t)
 				a := openCountedPool(t, path, 2, 0, nil)
@@ -193,27 +195,32 @@ func TestImmediateTxFIFOAdmissionAndCriticalWait(t *testing.T) {
 				if qa != qb {
 					t.Fatal("two pools for one file got two queues")
 				}
-				// Serial baseline for this rep (id -2 keeps the marker check intact).
-				baseStart := time.Now()
-				for i, d := range ld.bodies {
-					repo := a.repo
-					if i%2 == 1 {
-						repo = b.repo
+				// Timeline seams, installed before any writer goroutine starts. The
+				// gap callback also calls now(), and that call is not a release.
+				var tlMu sync.Mutex
+				var rels []time.Time
+				var gaps int
+				var gapFiring atomic.Bool
+				qa.now = func() time.Time {
+					n := time.Now()
+					if !gapFiring.Load() {
+						tlMu.Lock()
+						rels = append(rels, n)
+						tlMu.Unlock()
 					}
-					d := d
-					if err := repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
-						time.Sleep(d)
-						_, err := conn.ExecContext(context.Background(), "INSERT INTO writes VALUES (-2)")
-						return err
-					}); err != nil {
-						t.Fatalf("baseline writer failed: %v", err)
-					}
+					return n
 				}
-				baseline := time.Since(baseStart)
-				limit := 2*baseline + writeQueueGapFor*(1+2*baseline/writeQueueGapAfter)
-				if limit < time.Second {
-					limit = time.Second
+				qa.after = func(d time.Duration, f func()) {
+					tlMu.Lock()
+					gaps++
+					tlMu.Unlock()
+					time.AfterFunc(d, func() {
+						gapFiring.Store(true)
+						defer gapFiring.Store(false)
+						f()
+					})
 				}
+				starts := make([]time.Time, len(ld.bodies))
 				beginsBefore := b.begins.Load()
 				var orderMu sync.Mutex
 				var order []int
@@ -245,6 +252,7 @@ func TestImmediateTxFIFOAdmissionAndCriticalWait(t *testing.T) {
 					go func(id int, d time.Duration, repo *Repository) {
 						defer wg.Done()
 						errs <- repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
+							starts[id] = time.Now()
 							mark(id)
 							time.Sleep(d)
 							_, err := conn.ExecContext(context.Background(), "INSERT INTO writes VALUES (?)", id)
@@ -259,11 +267,13 @@ func TestImmediateTxFIFOAdmissionAndCriticalWait(t *testing.T) {
 				}
 				// The critical writer joins last, without a priority jump.
 				var critical time.Duration
+				var critStart time.Time
 				critIn := make(chan struct{})
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
 					start := time.Now()
+					critStart = start
 					errs <- b.repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
 						critical = time.Since(start)
 						mark(1000)
@@ -273,6 +283,7 @@ func TestImmediateTxFIFOAdmissionAndCriticalWait(t *testing.T) {
 					close(critIn)
 				}()
 				waitFor(t, "critical to enroll", func() bool { return qa.length() == len(ld.bodies)+1 })
+				closed := time.Now()
 				close(hold)
 				wg.Wait()
 				<-critIn
@@ -290,19 +301,41 @@ func TestImmediateTxFIFOAdmissionAndCriticalWait(t *testing.T) {
 				if fmt.Sprint(order) != fmt.Sprint(want) {
 					t.Fatalf("acquisition order %v, want %v", order, want)
 				}
+				n := len(ld.bodies)
+				if len(rels) != n+1 {
+					t.Fatalf("contended releases = %d, want %d (holder plus each writer once)", len(rels), n+1)
+				}
+				pre := closed.Sub(critStart)
+				work := rels[0].Sub(closed)
+				for i := 0; i < n; i++ {
+					work += rels[i+1].Sub(starts[i])
+				}
+				span := rels[n].Sub(rels[0])
+				allowedGaps := 1 + int(span/writeQueueGapAfter)
+				overhead := critical - pre - work - time.Duration(gaps)*writeQueueGapFor
+				const handoffAllowance = 250 * time.Millisecond
+				if gaps > allowedGaps {
+					t.Fatalf("gaps = %d, allowed %d (span %v, critical %v, work %v)", gaps, allowedGaps, span, critical, work)
+				}
+				if overhead > handoffAllowance {
+					t.Fatalf("handoff overhead %v > %v (critical %v, pre %v, work %v, gaps %d)", overhead, handoffAllowance, critical, pre, work, gaps)
+				}
+				limit := pre + work + time.Duration(allowedGaps)*writeQueueGapFor + handoffAllowance
 				if critical > limit {
-					t.Fatalf("critical writer waited %v, limit %v (serial baseline %v)", critical, limit, baseline)
+					t.Fatalf("critical writer waited %v, limit %v (pre %v, work %v, gaps %d of %d, overhead %v)", critical, limit, pre, work, gaps, allowedGaps, overhead)
 				}
 				var marker int
 				if err := a.db.QueryRow("SELECT count(*) FROM writes WHERE id = 1000").Scan(&marker); err != nil || marker != 1 {
 					t.Fatalf("critical marker rows = %d, %v", marker, err)
 				}
 				waits = append(waits, critical)
-				lastBaseline, lastLimit = baseline, limit
+				overheads = append(overheads, overhead)
+				lastWork, lastGaps, lastAllowed = work, gaps, allowedGaps
 			}
+			sort.Slice(overheads, func(i, j int) bool { return overheads[i] < overheads[j] })
 			sort.Slice(waits, func(i, j int) bool { return waits[i] < waits[j] })
-			t.Logf("GYST-249 c1 %s: reps=%d min=%v p50=%v max=%v errors=0 (enrol to BEGIN, limit max(1s, 2*baseline+gaps), last baseline %v, last limit %v)",
-				ld.name, reps, waits[0], waits[len(waits)/2], waits[len(waits)-1], lastBaseline, lastLimit)
+			t.Logf("GYST-249 c1 %s: reps=%d min=%v p50=%v max=%v errors=0 (enrol to BEGIN; overhead min=%v p50=%v max=%v; last rep work %v, gaps %d of %d allowed)",
+				ld.name, reps, waits[0], waits[len(waits)/2], waits[len(waits)-1], overheads[0], overheads[len(overheads)/2], overheads[len(overheads)-1], lastWork, lastGaps, lastAllowed)
 		})
 	}
 }

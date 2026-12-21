@@ -1,18 +1,15 @@
 package services
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
+	"context"
 	"errors"
-	"io"
 	"os"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/sealbox"
 )
 
 // AI provider settings (GYST-169, Issue #218). The API key is write-only: it
@@ -25,7 +22,7 @@ const (
 	AIProviderOpenAI    = "openai"
 	AIProviderAnthropic = "anthropic"
 
-	aiDataKeyBytes = 32
+	aiDataKeyBytes = sealbox.KeyBytes
 	aiKeyMinLen    = 20
 	aiKeyMaxLen    = 300
 	aiModelMaxLen  = 64
@@ -76,38 +73,23 @@ type AIConfig struct {
 func (s *Service) dataKeyPath() string { return s.AIKeyPath }
 
 // loadDataKey reads the data key. A missing file is os.ErrNotExist; anything
-// else wrong with it is ErrAIKeyFile.
+// else wrong with it is ErrAIKeyFile. The file rules (regular file, 32 bytes,
+// closed to others, ours, not a link) are sealbox's, shared with the
+// credential store (GYST-201 K1).
 func (s *Service) loadDataKey() ([]byte, error) {
-	path := s.dataKeyPath()
-	if path == "" {
+	key, err := sealbox.ReadKeyFile(s.dataKeyPath())
+	switch {
+	case err == nil:
+		return key, nil
+	case errors.Is(err, sealbox.ErrKeyMissing):
+		return nil, os.ErrNotExist
+	default:
 		return nil, ErrAIKeyFile
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, os.ErrNotExist
-		}
-		return nil, ErrAIKeyFile
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != aiDataKeyBytes {
-		return nil, ErrAIKeyFile
-	}
-	// Windows has no Unix mode bits to check; elsewhere group and other access
-	// make the key file untrustworthy.
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return nil, ErrAIKeyFile
-	}
-	key := make([]byte, aiDataKeyBytes)
-	if _, err := io.ReadFull(f, key); err != nil {
-		return nil, ErrAIKeyFile
-	}
-	return key, nil
 }
 
-// ensureDataKey returns the data key, creating the file (mode 0600, O_EXCL)
-// on first save.
+// ensureDataKey returns the data key, creating the file (mode 0600, O_EXCL,
+// file and folder synced) on first save.
 func (s *Service) ensureDataKey() ([]byte, error) {
 	key, err := s.loadDataKey()
 	if err == nil {
@@ -116,70 +98,28 @@ func (s *Service) ensureDataKey() ([]byte, error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	path := s.dataKeyPath()
-	fresh := make([]byte, aiDataKeyBytes)
-	if _, err := rand.Read(fresh); err != nil {
-		return nil, ErrAIKeyFile
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	fresh, err := sealbox.CreateKeyFile(s.dataKeyPath())
 	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			// Lost a race with another process, or something (such as a
-			// dangling symlink) already sits at the path.
-			key, lerr := s.loadDataKey()
-			if lerr != nil {
-				return nil, ErrAIKeyFile
-			}
-			return key, nil
+		// Lost a race with another process, or something (such as a dangling
+		// symlink) already sits at the path.
+		key, lerr := s.loadDataKey()
+		if lerr != nil {
+			return nil, ErrAIKeyFile
 		}
-		return nil, ErrAIKeyFile
-	}
-	_, werr := f.Write(fresh)
-	if werr == nil {
-		werr = f.Sync()
-	}
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		_ = os.Remove(path)
-		return nil, ErrAIKeyFile
+		return key, nil
 	}
 	return fresh, nil
-}
-
-func aiAEAD(dataKey []byte) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(dataKey)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
 }
 
 func aiAAD(provider string) []byte { return []byte(aiKeyAADPrefix + provider) }
 
 func encryptAIKey(dataKey []byte, provider, apiKey string) (ciphertext, nonce []byte, err error) {
-	aead, err := aiAEAD(dataKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	nonce = make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, nil, err
-	}
-	return aead.Seal(nil, nonce, []byte(apiKey), aiAAD(provider)), nonce, nil
+	return sealbox.Seal(dataKey, aiAAD(provider), []byte(apiKey))
 }
 
 // decryptAIKey fails on any tampering with the ciphertext, nonce or provider.
 func decryptAIKey(dataKey []byte, provider string, ciphertext, nonce []byte) (string, error) {
-	aead, err := aiAEAD(dataKey)
-	if err != nil {
-		return "", err
-	}
-	if len(nonce) != aead.NonceSize() {
-		return "", errors.New("bad nonce")
-	}
-	plain, err := aead.Open(nil, nonce, ciphertext, aiAAD(provider))
+	plain, err := sealbox.Open(dataKey, aiAAD(provider), ciphertext, nonce)
 	if err != nil {
 		return "", err
 	}
@@ -198,6 +138,21 @@ func (s *Service) AISettings() (AISettingsView, error) {
 		return AISettingsView{Provider: AIProviderOpenAI}, nil
 	}
 	view := AISettingsView{Provider: row.Provider, ChatModel: row.ChatModel, PhotoModel: row.PhotoModel}
+	if st := s.aiStore(); st != nil {
+		ctx := context.Background()
+		if row.KeyCiphertext != nil {
+			view.KeyUnreadable = true // not moved yet and can't be: shown as unreadable
+		}
+		if s.hasStoredAIKey(ctx, row.Provider) {
+			if o, err := s.aiKeyOpen(ctx, row.Provider); err == nil {
+				view.KeySaved, view.KeyUnreadable = true, false
+				view.KeySavedOn = s.keySavedDate(o.Row.CreatedAt)
+			} else {
+				view.KeyUnreadable = true
+			}
+		}
+		return view, nil
+	}
 	if row.KeyCiphertext == nil {
 		return view, nil
 	}
@@ -249,6 +204,13 @@ func (s *Service) AIEffective() (AIConfig, bool) {
 	if err != nil || row == nil {
 		return AIConfig{}, false
 	}
+	if st := s.aiStore(); st != nil {
+		key, err := s.aiKeyText(context.Background(), row.Provider)
+		if err != nil {
+			return AIConfig{}, false
+		}
+		return AIConfig{Provider: row.Provider, Key: key, ChatModel: row.ChatModel, PhotoModel: row.PhotoModel}, true
+	}
 	key, ok := s.decryptRow(row)
 	if !ok {
 		return AIConfig{}, false
@@ -293,6 +255,9 @@ func (s *Service) SaveAISettings(in AISettingsInput) error {
 		Provider: in.Provider, ChatModel: in.ChatModel, PhotoModel: in.PhotoModel,
 		UpdatedAt: clock.FormatInstant(s.Now()),
 	}
+	if st := s.aiStore(); st != nil {
+		return s.saveWithStore(st, existing, row, in)
+	}
 	switch {
 	case in.APIKey != "":
 		dataKey, err := s.ensureDataKey()
@@ -320,7 +285,44 @@ func (s *Service) SaveAISettings(in AISettingsInput) error {
 func (s *Service) RemoveAIKey() error {
 	s.aiMu.Lock()
 	defer s.aiMu.Unlock()
+	if st := s.aiStore(); st != nil {
+		ctx := context.Background()
+		// Both providers: a key kept for the one not selected is not hidden.
+		for _, p := range []string{AIProviderOpenAI, AIProviderAnthropic} {
+			if err := st.Remove(ctx, p, CredentialKindAIKey, ""); err != nil {
+				return ErrAIStore
+			}
+		}
+		if _, err := s.Repo.ClearAIKey(clock.FormatInstant(s.Now())); err != nil {
+			return ErrAIStore
+		}
+		return nil
+	}
 	if _, err := s.Repo.ClearAIKey(clock.FormatInstant(s.Now())); err != nil {
+		return ErrAIStore
+	}
+	return nil
+}
+
+// saveWithStore saves the provider and models in ai_settings and a new key in
+// the credential store (GYST-201 K5). The key is written first: a failure after
+// it leaves the old provider selected with no key for it, so AI is off, never
+// on with the wrong key.
+func (s *Service) saveWithStore(st *CredentialStore, existing *repository.AISettingsRow, row repository.AISettingsRow, in AISettingsInput) error {
+	ctx := context.Background()
+	if in.APIKey != "" {
+		err := st.Store(ctx, StoreInput{
+			Integration: in.Provider, Kind: CredentialKindAIKey, ScopeProfile: aiKeyScope,
+			Secret: sealbox.NewSecret([]byte(in.APIKey)), ClearLegacyAIKey: true,
+		})
+		if err != nil {
+			return mapStoreError(err)
+		}
+	} else if existing != nil && existing.Provider != in.Provider && !s.hasStoredAIKey(ctx, in.Provider) &&
+		(s.hasStoredAIKey(ctx, existing.Provider) || existing.KeyCiphertext != nil) {
+		return userError("Enter the API key for the new provider.")
+	}
+	if err := s.Repo.SaveAISettings(row); err != nil {
 		return ErrAIStore
 	}
 	return nil
