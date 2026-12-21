@@ -20,7 +20,7 @@ import (
 // Every secret is made up.
 
 const (
-	clientGate    = "google_calendar_client"
+	clientGate = "google_calendar_client"
 	// Not "fictional-...": the leak scan matches any 12-character window of a
 	// planted value, and the (public) client ID is stored in plain text.
 	clientTestID  = "cid-0123456789.apps.example"

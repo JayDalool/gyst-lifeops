@@ -14,7 +14,9 @@ import (
 
 	"lifeops-tracker/internal/authlimit"
 	"lifeops-tracker/internal/clock"
+	"lifeops-tracker/internal/leakscan"
 	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/sealbox"
 	"lifeops-tracker/internal/services"
 	"lifeops-tracker/internal/spendmeter"
 )
@@ -57,14 +59,63 @@ func TestIntegrationsCardListsStatesWithoutSecrets(t *testing.T) {
 	}
 	i := strings.Index(body, `id="integrations"`)
 	card := body[i : i+strings.Index(body[i:], "</section>")]
-	// GYST-290: "google" left this list because the three Google and Zoho grants
-	// are now rows of the card; what must stay off it is a host, a scope word
-	// and any value.
+	// GYST-290: a grant name such as "google" is public and is on the card by
+	// design (also in audit rows, gate rows and logs), so no scan lists it; what
+	// must stay off the card is a host, a scope word and any value.
 	for _, bad := range []string{"fictional-token-0000000001", "key_id", ".key", "oauth", "scope", "googleapis", "client_secret="} {
 		if strings.Contains(card, bad) {
 			t.Errorf("page shows %q", bad)
 		}
 	}
+
+	// GYST-290: with every kind of value behind the card (a saved client pair, a
+	// stored refresh token, an account row whose label is an address), the card
+	// shows none of them: while the client is saved, and after it is removed.
+	planted := leakscan.Planted()
+	f.freshLimiter()
+	if rec := f.integPost("/settings/integrations/client", clientForm(planted[10].Value), oauthPrivateHost); rec.Code != http.StatusSeeOther {
+		t.Fatalf("save client = %d", rec.Code)
+	}
+	acct, err := services.NewAccountRef()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.env.Svc.Gate.Store.Store(t.Context(), services.StoreInput{Integration: "google_calendar", Kind: services.CredentialKindOAuthRefresh,
+		Account: acct, ScopeProfile: "google_calendar.v1", Secret: sealbox.NewSecret([]byte(planted[1].Value))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.env.DB.Exec(`INSERT INTO integration_connections(integration, account_ref, account_label, display_label, updated_at)
+		VALUES ('google_calendar', ?, 'main', 'pat@example.com', '2026-12-01T00:00:00.000000000Z')`, acct); err != nil {
+		t.Fatal(err)
+	}
+	cardOf := func() string {
+		b := html.UnescapeString(f.do(http.MethodGet, "/settings", nil).Body.String())
+		j := strings.Index(b, `id="integrations"`)
+		if j < 0 {
+			t.Fatal("no integrations card")
+		}
+		return b[j : j+strings.Index(b[j:], "</section>")]
+	}
+	check := func(when string) {
+		c := cardOf()
+		for _, fd := range leakscan.New(planted).Scan("card", []byte(c)) {
+			t.Errorf("%s: %s", when, fd.String())
+		}
+		for _, absent := range []string{oauthClientID, oauthClientID[:len(oauthClientID)-4], "0123456789", "pat@example.com"} {
+			if strings.Contains(c, absent) {
+				t.Errorf("%s: card shows %q", when, absent)
+			}
+		}
+	}
+	check("client saved")
+	if c := cardOf(); !strings.Contains(c, "Google Calendar client") || !strings.Contains(c, "ID ending") {
+		t.Fatal("the saved state is not on the card: the check would prove nothing")
+	}
+	f.freshLimiter()
+	if rec := f.integPost("/settings/integrations/client/remove", url.Values{"integration": {"google_calendar"}, "password": {testPassword}}, oauthPrivateHost); rec.Code != http.StatusSeeOther {
+		t.Fatalf("remove client = %d", rec.Code)
+	}
+	check("client removed")
 }
 
 func TestRevokeNeedsPasswordSameOriginAndPost(t *testing.T) {
