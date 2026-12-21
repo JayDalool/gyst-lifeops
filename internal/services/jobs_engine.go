@@ -394,8 +394,9 @@ func (e *JobEngine) Process(ctx context.Context, j *repository.Job) {
 		}
 	}()
 	// Gate check 2 of 4: a claim that slipped in before the revoke is ended
-	// before any work. The kind is not run; the job and its planned effects are
-	// held by the second transaction, which this also runs.
+	// before any work. The kind is not run. A confirmed revoke ends the closed
+	// integrations' jobs; a gate read that fails hands the job back to ready,
+	// one tick later, and counts no failure.
 	if !e.integrationOpen(ctx, kind) {
 		e.closedOrUnreadable(ctx, j, kind)
 		return
