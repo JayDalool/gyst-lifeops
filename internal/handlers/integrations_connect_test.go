@@ -394,3 +394,39 @@ func TestForgedForwardedHeadersDoNotOpenConnect(t *testing.T) {
 		t.Error("a refused connect left state")
 	}
 }
+
+// GYST-306: the callback address is the configured base, never a host the
+// request names. A connect from the private host that carries forwarded
+// headers naming a foreign host still gets the real consent URL, with no trace
+// of the foreign host, and the callback with that state still connects.
+func TestConnectIgnoresForwardedHostsForTheCallbackAddress(t *testing.T) {
+	const foreign = "foreign-host.example.invalid"
+	f := connectFixture(t)
+	f.saveClient("google_mail")
+	f.freshLimiter()
+	rec := f.do(http.MethodPost, "/settings/integrations/connect", connectForm("google_mail", "main"), func(r *http.Request) {
+		r.Host = oauthPrivateHost
+		r.Header.Set("X-Forwarded-Host", foreign)
+		r.Header.Set("Forwarded", "host="+foreign+";proto=https")
+		r.Header.Set("X-Forwarded-Proto", "https")
+	})
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("connect = %d", rec.Code)
+	}
+	loc := rec.Header().Get("Location")
+	to, err := url.Parse(loc)
+	if err != nil || to.Host != "accounts.google.com" || to.Query().Get("redirect_uri") != connectBase+"/integrations/google/callback" {
+		t.Fatalf("consent URL %q %v", loc, err)
+	}
+	if strings.Contains(strings.ToLower(loc), foreign) || strings.Contains(strings.ToLower(rec.Body.String()), foreign) {
+		t.Errorf("the foreign host is in the answer")
+	}
+	back := "/integrations/google/callback?state=" + url.QueryEscape(to.Query().Get("state")) + "&code=authcode-123"
+	cb := f.do(http.MethodGet, back, nil, func(r *http.Request) { r.Host = oauthPrivateHost })
+	if cb.Code != http.StatusSeeOther || cb.Header().Get("Location") != "/settings?integrations=connected#integrations" {
+		t.Errorf("callback = %d to %q", cb.Code, cb.Header().Get("Location"))
+	}
+	if f.accountRows() != 1 {
+		t.Errorf("%d account rows", f.accountRows())
+	}
+}
