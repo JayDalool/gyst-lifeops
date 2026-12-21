@@ -305,5 +305,5 @@ var galaxySceneHashes = map[string]string{
 	"galaxy.js":          "3dd964566261729bb157c7814065973f62bb126229b47d84697c8727e298541f",
 	"galaxy-camera.js":   "1560d2b97f6a34e03a3cf7a3b8212cdcadd8f70af8a83f202cd46fc3fecb05d9",
 	"galaxy-gestures.js": "b874c2b7cc445fa0f074873eaa75bb196d4b888f83dea0fb0b43444142b55fda",
-	"app.js":             "39872f885488f9827bfa9ff6a1a0db324cf63691e125449c2bfbee2f3ec79761",
+	"app.js":             "1575840e08fb24ac5ec2fd9bd903cc2ea83c78a5008c69ac3c96683308375b80",
 }

@@ -50,7 +50,12 @@ func TestPrayerAlertReachesOtherDevicesWhenOneDeviceIsOff(t *testing.T) {
 		rand.Read(authSecret)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			plain := decryptWebPush(t, raw, key, authSecret)
+			plain, err := decryptWebPush(raw, key, authSecret)
+			if err != nil {
+				t.Errorf("fake push server: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			mu.Lock()
 			d.bodies = append(d.bodies, plain)
 			d.hits++
