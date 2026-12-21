@@ -2497,6 +2497,13 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.integrationsPost(w, r, segments[2] == "on")
 		return
 	}
+	// POST /settings/integrations/client and /client/remove: a grant's OAuth
+	// client pair (GYST-290). Each needs the password on that request.
+	if len(segments) >= 3 && len(segments) <= 4 && segments[1] == "integrations" && segments[2] == "client" &&
+		(len(segments) == 3 || segments[3] == "remove") {
+		h.integrationsClientPost(w, r, len(segments) == 4)
+		return
+	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
 	// included. Behind the session guard (not auth-exempt) and the
 	// same-origin guard; GET is 405.

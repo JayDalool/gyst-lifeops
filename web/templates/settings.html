@@ -214,7 +214,7 @@
 {{if .Integrations.Rows}}
 <section class="card mt-16 settings-card" id="integrations">
   <h2 class="section-title">Integrations</h2>
-  <p class="meta measure mt-8">Switching one off stops its requests at once and keeps it off, even after a restore. The tokens of these services stay in the server environment; GYST only stops using them. Remove the variable on the server too.</p>
+  <p class="meta measure mt-8">Switching one off stops its requests at once and keeps it off, even after a restore. The Hevy, GitHub, Jira and Slack tokens stay in the server environment; GYST only stops using them, so remove the variable on the server too. The Google and Zoho client secrets are saved here, sealed on the server, and never shown again.</p>
   {{with .Integrations.Notice}}<p class="meta mt-8" role="status">{{.}}</p>{{end}}
   {{with .Integrations.Error}}<p class="warn-note mt-8" role="alert">{{.}}</p>{{end}}
   <ul class="list mt-8">
@@ -230,6 +230,25 @@
         </div>
         {{end}}
       </form>
+      {{if .Grant}}
+      <div class="form-stack mt-16" data-client-state="{{if .Client.Saved}}saved{{else}}unset{{end}}">
+        <p><b>{{.Label}} client</b> <span class="meta">· {{if .Client.Saved}}Saved {{.Client.SavedOn}}{{if .Client.IDLast4}}, ID ending {{.Client.IDLast4}}{{end}}{{else}}Not saved{{end}}</span></p>
+        <form class="form-stack" method="post" action="/settings/integrations/client" autocomplete="off">
+          <input type="hidden" name="integration" value="{{.Name}}">
+          <label class="field"><span>Client ID</span><input name="client_id" type="text" autocomplete="off" spellcheck="false" required></label>
+          <label class="field"><span>Client secret</span><input name="client_secret" type="password" autocomplete="off" required><small>Write-only. It is sealed on the server and not shown again.</small></label>
+          <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required></label>
+          <div class="form-row"><button class="btn" type="submit">{{if .Client.Saved}}Replace{{else}}Save{{end}} client</button></div>
+        </form>
+        {{if .Client.Saved}}
+        <form class="form-stack" method="post" action="/settings/integrations/client/remove" autocomplete="off">
+          <input type="hidden" name="integration" value="{{.Name}}">
+          <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required></label>
+          <div class="form-row"><button class="btn danger" type="submit">Remove client</button></div>
+        </form>
+        {{end}}
+      </div>
+      {{end}}
     </li>
   {{end}}
   </ul>

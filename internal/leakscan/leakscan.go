@@ -72,6 +72,9 @@ func Planted() []Class {
 		{Name: "session_cookie", Value: "fictional-session-Plmoknijb-0008"},
 		{Name: "vapid_private", Value: "fictional-vapid-priv-Uhbygvtfc-0009"},
 		{Name: "key_file_bytes", Value: "fictional-keyfile-Rdxeszwaq-0010"},
+		// GYST-290: appended last so the positions of the entries above, which
+		// tests index by position, don't move.
+		{Name: "oauth_client_secret", Value: "fictional-client-secret-Tgbnhyujm-0011"},
 	}
 }
 

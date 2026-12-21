@@ -57,7 +57,10 @@ func TestIntegrationsCardListsStatesWithoutSecrets(t *testing.T) {
 	}
 	i := strings.Index(body, `id="integrations"`)
 	card := body[i : i+strings.Index(body[i:], "</section>")]
-	for _, bad := range []string{"fictional-token-0000000001", "key_id", ".key", "oauth", "scope", "google"} {
+	// GYST-290: "google" left this list because the three Google and Zoho grants
+	// are now rows of the card; what must stay off it is a host, a scope word
+	// and any value.
+	for _, bad := range []string{"fictional-token-0000000001", "key_id", ".key", "oauth", "scope", "googleapis", "client_secret="} {
 		if strings.Contains(card, bad) {
 			t.Errorf("page shows %q", bad)
 		}
