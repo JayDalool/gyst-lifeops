@@ -388,14 +388,18 @@ func TestSweepDeletesRevokedListsOrphansAndMissing(t *testing.T) {
 	}
 }
 
-// Refresh against revoke, 200 rounds. Both orders must be seen, and after every
-// round no secret is alive when the revoke came last or first: a revoke always
-// wins, so the row ends revoked with no blob.
+// Refresh against revoke, 200 rounds. After every round no secret is alive: a
+// revoke always wins, so the row ends revoked with no blob.
+//
+// The order is fixed by construction, not by timing (GYST-297): a round in three
+// is forced refresh-then-revoke, a round in three forced revoke-then-refresh, and
+// the rest race freely with a jittered start. The old test counted which order
+// the scheduler happened to produce and failed when a loaded CI runner skewed it.
 func TestRefreshRevokeRace(t *testing.T) {
 	ctx := context.Background()
-	refreshFirst, revokeFirst := 0, 0
+	refreshFirst, revokeFirst, free := 0, 0, 0
 	// 200 rounds in the non-race job; under -race each round costs about 0.12 s of
-	// setup (24 s in all), and 60 still see both orders (the 10 each floor below).
+	// setup (24 s in all), and 60 still give 20 forced rounds of each order.
 	rounds := 200
 	if raceBuild {
 		rounds = 60
@@ -406,42 +410,57 @@ func TestRefreshRevokeRace(t *testing.T) {
 		o, _ := e.store.Open(ctx, "google_calendar", CredentialKindOAuthRefresh, acct)
 		var wg sync.WaitGroup
 		start := make(chan struct{})
+		refreshDone, revokeDone := make(chan struct{}), make(chan struct{})
 		var refreshErr error
-		var refreshDone, revokeDone time.Time
+		mode := i % 3 // 0: refresh first, 1: revoke first, 2: free race
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
+			defer close(refreshDone)
 			<-start
-			time.Sleep(time.Duration(i%5) * 60 * time.Microsecond)
+			if mode == 1 {
+				<-revokeDone
+			} else if mode == 2 {
+				time.Sleep(time.Duration(i%5) * 60 * time.Microsecond)
+			}
 			refreshErr = e.store.CommitRefresh(ctx, o, sealbox.NewSecret([]byte(fakeRefresh2)))
-			refreshDone = time.Now()
 		}()
 		go func() {
 			defer wg.Done()
+			defer close(revokeDone)
 			<-start
-			time.Sleep(time.Duration(i%11) * 400 * time.Microsecond)
+			if mode == 0 {
+				<-refreshDone
+			} else if mode == 2 {
+				time.Sleep(time.Duration(i%11) * 400 * time.Microsecond)
+			}
 			e.repo.SetGateState(ctx, "google_calendar", "revoked", "2026-12-01T00:01:00.000000000Z")
-			revokeDone = time.Now()
 		}()
 		close(start)
 		wg.Wait()
-		if refreshErr == nil && refreshDone.Before(revokeDone) {
+		switch mode {
+		case 0:
 			refreshFirst++
-		} else {
+			if refreshErr != nil {
+				t.Fatalf("round %d: a refresh with no revoke yet failed: %v", i, refreshErr)
+			}
+		case 1:
 			revokeFirst++
+		default:
+			free++
 		}
 		var alive int
 		e.db.QueryRow(`SELECT count(*) FROM integration_credentials WHERE ciphertext IS NOT NULL OR nonce IS NOT NULL OR state <> 'revoked'`).Scan(&alive)
 		if alive != 0 {
-			t.Fatalf("round %d: %d secrets alive after the revoke", i, alive)
+			t.Fatalf("round %d (mode %d): %d secrets alive after the revoke", i, mode, alive)
 		}
 		if refreshErr != nil && !errors.Is(refreshErr, repository.ErrCredentialConflict) && !errors.Is(refreshErr, ErrCredentialStore) {
 			t.Fatalf("round %d: %v", i, refreshErr)
 		}
 		e.drop()
 	}
-	if refreshFirst < 10 || revokeFirst < 10 {
-		t.Fatalf("one order dominated: refresh first %d, revoke first %d", refreshFirst, revokeFirst)
+	if refreshFirst < 10 || revokeFirst < 10 || free < 10 {
+		t.Fatalf("an order was not covered: refresh first %d, revoke first %d, free %d", refreshFirst, revokeFirst, free)
 	}
 }
 
