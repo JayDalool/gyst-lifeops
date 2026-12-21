@@ -521,7 +521,8 @@ A separate stack beside production, for the owner to sign in and test.
   `approvals.Action`, gated by the card's calendar-write row (Off by default,
   or Ask every time; no auto-confirm, 19A D6), and lane C builds reads only.
 - Google mail client: `https://www.googleapis.com/auth/gmail.readonly`
-- Zoho: `ZohoMail.accounts.READ`, `ZohoMail.messages.CREATE`
+- Zoho: `ZohoMail.accounts.READ`, `ZohoMail.messages.CREATE`,
+  `ZohoMail.messages.READ`, `ZohoMail.folders.READ`
 - No `openid`, `email` or profile scope: the card's address comes from the
   Gmail profile or the primary calendar-list entry, read in the connection
   test.
@@ -586,7 +587,7 @@ Rejected:
 - **19A M15 and M20: superseded for Zoho.** They chose IMAP and SMTP with an
   app password. The owner's words of 2026-12-19, "prefer OAuth where
   supported", supersede them: Zoho connects with OAuth and the Zoho Mail API.
-  An app password opens the whole mailbox; the two OAuth scopes do not.
+  An app password opens the whole mailbox; the four OAuth scopes do not.
 - **ADR 0008, 19A secrets layout and ADR 0002 point 4: superseded for OAuth
   clients only.** The owner's decision of 2026-12-19: client IDs and secrets
   are entered on the Settings card and the secret is stored as a sealed
