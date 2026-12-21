@@ -217,6 +217,11 @@ func TestRevokeWithAnUnwritableMarkerStaysOffAndRetries(t *testing.T) {
 	if err := os.MkdirAll(e.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// With the folder back, the marker lookup succeeds again, so only the
+	// latch can still keep access off before the retry runs.
+	if err := m.Allowed(ctx, "hevy_like"); !errors.Is(err, ErrIntegrationRevoked) {
+		t.Fatalf("latch lost once the folder was back: %v", err)
+	}
 	m.RetryPending(ctx)
 	if g, _ := e.repo.GetGate(ctx, "hevy_like"); g.State != "revoked" {
 		t.Fatalf("retry did not finish: %+v", g)
