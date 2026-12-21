@@ -364,6 +364,13 @@ func TestOAuthBaseURLAndZohoRegion(t *testing.T) {
 	if err != nil || c.OAuthBaseURL != "https://box.tail1234.ts.net:3443" || c.ZohoRegion != "ca" {
 		t.Fatalf("good URL: %+v %v", c, err)
 	}
+	// A trailing slash is dropped on read, so the callback never has "//".
+	if c, err := load(t, nil, env("GYST_OAUTH_BASE_URL", "https://box.tail1234.ts.net:3443/")); err != nil || c.OAuthBaseURL != "https://box.tail1234.ts.net:3443" {
+		t.Fatalf("trailing slash: %+v %v", c, err)
+	}
+	if _, err := load(t, nil, env("GYST_OAUTH_BASE_URL", "https://box.tail1234.ts.net//")); err == nil {
+		t.Error("two trailing slashes were accepted")
+	}
 	if c, err := load(t, nil, env()); err != nil || c.OAuthBaseURL != "" || c.ZohoRegion != "ca" {
 		t.Fatalf("unset: %+v %v", c, err)
 	}

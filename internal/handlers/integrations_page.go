@@ -146,7 +146,7 @@ func (h *Handler) fillAccounts(r *http.Request, row *integrationRow, gateOn bool
 		return
 	}
 	for _, a := range h.OAuth.AccountStates(r.Context(), row.Name) {
-		row.Accounts = append(row.Accounts, accountRow{Label: a.Label, State: a.State, StateText: accountStateText[a.State]})
+		row.Accounts = append(row.Accounts, accountRow{Label: a.Label, State: a.State, StateText: accountText(a)})
 	}
 	p, ok := h.OAuth.Providers[row.Name]
 	if !ok || !gateOn || !row.Client.Saved {
@@ -159,6 +159,15 @@ func (h *Handler) fillAccounts(r *http.Request, row *integrationRow, gateOn bool
 			row.ConnectText = "Connect " + row.ConnectLabel + " again"
 		}
 	}
+}
+
+// accountText is fixed words only. A Zoho connect whose token answer left the
+// scope field out says so; no provider text is ever shown.
+func accountText(a services.AccountState) string {
+	if a.ScopeUnreported {
+		return "Connected. Zoho did not list the permissions it gave."
+	}
+	return accountStateText[a.State]
 }
 
 func integrationsNotice(marker string) string {

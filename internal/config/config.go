@@ -236,6 +236,8 @@ func Load(args []string, getenv func(string) string, readFile func(string) ([]by
 		SlackToken:  l.trimmedSecret("SLACK_BOT_TOKEN"),
 	}
 
+	// A trailing "/" is accepted and dropped: the callback is base + path, and a
+	// kept slash would give "//integrations/..." that Google refuses (GYST-291).
 	c.OAuthBaseURL = strings.TrimSpace(getenv("GYST_OAUTH_BASE_URL"))
 	c.ZohoRegion = strings.ToLower(strings.TrimSpace(getenv("GYST_ZOHO_REGION")))
 	if c.ZohoRegion == "" {
@@ -243,6 +245,8 @@ func Load(args []string, getenv func(string) string, readFile func(string) ([]by
 	}
 
 	l.validate(c)
+	// Validated, so at most one trailing "/": drop it (the callback is base + path).
+	c.OAuthBaseURL = strings.TrimSuffix(c.OAuthBaseURL, "/")
 	if len(l.errs) > 0 {
 		return Config{}, errors.Join(l.errs...)
 	}

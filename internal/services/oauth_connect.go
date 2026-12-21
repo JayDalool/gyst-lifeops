@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,10 +39,16 @@ func (e *OAuthError) Error() string { return "oauth: " + e.Code }
 
 // Codes (also the audit words and the page's fixed texts).
 const (
-	CodeOK               = "ok"
-	CodeDenied           = "denied"
-	CodeStateInvalid     = "state_invalid"
-	CodeScopeMismatch    = "scope_mismatch"
+	CodeOK            = "ok"
+	CodeDenied        = "denied"
+	CodeStateInvalid  = "state_invalid"
+	CodeScopeMismatch = "scope_mismatch"
+	// CodeScopeUnreported: the token answer left the scope field out and the
+	// Zoho exception's conditions did not all hold. CodeTokenIncomplete: the
+	// answer lacked the refresh or the access credential. Own codes, own page
+	// texts; nothing from the provider's text goes into either.
+	CodeScopeUnreported  = "scope_unreported"
+	CodeTokenIncomplete  = "token_incomplete"
 	CodeDuplicate        = "duplicate_account"
 	CodeMatchUnavailable = "match_unavailable"
 	CodeExchangeFailed   = "exchange_failed"
@@ -138,7 +145,12 @@ func mustParseURL(raw string) *url.URL {
 }
 
 // RedirectURI is the base URL plus the registry's path: never from a request.
-func (o *OAuthConnector) RedirectURI(p OAuthProvider) string { return o.BaseURL + p.CallbackPath }
+// RedirectURI joins the base and the path with exactly one slash: a base that
+// still ends in "/" (config drops it, a test may not) must not give a double
+// slash, which Google refuses as a redirect_uri.
+func (o *OAuthConnector) RedirectURI(p OAuthProvider) string {
+	return strings.TrimRight(o.BaseURL, "/") + p.CallbackPath
+}
 
 // StartInput is a connect request that already passed the handler's guards.
 type StartInput struct {
@@ -206,7 +218,12 @@ func (o *OAuthConnector) Callback(ctx context.Context, in CallbackInput) (Callba
 		return CallbackResult{}, &OAuthError{Code: CodeStateInvalid}
 	}
 	fail := func(code string) (CallbackResult, error) {
-		o.audit(ctx, in.Actor, AuditActionIntegrationConnect, rec.Grant, code, rec.Label)
+		word := code
+		if code == CodeTokenIncomplete {
+			// The audit sanitiser redacts any detail holding the word "token".
+			word = "incomplete_answer"
+		}
+		o.audit(ctx, in.Actor, AuditActionIntegrationConnect, rec.Grant, word, rec.Label)
 		return CallbackResult{}, &OAuthError{Code: code}
 	}
 	p, ok := o.Providers[rec.Grant]
@@ -236,12 +253,24 @@ func (o *OAuthConnector) Callback(ctx context.Context, in CallbackInput) (Callba
 	if err != nil {
 		code, _ := tokenErrorCode(err)
 		o.logTokenFailure("exchange", rec.Grant, rec.Label, code)
+		if answerLacksAccessToken(err) {
+			return fail(CodeTokenIncomplete)
+		}
 		return fail(CodeExchangeFailed)
 	}
-	if !p.ScopesEqual(grantedScopes(tok)) {
-		return fail(CodeScopeMismatch)
-	}
 	if tok.RefreshToken == "" || tok.AccessToken == "" {
+		return fail(CodeTokenIncomplete)
+	}
+	// Zoho's token answer may leave the scope key out (GYST-291 deviation, CTO
+	// ruling). A present key, even "", is checked as before; Google stays
+	// strict. The exception also needs the probe below to return an accountId.
+	unreported := false
+	if tok.Extra("scope") == nil {
+		if !zohoMayOmitScope(p) {
+			return fail(CodeScopeUnreported)
+		}
+		unreported = true
+	} else if !p.ScopesEqual(grantedScopes(tok)) {
 		return fail(CodeScopeMismatch)
 	}
 	refresh := sealbox.NewSecret([]byte(tok.RefreshToken))
@@ -251,17 +280,43 @@ func (o *OAuthConnector) Callback(ctx context.Context, in CallbackInput) (Callba
 	defer unlock()
 	status, identity, perr := o.probeCall(p, fixedAccess(tok.AccessToken))
 	if perr != nil || status != http.StatusOK {
+		if unreported {
+			return fail(CodeScopeUnreported)
+		}
 		return fail(CodeProbeFailed)
 	}
-	if err := o.finishConnect(ctx, p, rec, identity, refresh); err != nil {
+	if unreported && strings.TrimSpace(identity) == "" {
+		return fail(CodeScopeUnreported)
+	}
+	if err := o.finishConnect(ctx, p, rec, identity, refresh, unreported); err != nil {
 		var oe *OAuthError
 		if errors.As(err, &oe) {
 			return fail(oe.Code)
 		}
 		return fail(CodeStoreFailed)
 	}
-	o.audit(ctx, in.Actor, AuditActionIntegrationConnect, rec.Grant, CodeOK, rec.Label)
+	word := CodeOK
+	if unreported {
+		word = CodeOK + " scope_unreported"
+	}
+	o.audit(ctx, in.Actor, AuditActionIntegrationConnect, rec.Grant, word, rec.Label)
 	return CallbackResult{Grant: rec.Grant, Label: rec.Label}, nil
+}
+
+// answerLacksAccessToken: the oauth2 library refuses a 200 answer with no
+// access_token before we see it, with a plain error (not a RetrieveError). Only
+// that fixed library text is matched; the text itself is never shown or logged.
+func answerLacksAccessToken(err error) bool {
+	var re *oauth2.RetrieveError
+	return !errors.As(err, &re) && strings.Contains(err.Error(), "missing access_token")
+}
+
+// zohoMayOmitScope: the scope key may be absent only for zoho_mail, and only
+// when the consent URL carried the registry's exact four scopes (ScopeParam,
+// not the request).
+func zohoMayOmitScope(p OAuthProvider) bool {
+	return p.Grant == IntegrationZohoMail && len(p.ScopeParam) == 1 &&
+		p.ScopeParam[0] == strings.Join(scopesZohoMail, ",")
 }
 
 func grantOfFamily(family string, rec OAuthStateRecord) string {
@@ -277,7 +332,7 @@ func grantOfFamily(family string, rec OAuthStateRecord) string {
 // finishConnect runs with the integration's lock held: the duplicate check,
 // then the writes, in the order that leaves no half state a reconnect can't
 // repair.
-func (o *OAuthConnector) finishConnect(ctx context.Context, p OAuthProvider, rec OAuthStateRecord, identity string, refresh sealbox.Secret) error {
+func (o *OAuthConnector) finishConnect(ctx context.Context, p OAuthProvider, rec OAuthStateRecord, identity string, refresh sealbox.Secret, unreported bool) error {
 	repo, store := o.Svc.Repo, o.Svc.Gate.Store
 	rows, err := repo.ListAccounts(ctx, rec.Grant)
 	if err != nil {
@@ -331,6 +386,13 @@ func (o *OAuthConnector) finishConnect(ctx context.Context, p OAuthProvider, rec
 	if err := repo.SetAccountConnected(ctx, rec.Grant, ref, ext, at); err != nil {
 		return &OAuthError{Code: CodeStoreFailed}
 	}
+	if unreported {
+		// A fixed word the card turns into a fixed note; a refresh that works
+		// keeps it, a failed one replaces it.
+		if err := repo.SetAccountStatus(ctx, rec.Grant, ref, "ok", ErrCodeScopeUnreported, at); err != nil {
+			return &OAuthError{Code: CodeStoreFailed}
+		}
+	}
 	return nil
 }
 
@@ -374,7 +436,12 @@ type AccountState struct {
 	// credential), "unreachable" (the last call failed at the provider) or
 	// "not_connected" (a row with no live credential).
 	State string
+	// ScopeUnreported: Zoho's token answer did not list the permissions.
+	ScopeUnreported bool
 }
+
+// ErrCodeScopeUnreported is the fixed last_error_code of such an account.
+const ErrCodeScopeUnreported = "scope_unreported"
 
 // AccountStates lists the account rows of a grant.
 func (o *OAuthConnector) AccountStates(ctx context.Context, grant string) []AccountState {
@@ -395,6 +462,7 @@ func (o *OAuthConnector) AccountStates(ctx context.Context, grant string) []Acco
 				st.State = "connected"
 			}
 		}
+		st.ScopeUnreported = st.State == "connected" && r.LastErrorCode == ErrCodeScopeUnreported
 		out = append(out, st)
 	}
 	return out

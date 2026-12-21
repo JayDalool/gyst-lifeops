@@ -355,3 +355,20 @@ func TestCallbackWithoutASessionRedirectsToPlainLogin(t *testing.T) {
 		t.Errorf("lookalike = %q", rec.Header().Get("Location"))
 	}
 }
+
+// GYST-291: the two new refusal codes have their own fixed texts, and the
+// unreported-scope note is fixed words.
+func TestNewRefusalCodesAndTheUnreportedNoteAreFixedText(t *testing.T) {
+	a := connectNotice("connect_" + services.CodeScopeUnreported)
+	b := connectNotice("connect_" + services.CodeTokenIncomplete)
+	m := connectNotice("connect_" + services.CodeScopeMismatch)
+	if a == "" || b == "" || a == b || a == m || b == m || a == integMsgConnectFail || b == integMsgConnectFail {
+		t.Errorf("texts are not separate: %q %q %q", a, b, m)
+	}
+	if got := accountText(services.AccountState{Label: "company", State: "connected", ScopeUnreported: true}); got != "Connected. Zoho did not list the permissions it gave." {
+		t.Errorf("note = %q", got)
+	}
+	if got := accountText(services.AccountState{Label: "company", State: "connected"}); got != "Connected" {
+		t.Errorf("plain = %q", got)
+	}
+}

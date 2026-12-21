@@ -49,6 +49,10 @@ type fakeIdP struct {
 	lastForm    url.Values
 	scope       string // "" = the registry's own
 	noRefresh   bool
+	noAccess    bool   // the code answer leaves access_token out
+	omitScope   bool   // the scope key is completely absent from the code answer
+	emptyScope  bool   // the scope key is present and ""
+	probeNoID   bool   // the Zoho accounts read answers 200 with no accountId
 	rotate      bool   // the refresh answer carries a new refresh token
 	tokenStatus int    // 0 = 200
 	tokenErr    string // error code to send with tokenStatus
@@ -112,6 +116,15 @@ func (f *fakeIdP) RoundTrip(req *http.Request) (*http.Response, error) {
 			return reply(400, fmt.Sprintf(`{"error":"invalid_grant","error_description":%q}`, f.echo))
 		}
 		ans := map[string]any{"access_token": "acc-" + form.Get("code"), "expires_in": 3600, "token_type": "Bearer", "scope": scope}
+		if f.omitScope {
+			delete(ans, "scope")
+		}
+		if f.emptyScope {
+			ans["scope"] = ""
+		}
+		if f.noAccess {
+			delete(ans, "access_token")
+		}
 		if !f.noRefresh {
 			rt := leakscan.Planted()[1].Value + "-" + form.Get("code")
 			f.refreshOf[rt] = id
@@ -133,6 +146,9 @@ func (f *fakeIdP) RoundTrip(req *http.Request) (*http.Response, error) {
 		case host == "gmail.googleapis.com" && path == "/gmail/v1/users/me/profile":
 			return reply(200, fmt.Sprintf(`{"emailAddress":%q}`, id))
 		case host == "mail.zohocloud.ca" && path == "/api/accounts":
+			if f.probeNoID {
+				return reply(200, `{"data":[{"displayName":"x"}]}`)
+			}
 			return reply(200, fmt.Sprintf(`{"data":[{"accountId":%q}]}`, id))
 		}
 	}
@@ -284,7 +300,7 @@ func challengeOf(verifier string) string {
 
 var (
 	refPattern    = regexp.MustCompile(`^h1:[0-9a-f]{64}$`)
-	connectDetail = regexp.MustCompile(`^(ok|denied|duplicate_account|match_unavailable|scope_mismatch|state_invalid|exchange_failed|probe_failed|store_failed|gate_off|not_configured)( account=(main|second|company))?$`)
+	connectDetail = regexp.MustCompile(`^(ok scope_unreported|ok|denied|duplicate_account|match_unavailable|scope_mismatch|scope_unreported|incomplete_answer|state_invalid|exchange_failed|probe_failed|store_failed|gate_off|not_configured)( account=(main|second|company))?$`)
 )
 
 func mustSecret(t *testing.T, env *oauthEnv) sealbox.Secret {

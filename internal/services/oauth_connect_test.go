@@ -250,7 +250,23 @@ func TestCallbackRefusalsStoreNothing(t *testing.T) {
 		{"more scopes granted", IntegrationGoogleMail, LabelMain, CodeScopeMismatch, func(env *oauthEnv, _ *CallbackInput) {
 			env.idp.scope = scopesGoogleMail[0] + " https://www.googleapis.com/auth/gmail.send"
 		}},
-		{"no refresh credential in the answer", IntegrationGoogleMail, LabelMain, CodeScopeMismatch, func(env *oauthEnv, _ *CallbackInput) { env.idp.noRefresh = true }},
+		{"no refresh credential in the answer", IntegrationGoogleMail, LabelMain, CodeTokenIncomplete, func(env *oauthEnv, _ *CallbackInput) { env.idp.noRefresh = true }},
+		{"no access credential in the answer", IntegrationGoogleMail, LabelMain, CodeTokenIncomplete, func(env *oauthEnv, _ *CallbackInput) { env.idp.noAccess = true }},
+		{"zoho: no refresh credential, scope field absent", IntegrationZohoMail, LabelCompany, CodeTokenIncomplete, func(env *oauthEnv, _ *CallbackInput) { env.idp.noRefresh, env.idp.omitScope = true, true }},
+		{"zoho: no access credential, scope field absent", IntegrationZohoMail, LabelCompany, CodeTokenIncomplete, func(env *oauthEnv, _ *CallbackInput) { env.idp.noAccess, env.idp.omitScope = true, true }},
+		{"google: scope field absent", IntegrationGoogleMail, LabelMain, CodeScopeUnreported, func(env *oauthEnv, _ *CallbackInput) { env.idp.omitScope = true }},
+		{"google calendar: scope field absent", IntegrationGoogleCalendar, LabelMain, CodeScopeUnreported, func(env *oauthEnv, _ *CallbackInput) { env.idp.omitScope = true }},
+		{"zoho: scope present but empty", IntegrationZohoMail, LabelCompany, CodeScopeMismatch, func(env *oauthEnv, _ *CallbackInput) { env.idp.emptyScope = true }},
+		{"google: scope present but empty", IntegrationGoogleMail, LabelMain, CodeScopeMismatch, func(env *oauthEnv, _ *CallbackInput) { env.idp.emptyScope = true }},
+		{"zoho: scope absent and the accounts read fails (401)", IntegrationZohoMail, LabelCompany, CodeScopeUnreported, func(env *oauthEnv, _ *CallbackInput) { env.idp.omitScope, env.idp.probeStatus = true, 401 }},
+		{"zoho: scope absent and the accounts read fails (5xx)", IntegrationZohoMail, LabelCompany, CodeScopeUnreported, func(env *oauthEnv, _ *CallbackInput) { env.idp.omitScope, env.idp.probeStatus = true, 503 }},
+		{"zoho: scope absent and no accountId", IntegrationZohoMail, LabelCompany, CodeScopeUnreported, func(env *oauthEnv, _ *CallbackInput) { env.idp.omitScope, env.idp.probeNoID = true, true }},
+		{"zoho: scope absent and the consent URL carried other scopes", IntegrationZohoMail, LabelCompany, CodeScopeUnreported, func(env *oauthEnv, _ *CallbackInput) {
+			env.idp.omitScope = true
+			p := env.oc.Providers[IntegrationZohoMail]
+			p.ScopeParam = []string{"ZohoMail.accounts.READ"}
+			env.oc.Providers[IntegrationZohoMail] = p
+		}},
 		{"zoho accounts read fails (401)", IntegrationZohoMail, LabelCompany, CodeProbeFailed, func(env *oauthEnv, _ *CallbackInput) { env.idp.probeStatus = 401 }},
 		{"zoho accounts read fails (5xx)", IntegrationZohoMail, LabelCompany, CodeProbeFailed, func(env *oauthEnv, _ *CallbackInput) { env.idp.probeStatus = 503 }},
 		{"the provider refuses the code", IntegrationGoogleMail, LabelMain, CodeExchangeFailed, func(env *oauthEnv, _ *CallbackInput) { env.idp.tokenStatus, env.idp.tokenErr = 400, "invalid_grant" }},
@@ -921,4 +937,50 @@ func TestPlantedAddressReachesNoSink(t *testing.T) {
 	}
 	orows.Close()
 	_ = repository.ConnectionAccount{}
+}
+
+// GYST-291: Zoho's token answer may leave the scope field out. It is accepted
+// only when every condition holds; the page says so in fixed words.
+func TestZohoMissingScopeFieldConnectsAndIsAuditedAsUnreported(t *testing.T) {
+	env := newOAuthEnv(t)
+	env.idp.omitScope = true
+	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
+		t.Fatalf("complete zoho answer without the field: %v", err)
+	}
+	var d string
+	if err := env.db.QueryRow(`SELECT detail FROM audit_events WHERE action = 'integration.connect'`).Scan(&d); err != nil || d != "ok scope_unreported account=company" {
+		t.Errorf("audit detail %q (%v)", d, err)
+	}
+	st := env.oc.AccountStates(context.Background(), IntegrationZohoMail)
+	if len(st) != 1 || st[0].State != "connected" || !st[0].ScopeUnreported {
+		t.Errorf("states %+v", st)
+	}
+	if env.count(t, `SELECT COUNT(*) FROM integration_credentials WHERE kind = 'oauth_refresh' AND state = 'active'`) != 1 {
+		t.Error("no credential stored")
+	}
+	if env.idp.probeCalls != 1 {
+		t.Errorf("%d probe calls: no extra probe at connect time", env.idp.probeCalls)
+	}
+	// A complete answer with the field leaves no note.
+	env2 := newOAuthEnv(t)
+	if err := env2.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
+		t.Fatal(err)
+	}
+	if st := env2.oc.AccountStates(context.Background(), IntegrationZohoMail); len(st) != 1 || st[0].ScopeUnreported {
+		t.Errorf("states %+v", st)
+	}
+}
+
+// A base URL that still ends in "/" gives one slash in the callback address.
+func TestRedirectURIHasOneSlashWhateverTheBaseEndsWith(t *testing.T) {
+	env := newOAuthEnv(t)
+	for _, base := range []string{env.oc.BaseURL, env.oc.BaseURL + "/"} {
+		env.oc.BaseURL = base
+		for _, p := range env.oc.Providers {
+			got := env.oc.RedirectURI(p)
+			if strings.Contains(strings.TrimPrefix(got, "https://"), "//") || !strings.HasSuffix(got, p.CallbackPath) {
+				t.Errorf("%q gives %q", base, got)
+			}
+		}
+	}
 }

@@ -310,7 +310,7 @@ func (o *OAuthConnector) accessFor(ctx context.Context, grant, ref string) (seal
 		exp = o.Svc.Now().Add(time.Until(tok.Expiry))
 	}
 	o.cache.put(key, accessEntry{uid: opened.Row.UID, generation: gen, epoch: opened.Row.Epoch, token: tok.AccessToken, expiry: exp})
-	if acct != nil && acct.LastErrorCode != "" {
+	if acct != nil && acct.LastErrorCode != "" && acct.LastErrorCode != ErrCodeScopeUnreported {
 		o.setStatus(ctx, grant, acct, "ok", "", "ok")
 	}
 	return sealbox.NewSecret([]byte(tok.AccessToken)), nil

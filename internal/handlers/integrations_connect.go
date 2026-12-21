@@ -32,6 +32,8 @@ var connectNotices = map[string]string{
 	services.CodeDenied:           "The sign-in was cancelled. Nothing was changed.",
 	services.CodeStateInvalid:     "That sign-in link expired or was already used. Start again.",
 	services.CodeScopeMismatch:    "Not every permission was granted, so nothing was saved. Start again and allow all of them.",
+	services.CodeScopeUnreported:  "Zoho didn't say which permissions it gave, so nothing was saved. Start again.",
+	services.CodeTokenIncomplete:  "The provider's answer was incomplete, so nothing was saved. Start again.",
 	services.CodeDuplicate:        "That account is already connected here. Nothing was changed.",
 	services.CodeMatchUnavailable: "A saved check value for this integration is missing, so nothing was changed. Disconnect its accounts first.",
 	services.CodeExchangeFailed:   integMsgConnectFail,
