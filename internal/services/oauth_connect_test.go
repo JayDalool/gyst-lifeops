@@ -1098,18 +1098,26 @@ func TestBackupOfAConnectedDatabaseHoldsNoSecretOrAddress(t *testing.T) {
 	if err != nil || len(raw) == 0 {
 		t.Fatalf("backup unreadable: %v", err)
 	}
-	var keyBytes []byte
+	// The backup is scanned for: the planted refresh credential, the planted
+	// account address, the planted client secret (saved by newOAuthEnv for both
+	// grants), and the bytes of EVERY key file in the credentials folder. The
+	// access credential ("acc-code...") is too short for a scan class, so it is
+	// a plain substring check below.
+	classes := []leakscan.Class{leakscan.Planted()[1], leakscan.Planted()[10], leakscan.Planted()[11]}
+	keyFiles := 0
 	for _, n := range keyNames(t, env.dir) {
-		if filepath.Ext(n) == ".key" {
-			keyBytes, _ = os.ReadFile(filepath.Join(env.dir, n))
+		if filepath.Ext(n) != ".key" {
+			continue
 		}
+		kb, err := os.ReadFile(filepath.Join(env.dir, n))
+		if err != nil || len(kb) == 0 {
+			t.Fatalf("key file %s unreadable: %v", n, err)
+		}
+		keyFiles++
+		classes = append(classes, leakscan.Class{Name: "key_file_bytes:" + n, Value: string(kb), Binary: true})
 	}
-	if len(keyBytes) == 0 {
+	if keyFiles == 0 {
 		t.Fatal("no key file: the scan would prove nothing")
-	}
-	classes := []leakscan.Class{
-		leakscan.Planted()[1], leakscan.Planted()[11],
-		{Name: "key_file_bytes", Value: string(keyBytes), Binary: true},
 	}
 	for _, f := range leakscan.New(classes).Scan("backup", raw) {
 		t.Errorf("%s", f.String())
