@@ -442,3 +442,19 @@ func readLabFile(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+// GYST-293 user check: the results log held long unbroken lines in a
+// white-space: pre block and made the page 652 px wide at 375 px. The log must
+// wrap, so the page never scrolls sideways.
+func TestLabVoiceResultsLogWrapsLongLines(t *testing.T) {
+	page := readLabFile(t, "../../web/templates/lab_voice.html")
+	m := regexp.MustCompile(`<pre id="lab-results"[^>]*>`).FindString(page)
+	if m == "" {
+		t.Fatal("results log element not found")
+	}
+	for _, want := range []string{"white-space: pre-wrap", "overflow-wrap: anywhere", "max-width: 100%"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("results log lacks %q: %s", want, m)
+		}
+	}
+}

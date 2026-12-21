@@ -61,7 +61,8 @@
   <section aria-labelledby="res-h">
     <h2 id="res-h">Results</h2>
     <p><button type="button" id="lab-copy">Copy results</button> <button type="button" id="lab-clear">Clear</button></p>
-    <pre id="lab-results" tabindex="0" aria-live="polite"></pre>
+    {{/* Wraps so a long log line never makes the page scroll sideways on a 375 px phone. */}}
+    <pre id="lab-results" tabindex="0" aria-live="polite" style="white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%"></pre>
   </section>
 
   <script defer src="/static/lab/vosk/vosk.js"></script>
