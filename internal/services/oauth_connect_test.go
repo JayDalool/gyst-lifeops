@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/leakscan"
 	"lifeops-tracker/internal/repository"
 )
@@ -1039,5 +1041,84 @@ func TestUnreportedNoteSurvivesAPassingTestAndYieldsToAFailure(t *testing.T) {
 	}
 	if noted() {
 		t.Error("a connect that lists the scope kept the note")
+	}
+}
+
+// Every word the connect flow audits gets its outcome: ok and "ok
+// scope_unreported" succeed, denied is denied, all the rest failed. (On 49642a5
+// the Zoho exception was audited as failed.)
+func TestEveryConnectAuditWordHasItsOutcome(t *testing.T) {
+	want := map[string]string{
+		CodeOK: AuditOutcomeSuccess, CodeOK + " scope_unreported": AuditOutcomeSuccess,
+		CodeDenied:       AuditOutcomeDenied,
+		CodeStateInvalid: AuditOutcomeFailed, CodeScopeMismatch: AuditOutcomeFailed, CodeScopeUnreported: AuditOutcomeFailed,
+		"incomplete_answer": AuditOutcomeFailed, CodeDuplicate: AuditOutcomeFailed, CodeMatchUnavailable: AuditOutcomeFailed,
+		CodeExchangeFailed: AuditOutcomeFailed, CodeProbeFailed: AuditOutcomeFailed, CodeStoreFailed: AuditOutcomeFailed,
+		CodeGateOff: AuditOutcomeFailed, CodeNotConfigured: AuditOutcomeFailed,
+	}
+	env := newOAuthEnv(t)
+	for word, outcome := range want {
+		env.db.Exec(`DELETE FROM audit_events`)
+		env.oc.audit(context.Background(), actorFor(), AuditActionIntegrationConnect, IntegrationZohoMail, word, LabelCompany)
+		var got, detail string
+		if err := env.db.QueryRow(`SELECT outcome, detail FROM audit_events`).Scan(&got, &detail); err != nil {
+			t.Fatalf("%q: %v", word, err)
+		}
+		if got != outcome || detail != word+" account=company" {
+			t.Errorf("%q: outcome %q detail %q, want %q", word, got, detail, outcome)
+		}
+	}
+	// The real flow: the Zoho exception is a success row.
+	env.db.Exec(`DELETE FROM audit_events`)
+	env.idp.omitScope = true
+	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := env.db.QueryRow(`SELECT outcome FROM audit_events WHERE action = 'integration.connect'`).Scan(&got); err != nil || got != AuditOutcomeSuccess {
+		t.Errorf("zoho exception audited as %q (%v)", got, err)
+	}
+}
+
+// A backup of a database that holds connected accounts has no refresh or
+// access credential, no client secret, no key bytes and no account address.
+func TestBackupOfAConnectedDatabaseHoldsNoSecretOrAddress(t *testing.T) {
+	env := newOAuthEnv(t)
+	for _, c := range []struct{ grant, label string }{{IntegrationGoogleMail, LabelMain}, {IntegrationZohoMail, LabelCompany}} {
+		if err := env.connectAs(t, c.grant, c.label, planted()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+	dest := filepath.Join(t.TempDir(), "backup.db")
+	if _, err := db.Backup(filepath.Join(env.dbDir, "c.db"), dest); err != nil {
+		t.Fatalf("backup: %v", err)
+	}
+	raw, err := os.ReadFile(dest)
+	if err != nil || len(raw) == 0 {
+		t.Fatalf("backup unreadable: %v", err)
+	}
+	var keyBytes []byte
+	for _, n := range keyNames(t, env.dir) {
+		if filepath.Ext(n) == ".key" {
+			keyBytes, _ = os.ReadFile(filepath.Join(env.dir, n))
+		}
+	}
+	if len(keyBytes) == 0 {
+		t.Fatal("no key file: the scan would prove nothing")
+	}
+	classes := []leakscan.Class{
+		leakscan.Planted()[1], leakscan.Planted()[11],
+		{Name: "key_file_bytes", Value: string(keyBytes), Binary: true},
+	}
+	for _, f := range leakscan.New(classes).Scan("backup", raw) {
+		t.Errorf("%s", f.String())
+	}
+	if strings.Contains(string(raw), "acc-code") {
+		t.Error("an access credential is in the backup")
+	}
+	// Accounts are in it: the scan covered real rows.
+	if !strings.Contains(string(raw), "integration_connections") {
+		t.Error("backup holds no connections table")
 	}
 }

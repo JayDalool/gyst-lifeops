@@ -372,3 +372,25 @@ func TestNewRefusalCodesAndTheUnreportedNoteAreFixedText(t *testing.T) {
 		t.Errorf("plain = %q", got)
 	}
 }
+
+// A forged forwarded header cannot turn a public request into a private one:
+// the ingress is the Host the proxy served, never X-Forwarded-*.
+func TestForgedForwardedHeadersDoNotOpenConnect(t *testing.T) {
+	f := connectFixture(t)
+	f.saveClient("google_mail")
+	f.freshLimiter()
+	rec := f.do(http.MethodPost, "/settings/integrations/connect", connectForm("google_mail", "main"), func(r *http.Request) {
+		r.Host = oauthPublicHost
+		r.Header.Set("X-Forwarded-Host", oauthPrivateHost)
+		r.Header.Set("X-Forwarded-For", "100.64.0.7")
+		r.Header.Set("X-Forwarded-Proto", "https")
+		r.Header.Set("Forwarded", "host="+oauthPrivateHost+";for=100.64.0.7")
+		r.Header.Set("CF-Connecting-IP", "100.64.0.7")
+	})
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Location") != "" {
+		t.Errorf("forged headers = %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if f.accountRows() != 0 || f.h.OAuth.States.Len() != 0 {
+		t.Error("a refused connect left state")
+	}
+}

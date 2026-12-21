@@ -116,13 +116,12 @@ func (o *OAuthConnector) systemActor() repository.AuditEvent {
 // audit writes one row: detail is the fixed word and the label only.
 func (o *OAuthConnector) audit(ctx context.Context, actor repository.AuditEvent, action, grant, word, label string) {
 	actor.Action, actor.TargetRef = action, "credential:"+grant
-	switch word {
-	case CodeOK, "reconnect", "scope_missing":
+	// "ok scope_unreported" is a success too (the Zoho exception); it was
+	// audited as failed until the word got its own test.
+	switch {
+	case word == CodeOK || strings.HasPrefix(word, CodeOK+" "):
 		actor.Outcome = AuditOutcomeSuccess
-		if word != CodeOK {
-			actor.Outcome = AuditOutcomeFailed
-		}
-	case CodeDenied:
+	case word == CodeDenied:
 		actor.Outcome = AuditOutcomeDenied
 	default:
 		actor.Outcome = AuditOutcomeFailed

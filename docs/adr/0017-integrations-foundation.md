@@ -407,7 +407,10 @@ target `credential:<integration>`. Sends use `approval.propose`,
 
 **New**, added to `auditActions`: `integration.connect` (outcome of the OAuth
 flow: `ok`, `ok scope_unreported`, `denied`, `scope_mismatch`,
-`scope_unreported`, `incomplete_answer`, `state_invalid`), `integration.refresh`
+`scope_unreported`, `incomplete_answer`, `duplicate_account`,
+`match_unavailable`, `exchange_failed`, `probe_failed`, `store_failed`,
+`gate_off`, `not_configured`, `state_invalid`; the two `ok` words are
+`success`, `denied` is `denied`, the rest `failed`), `integration.refresh`
 (status changes only), `integration.test`, `integration.permission.set` (the
 Off / Ask row) and, by lane D, `zoho.mail.send`.
 
