@@ -199,10 +199,11 @@ func TestTurnOnRefusedWhileAKeyIsLeftAndCrashBetweenStaysRevoked(t *testing.T) {
 func TestRevokeWithAnUnwritableMarkerStaysOffAndRetries(t *testing.T) {
 	ctx := context.Background()
 	e, m := newGateEnv(t, "hevy_like")
-	if err := os.MkdirAll(e.dir, 0o700); err != nil {
+	// A regular file where the folder must be fails the write for root too;
+	// chmod 0500 does not, and the CI golang container runs as root.
+	if err := os.WriteFile(e.dir, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	os.Chmod(e.dir, 0o500)
 	res, err := m.Revoke(ctx, "hevy_like")
 	if !errors.Is(err, ErrRevokeUnfinished) || res.Marker {
 		t.Fatalf("revoke into a read-only folder: %+v %v", res, err)
@@ -210,7 +211,12 @@ func TestRevokeWithAnUnwritableMarkerStaysOffAndRetries(t *testing.T) {
 	if err := m.Allowed(ctx, "hevy_like"); !errors.Is(err, ErrIntegrationRevoked) {
 		t.Fatalf("access left on: %v", err)
 	}
-	os.Chmod(e.dir, 0o700)
+	if err := os.Remove(e.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(e.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	m.RetryPending(ctx)
 	if g, _ := e.repo.GetGate(ctx, "hevy_like"); g.State != "revoked" {
 		t.Fatalf("retry did not finish: %+v", g)
