@@ -51,6 +51,7 @@ type fakeIdP struct {
 	noRefresh   bool
 	noAccess    bool   // the code answer leaves access_token out
 	omitScope   bool   // the scope key is completely absent from the code answer
+	nullScope   bool   // the scope key is JSON null
 	emptyScope  bool   // the scope key is present and ""
 	probeNoID   bool   // the Zoho accounts read answers 200 with no accountId
 	rotate      bool   // the refresh answer carries a new refresh token
@@ -121,6 +122,9 @@ func (f *fakeIdP) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if f.emptyScope {
 			ans["scope"] = ""
+		}
+		if f.nullScope {
+			ans["scope"] = nil
 		}
 		if f.noAccess {
 			delete(ans, "access_token")

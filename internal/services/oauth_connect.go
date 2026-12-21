@@ -265,6 +265,8 @@ func (o *OAuthConnector) Callback(ctx context.Context, in CallbackInput) (Callba
 	// ruling). A present key, even "", is checked as before; Google stays
 	// strict. The exception also needs the probe below to return an accountId.
 	unreported := false
+	// Extra cannot tell a JSON null from an absent key, so "scope": null counts
+	// as absent (TestNullScopeCountsAsAbsent pins it).
 	if tok.Extra("scope") == nil {
 		if !zohoMayOmitScope(p) {
 			return fail(CodeScopeUnreported)
@@ -383,15 +385,16 @@ func (o *OAuthConnector) finishConnect(ctx context.Context, p OAuthProvider, rec
 		return &OAuthError{Code: CodeStoreFailed}
 	}
 	o.dropAccess(rec.Grant, ref)
-	if err := repo.SetAccountConnected(ctx, rec.Grant, ref, ext, at); err != nil {
-		return &OAuthError{Code: CodeStoreFailed}
-	}
+	// One write: connected plus, for an unreported scope, the fixed note. A
+	// passing connection test and a refresh keep the note (a working read proves
+	// account access only); a failed test replaces it, and a new connect whose
+	// answer lists the scope clears it.
+	note := ""
 	if unreported {
-		// A fixed word the card turns into a fixed note; a refresh that works
-		// keeps it, a failed one replaces it.
-		if err := repo.SetAccountStatus(ctx, rec.Grant, ref, "ok", ErrCodeScopeUnreported, at); err != nil {
-			return &OAuthError{Code: CodeStoreFailed}
-		}
+		note = ErrCodeScopeUnreported
+	}
+	if err := repo.SetAccountConnected(ctx, rec.Grant, ref, ext, note, at); err != nil {
+		return &OAuthError{Code: CodeStoreFailed}
 	}
 	return nil
 }

@@ -347,7 +347,7 @@ func TestTwoAccountsAndTheDuplicateCheckRunsFirst(t *testing.T) {
 	if err := env.repo.DeleteAccount(context.Background(), IntegrationZohoMail, co.AccountRef); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.repo.SetAccountConnected(context.Background(), IntegrationZohoMail, other, co.ExternalRef, "2026-12-01T00:00:00.000000000Z"); err != nil {
+	if err := env.repo.SetAccountConnected(context.Background(), IntegrationZohoMail, other, co.ExternalRef, "", "2026-12-01T00:00:00.000000000Z"); err != nil {
 		t.Fatal(err)
 	}
 	before = env.snapshot(t)
@@ -982,5 +982,62 @@ func TestRedirectURIHasOneSlashWhateverTheBaseEndsWith(t *testing.T) {
 				t.Errorf("%q gives %q", base, got)
 			}
 		}
+	}
+}
+
+// A JSON "scope": null is read as absent (oauth2's Extra cannot tell the two
+// apart), so Zoho with every other condition connects with the note and Google
+// is refused. Pinned so a library change shows up here.
+func TestNullScopeCountsAsAbsent(t *testing.T) {
+	env := newOAuthEnv(t)
+	env.idp.nullScope = true
+	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
+		t.Fatalf("zoho null scope: %v", err)
+	}
+	if st := env.oc.AccountStates(context.Background(), IntegrationZohoMail); len(st) != 1 || !st[0].ScopeUnreported {
+		t.Errorf("states %+v", st)
+	}
+	env2 := newOAuthEnv(t)
+	env2.idp.nullScope = true
+	if err := env2.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); codeOf(err) != CodeScopeUnreported {
+		t.Errorf("google null scope: %v", err)
+	}
+}
+
+// A passing connection test keeps the unreported-scope note: one working read
+// says nothing about the permissions Zoho did not list. A failing test replaces
+// it, and a new connect whose answer lists the scope clears it.
+func TestUnreportedNoteSurvivesAPassingTestAndYieldsToAFailure(t *testing.T) {
+	env := newOAuthEnv(t)
+	env.idp.omitScope = true
+	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	noted := func() bool {
+		st := env.oc.AccountStates(ctx, IntegrationZohoMail)
+		return len(st) == 1 && st[0].ScopeUnreported
+	}
+	env.oc.lastTest = map[string]time.Time{}
+	if out, err := env.oc.TestAccount(ctx, IntegrationZohoMail, LabelCompany, actorFor()); err != nil || out != "ok" {
+		t.Fatalf("test: %q %v", out, err)
+	}
+	if !noted() {
+		t.Error("the note went after a passing test")
+	}
+	env.oc.lastTest = map[string]time.Time{}
+	env.idp.probeStatus = 401
+	if out, _ := env.oc.TestAccount(ctx, IntegrationZohoMail, LabelCompany, actorFor()); out != "reconnect" {
+		t.Fatalf("failing test: %q", out)
+	}
+	if noted() {
+		t.Error("the note stayed after a failed test")
+	}
+	env.idp.probeStatus, env.idp.omitScope = 0, false
+	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
+		t.Fatal(err)
+	}
+	if noted() {
+		t.Error("a connect that lists the scope kept the note")
 	}
 }

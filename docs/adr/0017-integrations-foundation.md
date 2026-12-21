@@ -318,7 +318,17 @@ with no client pair shows "Not set up" on its row, with the fields to enter it.
   and a token endpoint takes none.
 - **Scope check:** granted scopes must equal the registry's exactly; Google's
   granular consent can return fewer, refused as `scope_mismatch`, nothing
-  stored. A missing refresh token is refused the same way.
+  stored. A present but empty `scope` is `scope_mismatch` too. A missing
+  refresh or access token is `token_incomplete` (audit word
+  `incomplete_answer`: the audit sanitiser redacts any detail containing
+  "token"). Zoho only: a token answer with the `scope` key completely absent
+  (a JSON `null` counts as absent) connects when the consent URL carried the
+  registry's exact four scopes, both tokens are present and the accounts read
+  returns 200 with an accountId; the audit detail is `ok scope_unreported` and
+  the card says "Connected. Zoho did not list the permissions it gave." A
+  passing test keeps that note; a failed test or a new connect that lists the
+  scope replaces it. Any other missing `scope`, Google included, is refused as
+  `scope_unreported`.
 - **Store:** the refresh token goes straight into `sealbox.NewSecret` and
   `CredentialStore.Store` (kind `oauth_refresh`, new account ref, the
   registry's `scope_profile`); answer 303 to
@@ -396,7 +406,8 @@ target `credential:<integration>`. Sends use `approval.propose`,
 `approval.confirm`, `approval.dismiss`, `approval.refuse`.
 
 **New**, added to `auditActions`: `integration.connect` (outcome of the OAuth
-flow: `ok`, `denied`, `scope_mismatch`, `state_invalid`), `integration.refresh`
+flow: `ok`, `ok scope_unreported`, `denied`, `scope_mismatch`,
+`scope_unreported`, `incomplete_answer`, `state_invalid`), `integration.refresh`
 (status changes only), `integration.test`, `integration.permission.set` (the
 Off / Ask row) and, by lane D, `zoho.mail.send`.
 

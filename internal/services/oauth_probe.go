@@ -141,6 +141,11 @@ func (o *OAuthConnector) TestAccount(ctx context.Context, grant, label string, a
 	switch {
 	case perr == nil && status == http.StatusOK:
 		outcome, code = testOK, ""
+		// A passing test proves account access only: it keeps the note that
+		// Zoho did not list its permissions.
+		if acct.LastErrorCode == ErrCodeScopeUnreported {
+			code = ErrCodeScopeUnreported
+		}
 	case perr == nil && status == http.StatusUnauthorized:
 		outcome, code = testReconnect, "unauthorized"
 	case perr == nil && status == http.StatusForbidden:

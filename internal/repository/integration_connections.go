@@ -125,13 +125,15 @@ func (r *Repository) InsertAccount(ctx context.Context, integration, ref, label,
 }
 
 // SetAccountConnected records a finished connect or a good test: the HMAC (or
-// "" to leave it), the ok outcome and the time, and clears any error code.
-func (r *Repository) SetAccountConnected(ctx context.Context, integration, ref, externalRef, at string) error {
+// "" to leave it), the ok outcome and the time, and sets the fixed error code
+// ("" clears it). A connect that must leave a note (scope_unreported) passes it
+// here so the connected state and the note are one write.
+func (r *Repository) SetAccountConnected(ctx context.Context, integration, ref, externalRef, errorCode, at string) error {
 	return r.immediateTx(ctx, func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, `UPDATE integration_connections
 			SET external_ref = CASE WHEN ? = '' THEN external_ref ELSE ? END,
-			    last_test_at = ?, last_test_outcome = 'ok', last_error_code = NULL, updated_at = ?
-			WHERE integration = ? AND account_ref = ?`, externalRef, externalRef, at, at, integration, ref)
+			    last_test_at = ?, last_test_outcome = 'ok', last_error_code = NULLIF(?, ''), updated_at = ?
+			WHERE integration = ? AND account_ref = ?`, externalRef, externalRef, at, errorCode, at, integration, ref)
 		return err
 	})
 }
