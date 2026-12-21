@@ -156,11 +156,25 @@ func TestJobEngineTimeoutResetCancel(t *testing.T) {
 	})
 	t.Run("cancel mid-call", func(t *testing.T) {
 		f := newEngineFixture(t)
-		f.P.delay = func() time.Duration { return 500 * time.Millisecond }
+		// The provider signals once it has counted the request, then holds the
+		// reply; the cancel fires only after that signal, so the request has
+		// provably left no matter how slow claiming is on a loaded machine.
+		inCall := make(chan struct{})
+		var once sync.Once
+		f.P.delay = func() time.Duration {
+			once.Do(func() { close(inCall) })
+			return 500 * time.Millisecond
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		f.ctx = ctx
 		id := f.effectJob(t, 1)
-		go func() { time.Sleep(150 * time.Millisecond); cancel() }()
+		go func() {
+			select {
+			case <-inCall:
+			case <-time.After(10 * time.Second): // test's own bound; never hang
+			}
+			cancel()
+		}()
 		f.E.ClaimAndRun(ctx, repository.LaneNormal)
 		f.ctx = context.Background()
 		f.At = f.At.Add(time.Hour)
