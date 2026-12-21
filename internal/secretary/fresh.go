@@ -343,7 +343,13 @@ func (f *Freshener) record(source string, st Freshness, outcome string, start ti
 // that the Training page would then show (hevy.go, GYST-163 plan review).
 func HevySyncer(svc *services.Service) Syncer {
 	return Syncer{
-		Connected: func() bool { return svc.Training != nil && svc.Training.Provider != nil },
+		Connected: func() bool {
+			if svc.Training == nil || svc.Training.Provider == nil {
+				return false
+			}
+			// A revoked Hevy is not connected: no sync is tried (GYST-201 K2).
+			return svc.Gate == nil || svc.Gate.Allowed(context.Background(), services.IntegrationHevy) == nil
+		},
 		LastSync: func() (time.Time, error) {
 			cache, err := svc.Repo.TrainingCache("hevy")
 			return cache.SyncedAt, err

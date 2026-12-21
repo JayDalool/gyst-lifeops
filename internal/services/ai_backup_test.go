@@ -14,14 +14,8 @@ import (
 // data key is in it, so a restore without the key file leaves the key unread.
 func TestAIBackupHoldsCiphertextOnly(t *testing.T) {
 	dir := t.TempDir()
-	database, err := db.Open(filepath.Join(dir, "lifeops.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(dir, "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
 	svc := New(repository.New(database))
 	svc.AIKeyPath = filepath.Join(dir, "ai_settings.key")
 	if err := svc.SaveAISettings(AISettingsInput{Provider: AIProviderOpenAI, APIKey: fakeServiceKey}); err != nil {

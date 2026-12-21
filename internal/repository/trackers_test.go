@@ -3,8 +3,6 @@ package repository
 import (
 	"path/filepath"
 	"testing"
-
-	"lifeops-tracker/internal/db"
 )
 
 // newTestRepo spins up a throwaway SQLite database with the real migrations
@@ -12,14 +10,8 @@ import (
 func newTestRepo(t *testing.T) *Repository {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "tracker_test.db")
-	database, err := db.Open(dbPath)
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
+	database := migratedDBAt(t, dbPath)
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
 	return New(database)
 }
 

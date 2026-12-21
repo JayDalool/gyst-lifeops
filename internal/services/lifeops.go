@@ -40,6 +40,10 @@ type Service struct {
 	// the saved AI API key (GYST-169). Empty means saving a key is refused.
 	AIKeyPath string
 	aiMu      sync.Mutex
+	// Gate is the integration gate (GYST-201 K2). Nil in tests that don't use
+	// it: then nothing is gated. In production app.New always sets it, before
+	// any loop starts.
+	Gate *Integrations
 
 	// calendarAfterReads is a test seam run after the calendar's project data
 	// reads and before the privacy lookup. Nil in production.
