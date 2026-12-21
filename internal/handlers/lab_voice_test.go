@@ -106,17 +106,13 @@ func TestLabVoiceFlagAndRoutes(t *testing.T) {
 	// Other methods: 405 listing the two that work, global headers.
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
 		rec = labDo(on, method, "/lab/voice", cookieOn)
-		if method == http.MethodPost || method == http.MethodPut || method == http.MethodDelete || method == http.MethodPatch {
-			// A same-origin guard may answer first for a request without an Origin; either way never the lab policy.
-			if rec.Code == http.StatusMethodNotAllowed && rec.Header().Get("Allow") != "GET, HEAD" {
-				t.Errorf("%s /lab/voice: Allow = %q, want \"GET, HEAD\"", method, rec.Header().Get("Allow"))
-			}
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /lab/voice = %d, want 405", method, rec.Code)
+		}
+		if got := rec.Header().Get("Allow"); got != "GET, HEAD" {
+			t.Errorf("%s /lab/voice: Allow = %q, want \"GET, HEAD\"", method, got)
 		}
 		wantGlobalHeaders(t, method+" /lab/voice", rec)
-	}
-	rec = labDo(on, http.MethodPost, "/lab/voice", cookieOn)
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST /lab/voice = %d, want 405", rec.Code)
 	}
 }
 

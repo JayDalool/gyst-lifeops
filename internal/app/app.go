@@ -241,12 +241,23 @@ func New(cfg Config) (*App, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(cfg.StaticDir))))
+	labFiles := labStatic(cfg.LabVoice, cfg.StaticDir)
+	staticFiles := http.StripPrefix("/static/", http.FileServer(http.Dir(cfg.StaticDir)))
+	// The mux matches the escaped path, so /static/lab%2Fvosk/vosk.js skips the
+	// /static/lab/ pattern below while the file server decodes it into the lab
+	// folder. Decide on the decoded path so the flag cannot be bypassed.
+	mux.Handle("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/static/lab/") {
+			labFiles.ServeHTTP(w, r)
+			return
+		}
+		staticFiles.ServeHTTP(w, r)
+	}))
 	// The VX-1 lab's files (GYST-293) are served only while GYST_LAB_VOICE=1,
 	// and never from a cache: the longer prefix wins over /static/, no-store
 	// keeps the HTTP cache and the service worker (which skips no-store) from
 	// holding 47 MB. vosk keeps its own copy of the model in IndexedDB.
-	mux.Handle("/static/lab/", labStatic(cfg.LabVoice, cfg.StaticDir))
+	mux.Handle("/static/lab/", labFiles)
 	mux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		http.ServeFile(w, r, filepath.Join(cfg.StaticDir, "manifest.webmanifest"))

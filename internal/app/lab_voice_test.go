@@ -44,7 +44,7 @@ func labStaticApp(t *testing.T, on bool) *App {
 
 func TestLabStaticIs404WhileTheFlagIsOff(t *testing.T) {
 	a := labStaticApp(t, false)
-	for _, path := range []string{"/static/lab/vosk/vosk.js", "/static/lab/vosk/vosk-model-small-en-us-0.15.tar.gz", "/static/lab/"} { // /static/lab without the slash is the mux own 307 to /static/lab/
+	for _, path := range []string{"/static/lab/vosk/vosk.js", "/static/lab/vosk/vosk-model-small-en-us-0.15.tar.gz", "/static/lab/", "/static/lab%2Fvosk/vosk.js", "/static/lab%2fvosk%2fvosk.js", "/static/lab%2Fvosk%2Fvosk.js"} { // /static/lab without the slash is the mux own 307 to /static/lab/
 		rec := probe(a, http.MethodGet, path, nil)
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("flag off: GET %s = %d, want 404", path, rec.Code)
