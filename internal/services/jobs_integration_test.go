@@ -619,3 +619,77 @@ func TestRenewalKeepsGoingThroughFailedGateReads(t *testing.T) {
 		t.Fatalf("job %s with %d failures after failed gate reads, want done and 0", state, failures)
 	}
 }
+
+// flipAdapter sends once, then makes the gate unreadable: the next
+// between-effects check sees a failed read (GYST-286).
+type flipAdapter struct{ after func() }
+
+func (a *flipAdapter) Name() string { return "fake" }
+func (a *flipAdapter) Send(context.Context, *jobpermit.Permit, repository.Effect) SendResult {
+	a.after()
+	return SentOK()
+}
+func (a *flipAdapter) Query(context.Context, repository.Effect) (QueryAnswer, error) {
+	return 0, ErrNoQuery
+}
+
+// GYST-286: a gate read that fails at the start of Process gives the claimed
+// job back to ready (due one tick later), counts no failure and runs nothing.
+func TestFailedGateReadAtStartReleasesJob(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 30*time.Second, false)
+	bg := &brokenGate{Integrations: x.Gate}
+	x.E.SetIntegrations(bg)
+	ran := 0
+	x.kind(t, "probe.a_read", "ia", repository.ClassRead, func(context.Context, *repository.Job) error { ran++; return nil })
+	id := x.job(t, 1, "probe.a_read", repository.ClassRead, 0)
+	j, err := x.Repo.ClaimJob(ctx, x.E.now(), repository.LaneNormal, []string{"probe.a_read"}, 30*time.Second, token())
+	if err != nil || j == nil {
+		t.Fatalf("claim: %v %v", j, err)
+	}
+	bg.setBroken(true)
+	x.E.Process(ctx, j)
+	var state string
+	var failures int
+	var next string
+	x.DB.QueryRow(`SELECT state, failures, next_at FROM jobs WHERE id = ?`, id).Scan(&state, &failures, &next)
+	if state != "ready" || failures != 0 || ran != 0 {
+		t.Fatalf("job %s with %d failures, ran %d; want ready, 0, 0", state, failures, ran)
+	}
+	if want := clock.FormatInstant(x.E.now().Add(Tick)); next != want {
+		t.Fatalf("next_at %s, want one tick later %s", next, want)
+	}
+	// Once the read works and the tick has passed, the job runs.
+	bg.setBroken(false)
+	x.Clk.t = x.Clk.t.Add(Tick + time.Second)
+	if got, _ := x.E.ClaimAndRun(ctx, repository.LaneNormal); !got || ran != 1 {
+		t.Fatalf("job did not run after the read recovered: ran %d", ran)
+	}
+}
+
+// GYST-286: the same for the check between effects. The sent effect stays sent,
+// the planned rest stays planned, the job is ready and no failure is counted.
+func TestFailedGateReadBetweenEffectsReleasesJob(t *testing.T) {
+	ctx := context.Background()
+	x := newIntegEnv(t, 30*time.Second, false)
+	bg := &brokenGate{Integrations: x.Gate}
+	x.E.SetIntegrations(bg)
+	x.E.RegisterAdapter(&flipAdapter{after: func() { bg.setBroken(true) }})
+	x.kind(t, "probe.a_fx", "ia", repository.ClassEffect, nil)
+	id := x.job(t, 1, "probe.a_fx", repository.ClassEffect, 2)
+	if got, err := x.E.ClaimAndRun(ctx, repository.LaneNormal); err != nil || !got {
+		t.Fatalf("claim: %v %v", got, err)
+	}
+	var state string
+	var failures int
+	x.DB.QueryRow(`SELECT state, failures FROM jobs WHERE id = ?`, id).Scan(&state, &failures)
+	if state != "ready" || failures != 0 {
+		t.Fatalf("job %s with %d failures, want ready and 0", state, failures)
+	}
+	if n := x.effects(id, "planned", ""); n != 1 {
+		t.Fatalf("planned effects %d, want 1 left", n)
+	}
+	if n := n1(x.DB, `SELECT count(*) FROM job_effects WHERE job_id = ? AND state = 'sent'`, id); n != 1 {
+		t.Fatalf("sent effects %d, want 1", n)
+	}
+}
