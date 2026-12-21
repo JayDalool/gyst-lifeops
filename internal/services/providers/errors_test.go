@@ -34,7 +34,7 @@ func failWith(err error) *http.Client {
 
 func TestEveryFailureIsFixedText(t *testing.T) {
 	ghMarked := models.ExternalLink{URL: "https://github.com/acme/app/issues/42?" + marker}
-	slMarked := models.ExternalLink{URL: "https://x.slack.com/archives/C1/p1700000000000100?" + marker}
+	slMarked := models.ExternalLink{URL: "https://x.slack.com/archives/C1/p1700000000000100?thread_ts=" + marker}
 	cases := []struct {
 		name   string
 		client *http.Client

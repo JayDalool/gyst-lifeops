@@ -211,6 +211,31 @@
   </form>
 </section>
 
+{{if .Integrations.Rows}}
+<section class="card mt-16 settings-card" id="integrations">
+  <h2 class="section-title">Integrations</h2>
+  <p class="meta measure mt-8">Switching one off stops its requests at once and keeps it off, even after a restore. The tokens of these services stay in the server environment; GYST only stops using them. Remove the variable on the server too.</p>
+  {{with .Integrations.Notice}}<p class="meta mt-8" role="status">{{.}}</p>{{end}}
+  {{with .Integrations.Error}}<p class="warn-note mt-8" role="alert">{{.}}</p>{{end}}
+  <ul class="list mt-8">
+  {{range .Integrations.Rows}}
+    <li data-integration="{{.Name}}" data-integration-state="{{.State}}">
+      <form class="form-stack mt-16" method="post" action="/settings/integrations/{{if .CanTurnOn}}on{{else}}revoke{{end}}" autocomplete="off">
+        <input type="hidden" name="integration" value="{{.Name}}">
+        <p><b>{{.Label}}</b> <span class="meta">· {{.StateText}}</span></p>
+        {{if or .CanRevoke .CanTurnOn}}
+        <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required><small>Required to switch {{.Label}} {{if .CanTurnOn}}on{{else}}off{{end}}.</small></label>
+        <div class="form-row">
+          {{if .CanTurnOn}}<button class="btn" type="submit">Turn on {{.Label}}</button>{{else}}<button class="btn danger" type="submit">Revoke {{.Label}}</button>{{end}}
+        </div>
+        {{end}}
+      </form>
+    </li>
+  {{end}}
+  </ul>
+</section>
+{{end}}
+
 <section class="card mt-16 settings-card" id="ai-spend">
   <h2 class="section-title">AI spending</h2>
   {{with .Spend.Notice}}<p class="meta mt-8" role="status">{{.}}</p>{{end}}
@@ -270,6 +295,15 @@
       {{if .Backup.Known}}<p>{{.Backup.When}}. Result: <strong>{{.Backup.Result}}</strong>.{{if .Backup.Late}} <strong>Late:</strong> the last backup finished at least 36 hours ago.{{end}}</p>
       {{else}}<p>Result: <strong>Unknown</strong>. GYST can't see a backup, so it can't tell whether your data is backed up.</p>{{end}}
     </div>
+  </div>
+  <div class="setting mt-8" id="jobs-status">
+    <div>
+      <b>Background jobs</b>
+      {{if not .Jobs.Read}}<p>The job count could not be read.</p>
+      {{else if eq .Jobs.Unknown 0}}<p>No send is in doubt.</p>
+      {{else}}<p><strong>{{.Jobs.Unknown}}</strong> job{{if ne .Jobs.Unknown 1}}s have{{else}} has{{end}} a send in doubt.</p>{{end}}
+    </div>
+    <a class="btn sm" href="/settings/jobs">Open the list</a>
   </div>
 </section>
 {{end}}

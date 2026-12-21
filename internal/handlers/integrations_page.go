@@ -1,0 +1,219 @@
+package handlers
+
+import (
+	"errors"
+	"net/http"
+
+	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/services"
+)
+
+// Settings > Integrations (GYST-201 K3). Lists each integration with a fixed
+// state word and lets the owner switch one off (Revoke) or on again. Neither
+// action can be done without the GYST password on that request, with the same
+// sign-in throttle, same-origin check and body limit as /settings/ai. The page
+// never shows a token, a key id, an address or a scope string.
+
+const (
+	integMsgPassword   = "Incorrect password. Nothing was changed."
+	integMsgRevoked    = "Switched off. Requests of that integration are stopped."
+	integMsgOn         = "Switched on. Connect it again if it needs a new sign-in."
+	integMsgUnfinished = "Switched off, but not everything could be saved yet. It is trying again; access stays off."
+	integMsgKeysLeft   = "It can't be switched on yet: a key file is still on disk. Nothing was changed."
+	integMsgPublic     = "Switching on is only allowed on the private address."
+	integMsgUnknown    = "Unknown integration."
+)
+
+var integrationLabels = map[string]string{
+	services.IntegrationHevy: "Hevy", services.IntegrationGitHub: "GitHub",
+	services.IntegrationJira: "Jira", services.IntegrationSlack: "Slack",
+	services.IntegrationAnthropic: "Anthropic (AI)", services.IntegrationOpenAI: "OpenAI (AI)",
+}
+
+type integrationRow struct {
+	Name      string // form value
+	Label     string
+	State     string // "set", "unset", "off", "unfinished", "unreadable"
+	StateText string
+	CanRevoke bool
+	CanTurnOn bool
+}
+
+type integrationsCard struct {
+	Rows          []integrationRow
+	Notice, Error string
+}
+
+func (h *Handler) integrationConfigured(name string) bool {
+	if h.Service == nil {
+		return false
+	}
+	switch name {
+	case services.IntegrationHevy:
+		return h.Service.Training != nil && h.Service.Training.Provider != nil
+	case services.IntegrationGitHub:
+		return h.Service.ProviderCreds.GitHubToken != ""
+	case services.IntegrationJira:
+		return h.Service.ProviderCreds.JiraToken != ""
+	case services.IntegrationSlack:
+		return h.Service.ProviderCreds.SlackToken != ""
+	case services.IntegrationAnthropic, services.IntegrationOpenAI:
+		if h.AIEnvManaged {
+			if name == services.IntegrationAnthropic {
+				return h.AIEnvAnthropicKey != ""
+			}
+			return h.Coach != nil && h.AIEnvAnthropicKey == ""
+		}
+		cfg, ok := h.Service.AIEffective()
+		return ok && cfg.Provider == name
+	}
+	return false
+}
+
+func (h *Handler) integrationsCard(r *http.Request, notice, errText string) integrationsCard {
+	card := integrationsCard{Notice: notice, Error: errText}
+	if h.Service == nil || h.Service.Gate == nil {
+		return card
+	}
+	for _, st := range h.Service.Gate.States(r.Context()) {
+		label, ok := integrationLabels[st.Name]
+		if !ok {
+			continue
+		}
+		row := integrationRow{Name: st.Name, Label: label}
+		switch {
+		case st.Pending:
+			row.State, row.StateText = "unfinished", "Switched off, not finished (trying again)"
+			row.CanTurnOn = false
+		case st.Gate != "on":
+			row.State, row.StateText = "off", "Switched off"
+			row.CanTurnOn = true
+		case h.integrationConfigured(st.Name):
+			row.State, row.StateText = "set", "Set on the server"
+			row.CanRevoke = true
+		default:
+			row.State, row.StateText = "unset", "Not set"
+			row.CanRevoke = true
+		}
+		card.Rows = append(card.Rows, row)
+	}
+	return card
+}
+
+func integrationsNotice(marker string) string {
+	switch marker {
+	case "revoked":
+		return integMsgRevoked
+	case "on":
+		return integMsgOn
+	case "unfinished":
+		return integMsgUnfinished
+	}
+	return ""
+}
+
+func (h *Handler) integrationsAudit(r *http.Request, action, outcome string) {
+	ingress, _, _ := loginClient(r)
+	if err := h.Service.RecordAudit(r.Context(), repository.AuditEvent{
+		ActorType: services.AuditActorHuman, ActorRef: services.SessionActorRef(sessionToken(r)),
+		Ingress: ingress, Action: action, TargetRef: "settings:integrations",
+		Outcome: outcome, RequestID: requestIDFrom(r.Context()),
+	}); err != nil {
+		h.log().Error("audit write failed", "action", action, "request_id", requestIDFrom(r.Context()))
+	}
+}
+
+// integrationsPost is POST /settings/integrations/revoke and /on.
+func (h *Handler) integrationsPost(w http.ResponseWriter, r *http.Request, turnOn bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		methodNotAllowed(w)
+		return
+	}
+	if requireSameOrigin(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, aiBodyLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	if h.Service == nil || h.Service.Gate == nil {
+		notFound(w, r)
+		return
+	}
+	name := r.PostForm.Get("integration")
+	if _, ok := integrationLabels[name]; !ok {
+		h.renderSettings(w, r, http.StatusBadRequest, aiForm{IntegrationsError: integMsgUnknown})
+		return
+	}
+	ingress, key, client := loginClient(r)
+	// 10A D-S1: turning on is refused on the public address. Revoke is
+	// allowed everywhere.
+	if turnOn && ingress == bucketPublic {
+		h.renderSettings(w, r, http.StatusForbidden, aiForm{IntegrationsError: integMsgPublic})
+		return
+	}
+	attempt := h.admitLogin(ingress, key, client)
+	if attempt == nil {
+		h.renderSettings(w, r, http.StatusTooManyRequests, aiForm{IntegrationsError: throttledMessage})
+		return
+	}
+	defer attempt.Release()
+	if err := h.Auth.VerifyPassword(r.PostForm.Get("password")); err != nil {
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			serverError(w, err)
+			return
+		}
+		attempt.Fail()
+		h.integrationsAudit(r, services.AuditActionReauthFailed, services.AuditOutcomeFailed)
+		h.renderSettings(w, r, http.StatusUnauthorized, aiForm{IntegrationsError: integMsgPassword})
+		return
+	}
+	attempt.Succeed()
+
+	actor := repository.AuditEvent{
+		ActorType: services.AuditActorHuman, ActorRef: services.SessionActorRef(sessionToken(r)),
+		Ingress: ingress, RequestID: requestIDFrom(r.Context()),
+	}
+	if turnOn {
+		err := h.Service.Gate.TurnOnAs(r.Context(), name, actor)
+		switch {
+		case errors.Is(err, services.ErrKeysLeft):
+			h.renderSettings(w, r, http.StatusConflict, aiForm{IntegrationsError: integMsgKeysLeft})
+			return
+		case err != nil:
+			h.integrationsAudit(r, services.AuditActionCredentialDenied, services.AuditOutcomeFailed)
+			h.renderSettings(w, r, http.StatusInternalServerError, aiForm{IntegrationsError: integMsgUnfinished})
+			return
+		}
+		http.Redirect(w, r, "/settings?integrations=on#integrations", http.StatusSeeOther)
+		return
+	}
+	_, err := h.Service.Gate.RevokeAs(r.Context(), name, actor)
+	if name == services.IntegrationAnthropic || name == services.IntegrationOpenAI {
+		h.clearAICaches()
+	}
+	if errors.Is(err, services.ErrRevokeUnfinished) {
+		// Access is already off; the page says what is not saved yet.
+		http.Redirect(w, r, "/settings?integrations=unfinished#integrations", http.StatusSeeOther)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/settings?integrations=revoked#integrations", http.StatusSeeOther)
+}
+
+// clearAICaches drops the Coach and Secretary providers built from a key, so a
+// revoked or removed key is not held by the handler (GYST-201 K2b).
+func (h *Handler) clearAICaches() {
+	h.coachMu.Lock()
+	h.coachCfg, h.coachBuilt = services.AIConfig{}, nil
+	h.coachMu.Unlock()
+	h.secretaryMu.Lock()
+	h.secretaryKey, h.secretaryBuilt = "", nil
+	h.secretaryMu.Unlock()
+}

@@ -161,9 +161,15 @@ func TestPrayerPushGoldenOver2027(t *testing.T) {
 		t.Fatal(err)
 	}
 	loc := svc.Location()
-	schedules := map[string]models.PrayerSchedule{}
+	type dayKey struct {
+		y int
+		m time.Month
+		d int
+	}
+	// a struct key: a Sprintf key per tick cost about 10 s under -race (2.1 M ticks)
+	schedules := map[dayKey]models.PrayerSchedule{}
 	scheduleOn := func(y int, m time.Month, d int) models.PrayerSchedule {
-		key := fmt.Sprintf("%d-%d-%d", y, m, d)
+		key := dayKey{y, m, d}
 		if sc, ok := schedules[key]; ok {
 			return sc
 		}

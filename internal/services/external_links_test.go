@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"lifeops-tracker/internal/config"
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services/providers"
@@ -19,14 +18,8 @@ import (
 
 func externalLinkService(t *testing.T) (*Service, models.ProjectItem) {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "links.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "links.db"))
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
 	repo := repository.New(database)
 	project := models.Project{Name: "Linked quest", Status: "active", ProjectKind: "main"}
 	if err := repo.CreateProject(&project); err != nil {
@@ -47,6 +40,7 @@ func TestBuildExternalLinkClassifiesProviders(t *testing.T) {
 		{"https://team.atlassian.net/browse/GYST-123", "jira", "GYST-123"},
 		{"https://github.com/owner/repo/issues/12", "github", "owner/repo#12"},
 		{"https://workspace.slack.com/archives/C0123/p1720000000000000", "slack", "C0123 · 1720000000000000"},
+		{"https://slack.com.evil.tld/archives/C0123/p1720000000000000", "other", ""},
 		{"https://linear.app/team/issue/ENG-42/fix-it", "linear", "ENG-42"},
 		{"https://docs.example.com/work/7", "other", ""},
 	}

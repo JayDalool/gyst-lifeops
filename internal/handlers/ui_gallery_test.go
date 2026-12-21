@@ -5,7 +5,10 @@ import (
 	"html/template"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"lifeops-tracker/internal/approvals"
 )
 
 // Development fixtures only: no route, database or production renderer includes this page.
@@ -140,10 +143,20 @@ type stateGallery struct {
 	Empty   UIEmpty
 	Stale   UIStale
 	Loaded  string
+	// Approvals are the GYST-269 cards: a plain one and one made after outside text.
+	Approvals []approvals.Card
 }
 
 func stateGalleryData() stateGallery {
 	return stateGallery{
+		Approvals: []approvals.Card{
+			{ID: 1, Kind: "task.create", Heading: "Add this task?", State: approvals.StatePending, Hash: strings.Repeat("a", 64),
+				ConfirmURL: "/approvals/1/confirm", DismissURL: "/approvals/1/dismiss",
+				Lines: []approvals.CardLine{{Label: "Title", Value: "Buy 40 example balloons"}, {Label: "Due", Value: "2026-12-24"}}},
+			{ID: 2, Kind: "project.create", Heading: "Add this project?", State: approvals.StatePending, Hash: strings.Repeat("b", 64), Tainted: true, Label: approvals.TaintedLabel,
+				ConfirmURL: "/approvals/2/confirm", DismissURL: "/approvals/2/dismiss",
+				Lines: []approvals.CardLine{{Label: "Name", Value: "Example garden plan"}}},
+		},
 		States:  []UIState{{Kind: "ok"}, {Kind: "info"}, {Kind: "warn"}, {Kind: "crit"}, {Kind: "idle", Word: "Paused"}},
 		Unknown: UIState{Kind: "mystery"},
 		Banners: []UIBanner{

@@ -18,7 +18,20 @@ func (s *Service) SyncExternalLink(ctx context.Context, id int64) error {
 	if !ok {
 		return userError(link.Provider + " does not support API sync")
 	}
+	// A revoked integration refuses at once; a revoke cancels a running fetch,
+	// and a late answer saves nothing (GYST-201 K2).
+	if s.Gate != nil && s.Gate.known[link.Provider] {
+		tctx, release, gerr := s.Gate.Track(ctx, link.Provider)
+		if gerr != nil {
+			return userError(link.Provider + " is switched off.")
+		}
+		defer release()
+		ctx = tctx
+	}
 	snapshot, err := provider.Fetch(ctx, link)
+	if err == nil && s.Gate != nil && s.Gate.known[link.Provider] && s.Gate.Allowed(ctx, link.Provider) != nil {
+		return userError(link.Provider + " is switched off.")
+	}
 	if err != nil {
 		if errors.Is(err, providers.ErrHostNotAllowed) {
 			host := ""

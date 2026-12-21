@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"lifeops-tracker/internal/clock"
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/repository"
 )
 
@@ -203,13 +202,7 @@ func TestPruneLogsCountsOnlyNoRowContent(t *testing.T) {
 
 func TestPruneFailureLogsOneErrorLine(t *testing.T) {
 	buf := captureLog(t)
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	svc := New(repository.New(database))
 	svc.Now = func() time.Time { return prunePinned }
 	database.Close() // the DELETE now fails while ctx is still live

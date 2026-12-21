@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 )
@@ -128,13 +127,7 @@ func TestNormalizeSearchQueryCaps(t *testing.T) {
 }
 
 func TestSearchGoDoesNotWrite(t *testing.T) {
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
 	svc := New(repository.New(database))
 	if err := svc.Repo.CreateProject(&models.Project{Name: "Orbit", ProjectKind: "main", Status: "active"}); err != nil {

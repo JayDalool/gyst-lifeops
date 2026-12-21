@@ -40,7 +40,7 @@ var ErrToolFailed = errors.New("That tool could not be read just now, so I stopp
 // definitions say the input is never repeated). Any other error is unexpected.
 var safeToolErrors = []error{
 	errInvalidInput, errInvalidScope, errInvalidState, errUnavailable, errDataUnavailable,
-	errBadDate, errDateWindow, ErrWithheld, ErrToolFailed,
+	errBadDate, errDateWindow, ErrWithheld, ErrToolFailed, ErrProposalRefused, ErrInvalidProposal,
 }
 
 // safeError returns the fixed sentence err is, or nil. It returns the sentence
@@ -53,6 +53,10 @@ func safeError(err error) error {
 	}
 	return nil
 }
+
+// outsideReaders are the tools that read text other people wrote (S11). A call
+// taints the turn even when the result holds no event.
+var outsideReaders = map[string]bool{"get_day_brief": true}
 
 type gateKey struct{}
 
@@ -502,6 +506,11 @@ func (c *Catalogue) gate(t healthcoach.Tool) healthcoach.Tool {
 		if resultWithheld(res) {
 			c.noteSkips(1)
 			return stop(ErrWithheld)
+		}
+		// S11: a tool that reads other people's text, or any result that carries an
+		// untrusted Envelope, taints the rest of the turn.
+		if outsideReaders[t.Name] || strings.Contains(res, `"untrusted":true`) {
+			c.MarkTainted()
 		}
 		return res, nil
 	}
