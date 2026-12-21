@@ -103,9 +103,9 @@ func TestAllPagesRendersSpec(t *testing.T) {
 			}
 		}
 	}
-	// 23 built pages while the Coach is off, plus the two pinned repeats.
-	if n := len(tileLink.FindAllString(groups, -1)); n != len(livePages(allPages, false))+2 {
-		t.Errorf("%d tiles, want %d", n, len(livePages(allPages, false))+2)
+	// 23 built pages while the Coach is off, plus the Secretary (always listed since GYST-298) and the two pinned repeats.
+	if n := len(tileLink.FindAllString(groups, -1)); n != len(livePages(allPages, false))+3 {
+		t.Errorf("%d tiles, want %d", n, len(livePages(allPages, false))+3)
 	}
 	out := strings.LastIndex(body, `<form method="post" action="/logout"`)
 	if out < 0 || strings.Index(body[out:], "Sign out") < 0 || strings.LastIndex(body, "<section") > out {
@@ -136,7 +136,8 @@ func TestAllPagesOnlyBuiltPages(t *testing.T) {
 		t.Error("the Coach tile is missing while the Coach is on")
 	}
 	for _, body := range []string{off, on} {
-		for _, gone := range []string{"Calendar", "Overview", "Morning brief", "Achievements", "Accounts", "Automations", "Mail", "Secretary", "Connect", "gyst-tile-count"} {
+		// "Secretary" is not listed: since GYST-298 it is always listed (sidebar and tile), because /assistant says how to turn it on.
+		for _, gone := range []string{"Calendar", "Overview", "Morning brief", "Achievements", "Accounts", "Automations", "Mail", "Connect", "gyst-tile-count"} {
 			if strings.Contains(body, ">"+gone+"<") {
 				t.Errorf("an unbuilt page is drawn: %s", gone)
 			}
