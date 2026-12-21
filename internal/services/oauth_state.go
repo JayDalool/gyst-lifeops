@@ -38,11 +38,9 @@ type OAuthStates struct {
 	order   [][32]byte // oldest first
 }
 
-// NewOAuthStates builds the store on a clock (the tests pin it).
+// NewOAuthStates builds the store on the service's clock (tests pin it; no
+// raw time.Now outside internal/clock).
 func NewOAuthStates(now func() time.Time) *OAuthStates {
-	if now == nil {
-		now = time.Now
-	}
 	return &OAuthStates{now: now, records: map[[32]byte]OAuthStateRecord{}}
 }
 
