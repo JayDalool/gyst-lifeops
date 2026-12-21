@@ -195,7 +195,7 @@ func TestConfirmRefusesTwoPhotoRowsOfOneFood(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"nonce": rv.Nonce, "slot": "dinner", "items": []map[string]any{
 		{"idx": 0, "name": "Test rice", "grams": 100}, {"idx": 1, "name": " test  RICE", "grams": 100}}})
 	w := cameraConfirmDo(h, string(b), nil)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is listed twice.") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "is listed twice. Change the grams of one, or remove one. Nothing was saved.") {
 		t.Fatalf("%d: %s", w.Code, w.Body.String())
 	}
 	if n := diaryCount(t, h); n != 0 {

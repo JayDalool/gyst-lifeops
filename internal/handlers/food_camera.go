@@ -464,7 +464,7 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 			// hand, or food already in the diary, is his to repeat.
 			if k := photoName(it.Name); k != "" {
 				if seenName[k] {
-					writeJSONError(w, http.StatusBadRequest, "Check the review: "+plainName(it.Name)+" is listed twice.")
+					writeJSONError(w, http.StatusBadRequest, "Check the review: "+plainName(it.Name)+" is listed twice. Change the grams of one, or remove one. Nothing was saved.")
 					return
 				}
 				seenName[k] = true
