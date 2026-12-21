@@ -96,6 +96,19 @@ Browser behavior is intentionally small:
   project map. Three.js `0.180.0` is pinned at
   `web/static/js/vendor/three.module.js`; there is no package manager or build
   step. The adjacent project list remains the keyboard and WebGL fallback.
+- The VX-1 voice lab (`/lab/voice`, GYST-293; behind the session and
+  `GYST_LAB_VOICE=1`, off by default; temporary) uses vosk-browser `0.0.8`
+  (commit `9408929cf175`, Apache-2.0, `dist/vosk.js` sha256
+  `29504515526e974f4cb053cf08811c4de5fb2a74007c0a5a957db50eaa8d5d0c`) and the
+  small English model `vosk-model-small-en-us-0.15` (zip sha256
+  `30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498`), both
+  served from this origin under `/static/lab/vosk/` with `Cache-Control:
+  no-store`. The two binaries are not in git: `scripts/vosk/vendor.sh` fetches
+  them (npm, GitHub, alphacephei.com) and fails on any hash mismatch, run by the
+  `vosk` stage of the Dockerfile, with the pins in `web/lab_static/vosk/`
+  (`SHA256SUMS`, `PROVENANCE`). Licences: `web/lab_static/licenses/vosk-browser.txt`.
+  Only that page gets `'wasm-unsafe-eval' 'unsafe-eval'`, `worker-src blob:` and
+  `microphone=(self)`; every other response keeps the global policies.
 
 ## Data
 
@@ -214,9 +227,13 @@ built. The chosen calendars will be synced into a second SQLite file,
 `data/sync.db`, which is not backed up. GYST writes event changes to the
 provider first and then re-syncs, so the provider stays the source of truth.
 The Secretary reads the synced copy and never holds a provider token. OAuth
-client IDs and secrets come from the environment file; each account's refresh
-token is encrypted in the main database, never kept in an environment
-variable. Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
+client secrets are entered on the Integrations card in Settings and stored as
+sealed `oauth_client` rows under the credential store's rules (see "Credential
+store (GYST-201 K1)"), client IDs in plain form with the connection (only the
+preview instance may read them from a Jay-only `0600` file); each account's
+refresh token is an `integration_credentials` row, never kept in an
+environment variable ([ADR 0017](adr/0017-integrations-foundation.md), pending;
+09 §D.1 exception). Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
 design: [ADR 0002](adr/0002-secretary-reads-synced-store.md).
 
 ## Personal agents
@@ -783,7 +800,15 @@ Tokens GYST stores for integrations (OAuth refresh tokens, later the AI
 key) live in `integration_credentials`, with one
 `integration_gates` row per integration (state `on` or `revoked`, an epoch that
 only goes up by one). Rows are never deleted. Server tokens that stay in the
-environment (Hevy, GitHub, Jira, Slack, push, OAuth client secrets) have no kind and can't be rows.
+environment (Hevy, GitHub, Jira, Slack, push) have no kind and can't be rows.
+
+OAuth client secrets (rule from [ADR 0017](adr/0017-integrations-foundation.md),
+pending, and the 09 §D.1 exception; replaces "client secrets stay in the
+environment"): kind `oauth_client`, sealed with `sealbox` under the same key-file,
+associated-data and gate rules, on their own `<grant>_client` gate so a grant
+revoke leaves them. The merged kind CHECK allows only `oauth_refresh` and
+`ai_key`, so GYST-277 adds them in an additive sibling table; until then none is
+stored. Only the preview may read a client pair from a Jay-only `0600` file.
 
 - **One key file per credential:** `data/credentials/<integration>.<key_id>.key`,
   32 random bytes, 0600, `O_EXCL`, the file and then the folder fsynced before

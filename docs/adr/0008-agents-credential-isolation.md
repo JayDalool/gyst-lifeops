@@ -16,7 +16,7 @@ The agents need outside services. A model that is manipulated must not reach a c
 
 ## Not changed, and known conflicts
 
-**Not changed.** ADR 0002 points 3 and 4 (the AI tool layer holds no provider token; access tokens stay in memory); 19A section 3 Secrets layout (OAuth client ids and secrets stay in the environment); M11, M16, M18, C2, C3.
+**Not changed.** ADR 0002 points 3 and 4 (the AI tool layer holds no provider token; access tokens stay in memory); 19A section 3 Secrets layout (for OAuth clients, amended by [ADR 0017](0017-integrations-foundation.md), pending: client secrets are sealed `oauth_client` rows under the credential store's rules (`internal/sealbox`, own key file, beside `integration_credentials`), client ids plain with the connection, not the environment); M11, M16, M18, C2, C3.
 
 **Known conflicts.** Until the owner rules on each of these rows, the stricter rule holds, or neither is built (the owner, 2026-11-30); each ticket names the rows it needs ruled on.
 

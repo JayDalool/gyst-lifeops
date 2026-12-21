@@ -78,12 +78,26 @@ N1, N5 and S28 are superseded; S14 and S4 are superseded in part. They stay coun
 
 **Secrets layout** (the design these entries and ADR 0002 rely on; mail plan §5):
 
-- OAuth **client IDs and secrets** come from the environment file, set by Jay.
-  They are never stored in the database or the repository.
-- Each account's **refresh token**, or its IMAP app password, is encrypted in
-  the main database (AES-256-GCM, the same pattern as the AI key, with the
-  data key in a `0600` file beside the database). Refresh tokens are never
-  kept in environment variables or the repository.
+- OAuth **client secrets** are entered by Jay on the Integrations card in
+  Settings and stored as sealed `oauth_client` rows under GYST-201's
+  credential store rules (`internal/sealbox`, one key file each), beside
+  `integration_credentials`, where the AI key already lives; the **client
+  ID** is not a secret and is stored in plain form with the connection. Only
+  the preview instance may read them from a Jay-only `0600` file. Neither is
+  ever in the repository. (Amended by Jay's decision of 2026-12-19, which
+  replaced "client IDs and secrets come from the environment file"; see
+  [ADR 0017](../../adr/0017-integrations-foundation.md), pending, and the 09
+  §D.1 exception.)
+- Each account's **refresh token** is an `integration_credentials` row of
+  kind `oauth_refresh`, sealed with `internal/sealbox` (AES-256-GCM) under its
+  own 32-byte key file in `data/credentials/` (`0600`, folder `0700`, never in
+  the database, a backup or the environment), so deleting that one file on
+  revoke means a restored older backup cannot open it again. Refresh tokens
+  are never kept in environment variables or the repository. An IMAP app
+  password has no kind in the merged store (ADR 0017 connects Zoho with
+  OAuth). (Amended: the key layout is GYST-201's merged credential store,
+  migration `20261219100000_integration_credentials.sql`, which replaced one
+  shared data key file beside the database.)
 - Access tokens stay in memory. Connecting, reconnecting and removing an
   account need the GYST password again.
 
@@ -172,7 +186,7 @@ N1, N5 and S28 are superseded; S14 and S4 are superseded in part. They stay coun
 | S17 | An event the guard flags | Decided | All its text is withheld; its times stay as "busy, details withheld", so free time stays correct. | Drop the whole event | Jay, 2026-11-18 | Answer 29; Secretary brain §8.1 |
 | S18 | Secretary results as a push | Decided | "Your answer is ready" only, never content, for turns the owner started, with its own switch. | Put the answer in the notification | Jay, 2026-11-18 | Answer 15; Secretary brain §11 |
 | S19 | Listening mode | Decided | Listening only while GYST is open, on screen and unlocked, with a visible sign and the wake words "Secretary" and "Lazy" (S30); it stops when the screen locks or the app is left. Listening pauses while she speaks; speech with no clear request is neither sent nor logged. The VX-1 phone test proves it works first. | — | Jay, 2026-11-18; second wake word 2026-11-19 | Answer 20; rulebook notes r119, r121; mark b5; Secretary brain §18 |
-| S20 | Speech recognition engine | Decided | An in-page keyword spotter and transcriber on the phone, so audio never leaves it, validated on the owner's iPhone in VX-1. Spoken use must be a real back-and-forth conversation. Keyboard dictation is always available. A hosted speech provider only if the test fails and the owner approves a new provider. | A hosted speech provider from the start | Jay, 2026-11-19 | Rulebook notes r126, k21; mark r125; Secretary brain §18 |
+| S20 | Speech recognition engine | Decided | An in-page keyword spotter and transcriber on the phone, so audio never leaves it, validated on the owner's iPhone in VX-1. Spoken use must be a real back-and-forth conversation. Keyboard dictation is always available. A hosted speech provider only if the test fails and the owner approves a new provider. (GYST-293: the VX-1 lab serves vosk-browser 0.0.8 and the model from our own origin; the hosted fallback in the parent plan is superseded.) | A hosted speech provider from the start | Jay, 2026-11-19 | Rulebook notes r126, k21; mark r125; Secretary brain §18 |
 | S21 | Conversation log | Decided | Keep the full text of both sides for 1 year (D9); no sound recordings. | Keep sound recordings as well | Jay, 2026-11-18 | Answer 26; round 7; rulebook marks r131, r132; Secretary brain §21 |
 | S22 | Which model answers | Decided | Sonnet for every everyday turn, coaching included. Opus only on a card the owner confirms with its cost ceiling: for a planning job after clarifying questions, or when she asks for it and gives a concrete reason. The model never chooses the model. Each turn stops at 6 model steps and a fixed token limit; a planning job stops at its cost ceiling. | Let the model choose; Opus for everything | Jay, 2026-11-18; amended 2026-11-19 | Answer 27; rulebook notes r146, k25; mark a9; Secretary brain §14 |
 | S23 | Control of app data | Decided | She can view, add, edit and delete tasks, projects, events, food and health logs, goals and reminders. Every write is confirmed with a tap, with a 10-minute Undo where recovery is supported. Sending mail, deleting an event with guests and any bulk change also need a password or passkey checked within the last 5 minutes. A bulk card lists every item, at most 50. Confirm re-checks the target and fails if it changed. Settings, Apple Health, training cycles, health targets and Hevy stay with the owner: she may suggest a change and say why. Bulk means editing or deleting more than one item, or creating more than 10 at once; one meal, one event, or undoing a new project with its tasks is not bulk. | Bulk delete with Confirm alone (inferred) | Jay, 2026-11-18; amended 2026-11-19 | Answers 22, 35; rulebook marks r90, r92, a4, a16; notes k11, k12, k21, p4, r214; round 2 O-bulk; Secretary brain §16 |

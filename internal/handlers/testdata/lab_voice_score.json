@@ -1,0 +1,22 @@
+{
+  "note": "Fictional sentences only (GYST-293). errors is the word edit distance, wer is errors over reference words.",
+  "wer": [
+    {"ref": "add milk to the shopping list", "hyp": "add milk to the shopping list", "errors": 0, "wer": 0},
+    {"ref": "start a ten minute timer", "hyp": "start a tin minute timer", "errors": 1, "wer": 0.2},
+    {"ref": "open the weekly plan", "hyp": "open the plan", "errors": 1, "wer": 0.25},
+    {"ref": "open the plan", "hyp": "open the weekly plan", "errors": 1, "wer": 0.3333333333333333},
+    {"ref": "Show me the tasks due today.", "hyp": "show me THE tasks due today", "errors": 0, "wer": 0},
+    {"ref": "what is next", "hyp": "", "errors": 3, "wer": 1},
+    {"ref": "", "hyp": "hello there", "errors": 2, "wer": null}
+  ],
+  "wake": [
+    {"text": "secretary", "word": "secretary", "hit": true},
+    {"text": "Secretary.", "word": "secretary", "hit": true},
+    {"text": "lazy", "word": "lazy", "hit": true},
+    {"text": "hey lazy", "word": "lazy", "hit": true},
+    {"text": "[unk]", "word": "secretary", "hit": false},
+    {"text": "", "word": "lazy", "hit": false},
+    {"text": "lazybones", "word": "lazy", "hit": false},
+    {"text": "secretary", "word": "lazy", "hit": false}
+  ]
+}
