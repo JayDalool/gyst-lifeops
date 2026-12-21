@@ -1125,7 +1125,8 @@ func TestBackupOfAConnectedDatabaseHoldsNoSecretOrAddress(t *testing.T) {
 	if strings.Contains(string(raw), "acc-code") {
 		t.Error("an access credential is in the backup")
 	}
-	// Accounts are in it: the scan covered real rows.
+	// Only the table's presence is checked here (not its row count): the backup
+	// is a real copy of a database with the connections table, not an empty file.
 	if !strings.Contains(string(raw), "integration_connections") {
 		t.Error("backup holds no connections table")
 	}
