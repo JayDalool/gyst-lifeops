@@ -124,3 +124,37 @@ func TestLabFilesAreNotUnderThePlainStaticRoot(t *testing.T) {
 		}
 	}
 }
+
+// The lab static answers carry no-store from the lab handler itself, not from
+// the outer PrivateResponses layer (which also marks any path with a percent
+// escape private, so an escaped spelling would show no-store by accident).
+func TestLabStaticHandlerSetsNoStoreItself(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "vosk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vosk", "vosk.js"), []byte("// stub\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	on := httptest.NewRecorder()
+	labStatic(true, dir).ServeHTTP(on, httptest.NewRequest(http.MethodGet, "/static/lab/vosk/vosk.js", nil))
+	if on.Code != http.StatusOK || on.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("flag on, handler alone: %d, Cache-Control %q, want 200 and no-store", on.Code, on.Header().Get("Cache-Control"))
+	}
+	off := httptest.NewRecorder()
+	labStatic(false, dir).ServeHTTP(off, httptest.NewRequest(http.MethodGet, "/static/lab/vosk/vosk.js", nil))
+	if off.Code != http.StatusNotFound {
+		t.Errorf("flag off, handler alone: %d, want 404", off.Code)
+	}
+	// Through the whole app with the flag on: the dot-segment spellings are not
+	// served at all (404), and a normal static file keeps no Cache-Control of its own.
+	a := labStaticApp(t, true)
+	for _, path := range []string{"/static/%2e/lab/vosk/vosk.js", "/static/css/%2e%2e/lab/vosk/vosk.js"} {
+		if rec := probe(a, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("flag on: GET %s = %d, want 404", path, rec.Code)
+		}
+	}
+	if cc := probe(a, http.MethodGet, "/static/css/styles.css", nil).Header().Get("Cache-Control"); cc != "" {
+		t.Errorf("styles.css Cache-Control = %q, want none (unchanged)", cc)
+	}
+}
