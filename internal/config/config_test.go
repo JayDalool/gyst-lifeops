@@ -44,7 +44,7 @@ func TestDefaultsEqualTheOldFlagDefaults(t *testing.T) {
 		c.StaticDir != "web/static" || !c.LoadSeed || c.GeneratePasswordHash {
 		t.Fatalf("defaults changed: %+v", c)
 	}
-	if c.AllowPublicFeeds || c.AuthDisabled || c.Timezone != "" {
+	if c.AllowPublicFeeds || c.AuthDisabled || c.LabVoice || c.Timezone != "" {
 		t.Fatalf("env defaults changed: %+v", c)
 	}
 }
@@ -80,6 +80,20 @@ func TestAuthDisabledOnlyForExactlyOne(t *testing.T) {
 		c, err := load(t, nil, env("GYST_AUTH_DISABLED", value))
 		if err != nil || c.AuthDisabled != want {
 			t.Errorf("GYST_AUTH_DISABLED=%q = %v (%v), want %v", value, c.AuthDisabled, err, want)
+		}
+	}
+}
+
+// GYST-293: the VX-1 lab page is on only for exactly "1", like GYST_AUTH_DISABLED,
+// and its state is visible in the config summary.
+func TestLabVoiceOnlyForExactlyOne(t *testing.T) {
+	for value, want := range map[string]bool{"1": true, "true": false, "yes": false, "": false, "0": false, " 1": false, "1 ": false} {
+		c, err := load(t, nil, env("GYST_LAB_VOICE", value))
+		if err != nil || c.LabVoice != want {
+			t.Errorf("GYST_LAB_VOICE=%q = %v (%v), want %v", value, c.LabVoice, err, want)
+		}
+		if line := "GYST_LAB_VOICE: " + map[bool]string{true: "on", false: "off"}[want]; !strings.Contains(strings.Join(c.Summary(), "\n"), line) {
+			t.Errorf("GYST_LAB_VOICE=%q: summary lacks %q", value, line)
 		}
 	}
 }

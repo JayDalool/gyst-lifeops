@@ -1,3 +1,4 @@
+- [ ] GYST-293 · VX-1: after the image rebuild, set GYST_LAB_VOICE=1, run /lab/voice on iPhone, paste results · docs/runbooks/deploy.md
 - [ ] GYST-201 · after deploy: confirm AI key moved (Settings > AI shows set; ai_settings.key gone) · https://github.com/JayDalool/gyst-lifeops/pull/378
 - [ ] GYST-201 · stat the live AI key file owner vs container user before deploy · https://github.com/JayDalool/gyst-lifeops/pull/378
 - [ ] GYST-200 · At the job runner deploy: stop server, run "lifeops jobs adopt" · docs/runbooks/restore.md

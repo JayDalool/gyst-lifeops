@@ -96,6 +96,19 @@ Browser behavior is intentionally small:
   project map. Three.js `0.180.0` is pinned at
   `web/static/js/vendor/three.module.js`; there is no package manager or build
   step. The adjacent project list remains the keyboard and WebGL fallback.
+- The VX-1 voice lab (`/lab/voice`, GYST-293; behind the session and
+  `GYST_LAB_VOICE=1`, off by default; temporary) uses vosk-browser `0.0.8`
+  (commit `9408929cf175`, Apache-2.0, `dist/vosk.js` sha256
+  `29504515526e974f4cb053cf08811c4de5fb2a74007c0a5a957db50eaa8d5d0c`) and the
+  small English model `vosk-model-small-en-us-0.15` (zip sha256
+  `30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498`), both
+  served from this origin under `/static/lab/vosk/` with `Cache-Control:
+  no-store`. The two binaries are not in git: `scripts/vosk/vendor.sh` fetches
+  them (npm, GitHub, alphacephei.com) and fails on any hash mismatch, run by the
+  `vosk` stage of the Dockerfile, with the pins in `web/static/lab/vosk/`
+  (`SHA256SUMS`, `PROVENANCE`). Licences: `web/static/licenses/vosk-browser.txt`.
+  Only that page gets `'wasm-unsafe-eval' 'unsafe-eval'`, `worker-src blob:` and
+  `microphone=(self)`; every other response keeps the global policies.
 
 ## Data
 

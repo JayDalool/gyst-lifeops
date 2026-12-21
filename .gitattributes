@@ -3,3 +3,9 @@
 internal/tzdb/zoneinfo.zip binary
 internal/tzdb/PROVENANCE text eol=lf
 scripts/tzdb/update.sh text eol=lf
+# GYST-293: the lab voice pins are compared byte for byte.
+scripts/vosk/vendor.sh text eol=lf
+web/static/lab/vosk/SHA256SUMS text eol=lf
+web/static/lab/vosk/PROVENANCE text eol=lf
+web/static/lab/vosk/vosk.js binary
+web/static/lab/vosk/*.tar.gz binary

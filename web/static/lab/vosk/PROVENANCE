@@ -1,0 +1,34 @@
+# VX-1 lab voice files (GYST-293, parent GYST-272). Pins only: the binaries are
+# not in git. scripts/vosk/vendor.sh (run by the Dockerfile "vosk" stage) fetches
+# them and fails on any mismatch. Do not edit by hand.
+vosk_browser_version=0.0.8
+vosk_browser_commit=9408929cf175
+vosk_browser_repo=https://github.com/ccoreilly/vosk-browser
+vosk_browser_npm_integrity=sha512-df9MuChirUGKxP/+4k8tBV6hJOic8IRdJXv64+ET0Ue5CddOzLZINiHOWCka765gBzHJWNtQKgaYakS0FXZIJA==
+vosk_browser_npm_sha512=75ff4cb82862ad418ac4fffee24f2d055ea124e89cf0845d257bfae3e113d147b909d74eccb6483621ce58291aefae600731c958db502a06986a44b415764824
+vosk_js=package/dist/vosk.js from the npm tarball, unchanged
+vosk_js_sha256=29504515526e974f4cb053cf08811c4de5fb2a74007c0a5a957db50eaa8d5d0c
+licence_files=COPYING and NOTICE at the commit above (v0.0.8 has no LICENSE file); shipped verbatim in web/static/licenses/vosk-browser.txt
+copying_sha256=bb618af833c817ab01c1564bd3ec75ba4b4f9cf30910a4a2168e30a674ee8cc6
+notice_sha256=31dac6be41950e1c649686f51a1fe1b47c9cdcd993def80bd104f85df2badd5c
+model=vosk-model-small-en-us-0.15
+model_source=https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+model_zip_sha256=30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498
+model_licence=Apache-2.0
+repack_tooling=golang:1.27.4-bookworm (tar (GNU tar) 1.34, gzip 1.12); no other tooling produces the tar.gz pin in SHA256SUMS
+repack=tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu, then gzip -n -9; one top-level folder because vosk strips the first path component
+# Per-member sha256 of the repacked model, in C-locale path order.
+member_sha256 c0cf286e4f7783306c5f6469b37db69228fb16803b03cae661edb2d7bba64ebb vosk-model-small-en-us-0.15/README
+member_sha256 75370a0137f9daf8f469dedd7daa4513ae7a621f03240c6e512e2b50b656a7b6 vosk-model-small-en-us-0.15/am/final.mdl
+member_sha256 1e2228006d01d805ad1c267fee9f79709ca87ac51bd82b0e3f5c69ba543f0fc4 vosk-model-small-en-us-0.15/conf/mfcc.conf
+member_sha256 8f14cb1eeb07c762c371db648c6be688d347236155ca0f64fb13b6567a8ce81f vosk-model-small-en-us-0.15/conf/model.conf
+member_sha256 023c8b7e30704a9e37765c635c252e608a02f361235bf94abdcf2a5225d85b20 vosk-model-small-en-us-0.15/graph/Gr.fst
+member_sha256 5caafba3081e1646545ac6bff0dd7a318e53dcbdc86f237909ce1d2ac1293d34 vosk-model-small-en-us-0.15/graph/HCLr.fst
+member_sha256 9ad87cc166d0998f08f758f47a6223a120dfffcbee805c4849c3aa5e6bb3c0fc vosk-model-small-en-us-0.15/graph/disambig_tid.int
+member_sha256 da199d9c991e0e84681ddbb34627b915b26302d50a8fdaa23c51e2bc3a50b5c3 vosk-model-small-en-us-0.15/graph/phones/word_boundary.int
+member_sha256 8c5d7dd69d2122313baaf19f61f35dd3fa18b70c62ac0687e311e1c46e6daca7 vosk-model-small-en-us-0.15/ivector/final.dubm
+member_sha256 3f37faf90c375b9e4740b569398b5829ed9cc07d19be6d441f72c3b71d7efcc6 vosk-model-small-en-us-0.15/ivector/final.ie
+member_sha256 ddd83586dc5f928cda8738b922c85ffe38fc789cb5f9151a712ca12f37265382 vosk-model-small-en-us-0.15/ivector/final.mat
+member_sha256 33be09afcc80059847a275c3d043b51f1ab954c7c2438ddbbf4745e8ba144ff9 vosk-model-small-en-us-0.15/ivector/global_cmvn.stats
+member_sha256 a2f3571754b64297cb7efb2e7ca3df61995c5a45fcbb97188f90613552bb2dfe vosk-model-small-en-us-0.15/ivector/online_cmvn.conf
+member_sha256 9f0c5f7c82d18eaf25d8bce470efa9f7741f88411fe428774bc0a9bb69a24756 vosk-model-small-en-us-0.15/ivector/splice.conf

@@ -7,6 +7,17 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o lifeops ./cmd/lifeops
 
+# GYST-293: the VX-1 lab voice files are not in git (47 MB in history for a
+# temporary lab). This stage fetches them and fails the build on any sha256
+# mismatch (scripts/vosk/vendor.sh, pins in web/static/lab/vosk). Same image as
+# the builder, so the repack tooling is the one the pins were made with. Drop
+# this stage and its COPY below when VX-1 is done.
+FROM golang:1.27.4-bookworm AS vosk
+WORKDIR /v
+COPY scripts/vosk/vendor.sh scripts/vosk/vendor.sh
+COPY web/static/lab/vosk/SHA256SUMS web/static/lab/vosk/PROVENANCE web/static/lab/vosk/
+RUN scripts/vosk/vendor.sh --out /out
+
 FROM debian:bookworm-slim
 
 WORKDIR /app
@@ -18,6 +29,7 @@ RUN ["/app/lifeops", "tzinfo", "-check"]
 # Outbound provider HTTPS must validate the public certificate chain.
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY web /app/web
+COPY --from=vosk /out/vosk.js /out/vosk-model-small-en-us-0.15.tar.gz /app/web/static/lab/vosk/
 COPY migrations /app/migrations
 COPY seeds /app/seeds
 
