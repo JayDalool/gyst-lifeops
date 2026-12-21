@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,6 +35,10 @@ type diaryItemView struct {
 	AmountIn string // the number alone, for the edit field
 	UnitName string // "grams" or "servings"
 	Kcal     string // "" when unknown
+	// GYST-304: the other three values, "" when nil, and Missing names what is
+	// nil ("Nutrition missing" when all four are). A nil value is never drawn as 0.
+	Protein, Carbs, Fat string
+	Missing             string
 	// Per-value labels (GYST-180), from models.DiaryItem.Estimated, the rule the
 	// day total uses: calories read "about N kcal" only while they are still the
 	// estimate, and any still-estimated value shows the chip.
@@ -214,6 +219,29 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 			}
 			if it.Kcal != nil {
 				v.Kcal = formatThousands(*it.Kcal)
+			}
+			gram := func(p *float64) string {
+				if p == nil {
+					return ""
+				}
+				return strconv.FormatFloat(math.Round(*p*10)/10, 'f', -1, 64)
+			}
+			v.Protein, v.Carbs, v.Fat = gram(it.ProteinG), gram(it.CarbsG), gram(it.FatG)
+			var missing []string
+			for _, f := range []struct {
+				name string
+				none bool
+			}{{"calories", it.Kcal == nil}, {"protein", it.ProteinG == nil}, {"carbs", it.CarbsG == nil}, {"fat", it.FatG == nil}} {
+				if f.none {
+					missing = append(missing, f.name)
+				}
+			}
+			switch len(missing) {
+			case 0:
+			case 4:
+				v.Missing = "Nutrition missing"
+			default:
+				v.Missing = strings.Join(missing, ", ") + " missing"
 			}
 			est := it.Estimated()
 			v.AIKcal, v.AIAny = est.Kcal, est.Any()

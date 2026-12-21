@@ -47,7 +47,9 @@ func TestParseFoodPhotoKeepsValidEstimate(t *testing.T) {
 		t.Fatalf("%+v", it)
 	}
 	// Water and tea: zeros are real values, not missing.
-	if z := parseOne(t, itemJSON("250", "0", "0", "0", "0")); z.Est == nil || z.Est.Kcal != 0 {
+	// GYST-304: only a drink may be all zeros, so this is water, not a "main".
+	water := strings.Replace(itemJSON("250", "0", "0", "0", "0"), `"role":"main"`, `"role":"drink"`, 1)
+	if z := parseOne(t, water); z.Est == nil || z.Est.Kcal != 0 {
 		t.Fatalf("zero estimate dropped: %+v", z)
 	}
 	// Unknown extras on the item are ignored.
@@ -176,5 +178,46 @@ func TestEstimateOutOfRangeNumberNeverFailsTheReply(t *testing.T) {
 	o, _ := newOAIFake(t, jsonReply(200, visionReply(reply)))
 	if res, err := o.AnalyzeFoodPhoto(context.Background(), fakeJPEG); err != nil || len(res.Items) != 4 {
 		t.Fatalf("OpenAI path: %v", err)
+	}
+}
+
+// GYST-304: a prepared dish saved as 0 kcal and 0 g of everything was the
+// model's way of saying "no idea". An all-zero estimate on food is dropped so
+// the item reads "no estimate"; a drink may really be zero.
+func TestAllZeroEstimateIsDroppedForFoodNotDrinks(t *testing.T) {
+	zeros := itemJSON("300", "0", "0", "0", "0")
+	if it := parseOne(t, zeros); it.Est != nil {
+		t.Fatalf("all-zero estimate on a 300 g main kept: %+v", it.Est)
+	}
+	for _, role := range []string{"side", "sauce", "oil", "other"} {
+		if it := parseOne(t, strings.Replace(zeros, `"role":"main"`, `"role":"`+role+`"`, 1)); it.Est != nil {
+			t.Errorf("role %s kept an all-zero estimate", role)
+		}
+	}
+	if it := parseOne(t, strings.Replace(zeros, `"role":"main"`, `"role":"drink"`, 1)); it.Est == nil {
+		t.Fatal("a drink's zero estimate was dropped")
+	}
+	// Zero calories with some macro is not "all four zero": the existing
+	// plausibility rule judges it, this rule leaves it alone.
+	if it := parseOne(t, itemJSON("300", "320", "20", "30", "12")); it.Est == nil {
+		t.Fatal("a normal estimate was dropped")
+	}
+}
+
+// GYST-304: the prompt says each food once, a dish or its parts but never both,
+// no hidden component already inside a listed dish, and no all-zero guess.
+func TestPromptCarriesTheOnceOnlyRules(t *testing.T) {
+	for _, want := range []string{
+		"List each food once",
+		"never both",
+		"already inside a listed dish",
+		"water or a zero-calorie drink",
+	} {
+		if !strings.Contains(foodPhotoPrompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(foodPhotoPrompt, "Also list likely hidden components") {
+		t.Error("the old rule that lists hidden oil as separate items is still in the prompt")
 	}
 }

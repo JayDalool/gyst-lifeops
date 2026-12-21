@@ -51,7 +51,9 @@ async function run(s) {
     else throw new Error('unknown op ' + o);
   }
   posted = null; ids['cam-form'].fire('submit'); await settle();
-  return posted ? { item: posted.items[0], portion: posted.portion } : null;
+  // GYST-304: the review's tag texts, so a test can read what the owner is told.
+  const tagTexts = (li.children[0] ? li.children[0].children : []).map(c => c.textContent);
+  return posted ? { item: posted.items[0], portion: posted.portion, tags: tagTexts } : null;
 }
 
 (async () => {

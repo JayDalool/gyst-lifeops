@@ -1,0 +1,8 @@
+[
+ {
+  "id": "no_estimate",
+  "note": "GYST-304: an unmatched food with grams and no AI estimate",
+  "eg": 200,
+  "ops": []
+ }
+]
