@@ -193,6 +193,38 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 
 // until then.
 const cspHeader = "Content-Security-Policy-Report-Only"
 
+// permissionsPolicy is the global Permissions-Policy: every powerful feature
+// off, the microphone included.
+const permissionsPolicy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
+// The VX-1 lab page (GYST-293) is the one route that needs more. vosk runs
+// WebAssembly (and emscripten glue that evaluates code) in a blob: worker and
+// listens to the microphone. Both policies below are derived from the globals so
+// they cannot drift: the only differences are 'wasm-unsafe-eval' and
+// 'unsafe-eval' in script-src, blob: in worker-src, and microphone=(self).
+// Only the 200 answer of /lab/voice sends them; every other response of every
+// route, that route's own 303, 404, 405 and 500 included, keeps the globals.
+var (
+	labVoiceCSP = withSources(withSources(contentSecurityPolicy, "script-src", "'wasm-unsafe-eval'", "'unsafe-eval'"),
+		"worker-src", "blob:")
+	labVoicePermissions = strings.Replace(permissionsPolicy, "microphone=()", "microphone=(self)", 1)
+)
+
+// withSources appends sources to one named directive of a policy. A missing
+// directive panics at start-up: a silent no-op would leave the lab page
+// without the grant it was derived for, or worse, hide that the global shape
+// changed.
+func withSources(policy, directive string, sources ...string) string {
+	parts := strings.Split(policy, "; ")
+	for i, part := range parts {
+		if part == directive || strings.HasPrefix(part, directive+" ") {
+			parts[i] = part + " " + strings.Join(sources, " ")
+			return strings.Join(parts, "; ")
+		}
+	}
+	panic("handlers: content security policy has no " + directive + " directive")
+}
+
 // SecurityHeaders sets the browser security headers before the wrapped handler
 // runs, so errors, redirects and http.Error responses carry them too.
 func SecurityHeaders(next http.Handler) http.Handler {
@@ -202,7 +234,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		h.Set("Permissions-Policy", permissionsPolicy)
 		next.ServeHTTP(w, r)
 	})
 }

@@ -40,6 +40,8 @@ docker compose build gyst-lifeops                               # runs the tzinf
 docker compose up -d gyst-lifeops
 ```
 
+The build also runs the `vosk` stage (GYST-293): it downloads the VX-1 voice lab files and stops on any hash mismatch, with no extra step from you. If registry.npmjs.org or alphacephei.com is unreachable the build fails and the old container keeps running; a verified copy for the pins is kept in `/srv/server/artifacts/gyst/vosk/` (check it with `scripts/vosk/vendor.sh --from`).
+
 If the build stops at the tzinfo check, nothing has changed: the old container keeps running. Record the output and do not start the new container.
 
 If `git pull --ff-only` refuses, stop: the deploy checkout has local commits or has diverged from master. Do not force it.

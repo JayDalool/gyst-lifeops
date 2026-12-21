@@ -1,0 +1,72 @@
+{{/* VX-1 voice lab (GYST-293, parent GYST-272). A temporary test page for one phone: no data from the database, nothing sent anywhere, nothing stored. Reached by typing /lab/voice; it is in no menu on purpose. Scripts are files of this origin only (the CSP allows no inline script). */}}
+{{define "content"}}
+<div class="gyst-scope lab-voice">
+  <h1>Voice lab (VX-1)</h1>
+  <p>Tests whether on-device speech recognition is good enough for the Secretary. Everything runs on this phone: no audio and no text is sent anywhere or saved. The first load downloads a 41 MB speech model once and keeps it on the phone. Use made-up test phrases only.</p>
+
+  <section aria-labelledby="t1-h">
+    <h2 id="t1-h">T1 Microphone prompt</h2>
+    <p>Ask for the microphone, note whether a prompt appears, then close and reopen the app and ask again to see whether it asks every time.</p>
+    <p><button type="button" id="t1-ask">Ask for the microphone</button></p>
+  </section>
+
+  <section aria-labelledby="t2-h">
+    <h2 id="t2-h">T2 Wake words and commands</h2>
+    <h3>Say each word 20 times</h3>
+    <p>
+      <button type="button" id="t2-secretary-start">Listen for "secretary"</button>
+      <button type="button" id="t2-lazy-start">Listen for "lazy"</button>
+      <button type="button" id="t2-stop">Stop</button>
+      <button type="button" id="t2-reset">Reset counters</button>
+    </p>
+    <p id="t2-secretary-count" role="status"></p>
+    <p id="t2-lazy-count" role="status"></p>
+
+    <h3>30 minutes of room sound</h3>
+    <p>Type the battery percentage before and after, then start. Normal room noise or talk, no wake word on purpose. Each wake word heard is a false wake.</p>
+    <p>
+      <label>Battery at start % <input id="t2-batt-start" inputmode="numeric" maxlength="3" size="4"></label>
+      <label>Battery at end % <input id="t2-batt-end" inputmode="numeric" maxlength="3" size="4"></label>
+    </p>
+    <p><button type="button" id="t2-room-start">Start 30 minutes</button> <button type="button" id="t2-room-stop">Stop and log</button></p>
+    <p role="status"><span id="t2-room-count">false wakes: 0</span> <span id="t2-room-left"></span></p>
+
+    <h3>Ten commands</h3>
+    <p>Press Listen, then read the sentence aloud once.</p>
+    <p id="t2-cmd-text" role="status"></p>
+    <p id="t2-cmd-live" aria-live="polite"></p>
+    <p>
+      <button type="button" id="t2-cmd-listen">Listen</button>
+      <button type="button" id="t2-cmd-skip">Skip</button>
+      <button type="button" id="t2-cmd-restart">Start over</button>
+    </p>
+  </section>
+
+  <section aria-labelledby="t3-h">
+    <h2 id="t3-h">T3 Staying awake and listening</h2>
+    <p>Start a 30 minute hold, then lock the phone, switch apps and come back. The results show every change and whether the microphone kept sending sound.</p>
+    <p><button type="button" id="t3-start">Start 30 minutes</button> <button type="button" id="t3-stop">Stop and log</button></p>
+  </section>
+
+  <section aria-labelledby="t4-h">
+    <h2 id="t4-h">T4 Speed</h2>
+    <p>Delete the downloaded model, then load for a cold start; load again for a warm start. Say a few words after each load.</p>
+    <p>
+      <label>This run is <select id="t4-kind"><option value="cold">cold</option><option value="warm">warm</option></select></label>
+      <button type="button" id="t4-load">Load model and listen</button>
+      <button type="button" id="t4-delete">Delete downloaded model</button>
+    </p>
+  </section>
+
+  <section aria-labelledby="res-h">
+    <h2 id="res-h">Results</h2>
+    <p><button type="button" id="lab-copy">Copy results</button> <button type="button" id="lab-clear">Clear</button></p>
+    {{/* Wraps so a long log line never makes the page scroll sideways on a 375 px phone. */}}
+    <pre id="lab-results" tabindex="0" aria-live="polite" style="white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%"></pre>
+  </section>
+
+  <script defer src="/static/lab/vosk/vosk.js"></script>
+  <script defer src="/static/lab/js/lab-voice-score.js?v=lab-1"></script>
+  <script defer src="/static/lab/js/lab-voice.js?v=lab-1"></script>
+</div>
+{{end}}
