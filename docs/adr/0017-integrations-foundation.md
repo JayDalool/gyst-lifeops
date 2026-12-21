@@ -370,7 +370,7 @@ removes it, and Zoho caps live refresh tokens per client; the card says so.
 Existing names, used as merged: `credential.created` (a stored grant or
 client secret, and Turn on), `credential.rotated`, `credential.revoked` (a
 revoke; also a removed client secret, detail `client_removed`, written by the
-handler since `Remove` writes none), `credential.denied` (wrong password);
+handler since `Remove` writes none), `reauth.failed` (wrong password);
 target `credential:<integration>`. Sends use `approval.propose`,
 `approval.confirm`, `approval.dismiss`, `approval.refuse`.
 
