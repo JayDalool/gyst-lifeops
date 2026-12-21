@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -284,18 +286,33 @@ func TestRenderSettingsFeed(t *testing.T) {
 }
 
 // Guard: this feature must not pull in Google API client dependencies. The core
-// golang.org/x/oauth2 library is allowed since GYST-291 (plan accepted by Jay,
-// vetted by the security seat); google.golang.org/api and cloud.google.com
-// (which includes compute/metadata, pulled in by oauth2/google) stay banned,
-// and internal/guard pins that only the two token files import oauth2.
+// package golang.org/x/oauth2 is allowed since GYST-291 (plan accepted by Jay,
+// vetted by the security seat). Every other OAuth or Google module stays banned:
+// google.golang.org/api, cloud.google.com, and every subpackage of oauth2
+// (oauth2/google, jws, jwt, ...), checked in go.mod and in every import.
 func TestNoOAuthDependencies(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	root := filepath.Join("..", "..")
+	body, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
 		t.Fatalf("read go.mod: %v", err)
 	}
-	for _, banned := range []string{"google.golang.org/api", "cloud.google.com"} {
+	for _, banned := range []string{"google.golang.org/api", "cloud.google.com", "golang.org/x/oauth2/"} {
 		if strings.Contains(string(body), banned) {
 			t.Fatalf("unexpected OAuth/Google dependency present: %s", banned)
 		}
 	}
+	importLine := regexp.MustCompile(`"((?:golang\.org/x/oauth2/|google\.golang\.org/api|cloud\.google\.com)[^"]*)"`)
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
+			return nil
+		}
+		src, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return nil
+		}
+		if m := importLine.FindSubmatch(src); m != nil && !strings.HasSuffix(filepath.ToSlash(p), "internal/handlers/courses_test.go") {
+			t.Errorf("%s imports %s", filepath.ToSlash(p), m[1])
+		}
+		return nil
+	})
 }

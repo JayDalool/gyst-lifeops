@@ -139,3 +139,45 @@ func TestMatchFileNeverRevealsASecret(t *testing.T) {
 		t.Error("the Reveal allow-list for the OAuth files changed")
 	}
 }
+
+// GYST-291 C1a keeps the service-level Disconnect and the repository's
+// DeleteAccount (the reviewer's orphan-row test and plan tests 7, 8, 10, 11
+// exercise them), but no route or handler may reach them yet: the route, the
+// picker, the label "second" and revokeFollowUp belong to C1b. Only the
+// services' own Disconnect may call DeleteAccount, and nothing outside tests
+// and the connector calls Disconnect.
+func TestNoRouteOrHandlerReachesDisconnectOrDeleteAccountInC1a(t *testing.T) {
+	root := filepath.Join("..", "..")
+	allowed := map[string]bool{
+		"internal/services/oauth_connect.go":             true, // defines Disconnect and calls DeleteAccount
+		"internal/repository/integration_connections.go": true, // defines DeleteAccount
+	}
+	var bad []string
+	for _, dir := range []string{"cmd", "internal", "scripts"} {
+		_ = filepath.WalkDir(filepath.Join(root, dir), func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return nil
+			}
+			rel, _ := filepath.Rel(root, p)
+			rel = filepath.ToSlash(rel)
+			f, perr := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+			if perr != nil {
+				t.Errorf("parse %s: %v", rel, perr)
+				return nil
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "Disconnect" || id.Name == "DeleteAccount") && !allowed[rel] {
+					bad = append(bad, rel+" names "+id.Name)
+				}
+				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && strings.Contains(lit.Value, "integrations/disconnect") {
+					bad = append(bad, rel+" has a disconnect route")
+				}
+				return true
+			})
+			return nil
+		})
+	}
+	if len(bad) > 0 {
+		t.Fatalf("C1b work reached C1a: %v", bad)
+	}
+}
