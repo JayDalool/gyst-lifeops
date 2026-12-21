@@ -28,6 +28,8 @@ var integrationLabels = map[string]string{
 	services.IntegrationHevy: "Hevy", services.IntegrationGitHub: "GitHub",
 	services.IntegrationJira: "Jira", services.IntegrationSlack: "Slack",
 	services.IntegrationAnthropic: "Anthropic (AI)", services.IntegrationOpenAI: "OpenAI (AI)",
+	services.IntegrationGoogleCalendar: "Google Calendar", services.IntegrationGoogleMail: "Google Mail",
+	services.IntegrationZohoMail: "Zoho Mail",
 }
 
 type integrationRow struct {
@@ -37,6 +39,17 @@ type integrationRow struct {
 	StateText string
 	CanRevoke bool
 	CanTurnOn bool
+	// Grant is set on the OAuth grants, which also show their client pair.
+	Grant  bool
+	Client clientRow
+}
+
+// clientRow is the whole of what the card knows about a client pair: that it is
+// saved, the day, and at most the last 4 characters of the (public) client ID.
+type clientRow struct {
+	Saved   bool
+	SavedOn string // YYYY-MM-DD
+	IDLast4 string
 }
 
 type integrationsCard struct {
@@ -95,6 +108,15 @@ func (h *Handler) integrationsCard(r *http.Request, notice, errText string) inte
 			row.State, row.StateText = "unset", "Not set"
 			row.CanRevoke = true
 		}
+		if isOAuthGrantName(st.Name) {
+			row.Grant = true
+			if pair := h.Service.ClientState(r.Context(), st.Name); pair.Saved {
+				row.Client = clientRow{Saved: true, IDLast4: pair.IDLast4}
+				if len(pair.SavedAt) >= 10 {
+					row.Client.SavedOn = pair.SavedAt[:10]
+				}
+			}
+		}
 		card.Rows = append(card.Rows, row)
 	}
 	return card
@@ -108,6 +130,10 @@ func integrationsNotice(marker string) string {
 		return integMsgOn
 	case "unfinished":
 		return integMsgUnfinished
+	case "client_saved":
+		return integMsgClientSaved
+	case "client_removed":
+		return integMsgClientRemoved
 	}
 	return ""
 }

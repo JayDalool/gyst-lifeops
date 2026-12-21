@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,13 @@ const credentialLabel = "gyst:credential:v1"
 const (
 	CredentialKindOAuthRefresh = "oauth_refresh"
 	CredentialKindAIKey        = "ai_key"
+	// CredentialKindOAuthClient is an OAuth client secret (GYST-290). It lives
+	// in integration_client_secrets under a <grant>_client gate, never under
+	// the grant's own name: a grant revoke clears every active row and key file
+	// of its name, and must not wipe the client the other accounts share.
+	CredentialKindOAuthClient = repository.KindOAuthClient
+	// OAuthClientScope is the one scope_profile of a client secret row.
+	OAuthClientScope = "oauth.client"
 )
 
 var (
@@ -107,8 +115,12 @@ type StoreInput struct {
 }
 
 func validKind(kind string) bool {
-	return kind == CredentialKindOAuthRefresh || kind == CredentialKindAIKey
+	return kind == CredentialKindOAuthRefresh || kind == CredentialKindAIKey || kind == CredentialKindOAuthClient
 }
+
+// isClientGateName: the names whose rows are client secrets. The database
+// refuses the other combinations too (credential_client_guard_insert).
+func isClientGateName(name string) bool { return strings.HasSuffix(name, "_client") }
 
 func (in StoreInput) valid() bool {
 	if !integrationNamePattern.MatchString(in.Integration) || !validKind(in.Kind) || !scopeProfilePattern.MatchString(in.ScopeProfile) {
@@ -121,6 +133,14 @@ func (in StoreInput) valid() bool {
 		return false
 	}
 	if (in.Kind == CredentialKindOAuthRefresh) != (in.Account != "") {
+		return false
+	}
+	// A client secret sits on a <grant>_client name, with no account and its
+	// one scope profile; no other kind may sit on such a name.
+	if (in.Kind == CredentialKindOAuthClient) != isClientGateName(in.Integration) {
+		return false
+	}
+	if in.Kind == CredentialKindOAuthClient && (in.Account != "" || in.ScopeProfile != OAuthClientScope) {
 		return false
 	}
 	return true
