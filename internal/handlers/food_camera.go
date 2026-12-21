@@ -395,6 +395,9 @@ type cameraConfirm struct {
 	// Portion is the whole-meal slider; absent means x1. A text value fails to
 	// decode and is refused with the other unreadable reviews.
 	Portion *float64 `json:"portion"`
+	// Script names the review script; only an exact match stores the per-value
+	// decision (GYST-195). It never carries a value.
+	Script string `json:"script"`
 }
 
 // healthFoodPhotoConfirm saves a reviewed photo meal: POST
@@ -433,7 +436,8 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 	if in.Slot == "" {
 		in.Slot = slotForHour(h.Service.Now().In(h.Service.Location()).Hour())
 	}
-	meal := services.CameraMeal{IdempotencyKey: in.Nonce, MealSlot: in.Slot, Portion: in.Portion}
+	meal := services.CameraMeal{IdempotencyKey: in.Nonce, MealSlot: in.Slot, Portion: in.Portion,
+		Decide: in.Script == services.CameraReviewScript}
 	seen := map[int]bool{}
 	for _, it := range in.Items {
 		if it.Idx != nil {

@@ -1,4 +1,5 @@
 - [ ] GYST-290 · Client card: Saved, last 4 only; light, dark · /settings#integrations
+- [ ] GYST-195 · Camera review: type a value near the AI figure, no AI label · after merge
 - [ ] GYST-293 · /lab/voice with GYST_LAB_VOICE=1: opens by URL only, mic asks, 390 px · /lab/voice
 - [ ] GYST-298 · Secretary in menu; /assistant off says so, links to Settings; 375 and 1280 · /assistant
 - [ ] GYST-201 · Settings > Integrations: revoke GitHub, see Switched off, turn on again (private address) · /settings#integrations
