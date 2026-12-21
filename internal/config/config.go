@@ -99,7 +99,7 @@ type Config struct {
 	// AuthDisabled bypasses session enforcement entirely. Emergency use only.
 	AuthDisabled bool
 	// LabVoice (GYST_LAB_VOICE, exactly "1") turns on the VX-1 lab page
-	// /lab/voice and its files under /static/lab/ (GYST-293). Off by default.
+	// /lab/voice and its files under /static/lab/ (served from web/lab_static/) (GYST-293). Off by default.
 	LabVoice bool
 	// Timezone is the application timezone (GYST_TIMEZONE). Empty means the
 	// clock package default. Every local calendar day is derived from it.

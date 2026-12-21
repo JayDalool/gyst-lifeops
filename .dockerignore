@@ -10,5 +10,5 @@ node_modules
 .claude
 # GYST-293: only the Dockerfile "vosk" stage may supply these, so a stray local
 # copy never reaches the image unverified.
-web/static/lab/vosk/vosk.js
-web/static/lab/vosk/*.tar.gz
+web/lab_static/vosk/vosk.js
+web/lab_static/vosk/*.tar.gz

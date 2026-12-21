@@ -241,23 +241,13 @@ func New(cfg Config) (*App, error) {
 	}
 
 	mux := http.NewServeMux()
-	labFiles := labStatic(cfg.LabVoice, cfg.StaticDir)
-	staticFiles := http.StripPrefix("/static/", http.FileServer(http.Dir(cfg.StaticDir)))
-	// The mux matches the escaped path, so /static/lab%2Fvosk/vosk.js skips the
-	// /static/lab/ pattern below while the file server decodes it into the lab
-	// folder. Decide on the decoded path so the flag cannot be bypassed.
-	mux.Handle("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/static/lab/") {
-			labFiles.ServeHTTP(w, r)
-			return
-		}
-		staticFiles.ServeHTTP(w, r)
-	}))
-	// The VX-1 lab's files (GYST-293) are served only while GYST_LAB_VOICE=1,
-	// and never from a cache: the longer prefix wins over /static/, no-store
-	// keeps the HTTP cache and the service worker (which skips no-store) from
-	// holding 47 MB. vosk keeps its own copy of the model in IndexedDB.
-	mux.Handle("/static/lab/", labFiles)
+	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(cfg.StaticDir))))
+	// The VX-1 lab's files (GYST-293) live outside the /static/ file root
+	// (web/lab_static), so no spelling of a /static/ path can reach them. Only
+	// this handler serves them: 404 unless GYST_LAB_VOICE=1, then no-store so the
+	// HTTP cache and the service worker (which skips no-store) never hold 47 MB.
+	// vosk keeps its own copy of the model in IndexedDB.
+	mux.Handle("/static/lab/", labStatic(cfg.LabVoice, filepath.Join(filepath.Dir(cfg.StaticDir), "lab_static")))
 	mux.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		http.ServeFile(w, r, filepath.Join(cfg.StaticDir, "manifest.webmanifest"))
@@ -286,10 +276,10 @@ func New(cfg Config) (*App, error) {
 	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, unlock: unlock, jobs: jobs}, nil
 }
 
-// labStatic serves /static/lab/ from the static folder when the lab is on, and
-// is a plain 404 when it is off.
-func labStatic(on bool, staticDir string) http.Handler {
-	files := http.StripPrefix("/static/", http.FileServer(http.Dir(staticDir)))
+// labStatic serves /static/lab/* from labDir when the lab is on, and is a plain
+// 404 when it is off.
+func labStatic(on bool, labDir string) http.Handler {
+	files := http.StripPrefix("/static/lab/", http.FileServer(http.Dir(labDir)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !on {
 			http.NotFound(w, r)

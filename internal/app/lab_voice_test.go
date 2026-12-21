@@ -16,13 +16,15 @@ import (
 // in git (the image build fetches them), so a stub tree stands in.
 func labStaticApp(t *testing.T, on bool) *App {
 	t.Helper()
-	static := t.TempDir()
+	root := t.TempDir()
+	static := filepath.Join(root, "static")
+	// The lab folder is a sibling of the static root, never inside it.
 	for name, body := range map[string]string{
-		"lab/vosk/vosk.js": "// stub\n",
-		"lab/vosk/vosk-model-small-en-us-0.15.tar.gz": "stub model",
-		"css/styles.css": "body{}",
+		"lab_static/vosk/vosk.js":                            "// stub\n",
+		"lab_static/vosk/vosk-model-small-en-us-0.15.tar.gz": "stub model",
+		"static/css/styles.css":                              "body{}",
 	} {
-		path := filepath.Join(static, filepath.FromSlash(name))
+		path := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -93,6 +95,32 @@ func TestLabVoicePageThroughTheAppChainSignedOut(t *testing.T) {
 		}
 		if pp := rec.Header().Get("Permissions-Policy"); !strings.Contains(pp, "microphone=()") {
 			t.Errorf("flag %v: Permissions-Policy = %q", on, pp)
+		}
+	}
+}
+
+// Structural rule (GYST-293 security re-check): the lab files are not under the
+// /static/ file root at all, so no spelling of a /static/ path reaches them,
+// flag on or off. The decision cannot depend on a path being cleaned the same
+// way twice.
+func TestLabFilesAreNotUnderThePlainStaticRoot(t *testing.T) {
+	err := filepath.WalkDir("../../web/static", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := strings.ToLower(d.Name())
+		if strings.Contains(name, "vosk") || strings.HasSuffix(name, ".wasm") || strings.HasSuffix(name, ".tar.gz") || (d.IsDir() && name == "lab") {
+			t.Errorf("%s is under the plain static root; lab files belong in web/lab_static", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := labStaticApp(t, true)
+	for _, path := range []string{"/static/lab%2Fvosk/vosk.js", "/static/%2Flab/vosk/vosk.js", "/static/.%2Flab/vosk/vosk.js", "/static/%2E/lab/vosk/vosk.js", "/static/css/..%2Flab%2Fvosk%2Fvosk.js", "/static/vosk/vosk.js"} {
+		if rec := probe(a, http.MethodGet, path, nil); rec.Code == http.StatusOK {
+			t.Errorf("flag on: GET %s = 200; only /static/lab/ may serve the lab files", path)
 		}
 	}
 }

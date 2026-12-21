@@ -2,12 +2,12 @@
 # Fetches the two binaries behind the VX-1 lab page (GYST-293, parent GYST-272)
 # and checks every byte against the pins in git. The binaries themselves are
 # NOT in git (47 MB would stay in history for a temporary lab): only this
-# script, web/static/lab/vosk/SHA256SUMS and web/static/lab/vosk/PROVENANCE are.
+# script, web/lab_static/vosk/SHA256SUMS and web/lab_static/vosk/PROVENANCE are.
 # The Dockerfile "vosk" stage runs this script, so a normal
 # `docker compose build` fetches and verifies them with no manual step, and
 # fails on any mismatch.
 #
-#   scripts/vosk/vendor.sh                 build web/static/lab/vosk/ (gitignored)
+#   scripts/vosk/vendor.sh                 build web/lab_static/vosk/ (gitignored)
 #   scripts/vosk/vendor.sh --out DIR       build into DIR instead (the Docker stage)
 #   scripts/vosk/vendor.sh --check         build in a temp dir, verify every pin, and
 #                                          confirm any files already in the repo match
@@ -41,7 +41,7 @@ MODEL_ZIP_URL=https://alphacephei.com/vosk/models/$MODEL.zip
 MODEL_ZIP_SHA256=30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-pins=$repo/web/static/lab/vosk
+pins=$repo/web/lab_static/vosk
 out=$pins
 store=
 from=
@@ -128,4 +128,4 @@ if [ "$check" = 1 ]; then
     [ ! -e "$pins/$f" ] || cmp -s "$pins/$f" "$out/$f" || fail "$pins/$f differs from the verified build"
   done
 fi
-echo "vosk files verified against web/static/lab/vosk/SHA256SUMS and PROVENANCE"
+echo "vosk files verified against web/lab_static/vosk/SHA256SUMS and PROVENANCE"

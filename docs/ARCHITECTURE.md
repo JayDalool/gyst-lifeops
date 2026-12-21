@@ -105,8 +105,8 @@ Browser behavior is intentionally small:
   served from this origin under `/static/lab/vosk/` with `Cache-Control:
   no-store`. The two binaries are not in git: `scripts/vosk/vendor.sh` fetches
   them (npm, GitHub, alphacephei.com) and fails on any hash mismatch, run by the
-  `vosk` stage of the Dockerfile, with the pins in `web/static/lab/vosk/`
-  (`SHA256SUMS`, `PROVENANCE`). Licences: `web/static/licenses/vosk-browser.txt`.
+  `vosk` stage of the Dockerfile, with the pins in `web/lab_static/vosk/`
+  (`SHA256SUMS`, `PROVENANCE`). Licences: `web/lab_static/licenses/vosk-browser.txt`.
   Only that page gets `'wasm-unsafe-eval' 'unsafe-eval'`, `worker-src blob:` and
   `microphone=(self)`; every other response keeps the global policies.
 

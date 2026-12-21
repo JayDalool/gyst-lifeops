@@ -82,7 +82,7 @@ func TestLabVoiceFlagAndRoutes(t *testing.T) {
 		t.Errorf("lab page Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 	}
 	body := rec.Body.String()
-	for _, src := range []string{"/static/lab/vosk/vosk.js", "/static/js/lab-voice-score.js", "/static/js/lab-voice.js"} {
+	for _, src := range []string{"/static/lab/vosk/vosk.js", "/static/lab/js/lab-voice-score.js", "/static/lab/js/lab-voice.js"} {
 		if !strings.Contains(body, `src="`+src) {
 			t.Errorf("page does not load %s", src)
 		}
@@ -187,13 +187,13 @@ func TestLabVoiceRenderFailureKeepsGlobalHeaders(t *testing.T) {
 // The lab script and its scorer may not talk to anything or keep anything:
 // results are read on screen and copied by hand (plan a7).
 func TestLabVoiceScriptsMakeNoRequestAndStoreNothing(t *testing.T) {
-	script := readLabFile(t, "../../web/static/js/lab-voice.js")
-	scorer := readLabFile(t, "../../web/static/js/lab-voice-score.js")
+	script := readLabFile(t, "../../web/lab_static/js/lab-voice.js")
+	scorer := readLabFile(t, "../../web/lab_static/js/lab-voice-score.js")
 	m := regexp.MustCompile(`(?m)^\s*var MODEL_URL = '([^']+)';`).FindStringSubmatch(script)
 	if m == nil || !strings.HasPrefix(m[1], "/static/lab/vosk/") {
 		t.Fatalf("MODEL_URL must be a constant under /static/lab/vosk/: %v", m)
 	}
-	sums := readLabFile(t, "../../web/static/lab/vosk/SHA256SUMS")
+	sums := readLabFile(t, "../../web/lab_static/vosk/SHA256SUMS")
 	if !strings.Contains(sums, "  "+strings.TrimPrefix(m[1], "/static/lab/vosk/")+"\n") {
 		t.Errorf("MODEL_URL %s is not a file pinned in SHA256SUMS", m[1])
 	}
@@ -256,7 +256,7 @@ func TestLabIsInNoNavigation(t *testing.T) {
 func TestLabVoiceScoreMaths(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Fatalf("node is required for the golden-table check of web/static/js/lab-voice-score.js: %v", err)
+		t.Fatalf("node is required for the golden-table check of web/lab_static/js/lab-voice-score.js: %v", err)
 	}
 	runner := filepath.Join(t.TempDir(), "check.js")
 	const js = `const S = require(process.argv[2]);
@@ -277,7 +277,7 @@ process.exit(bad === 0 ? 0 : 1);
 	if err := os.WriteFile(runner, []byte(js), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	score, _ := filepath.Abs("../../web/static/js/lab-voice-score.js")
+	score, _ := filepath.Abs("../../web/lab_static/js/lab-voice-score.js")
 	table, _ := filepath.Abs(filepath.Join("testdata", "lab_voice_score.json"))
 	out, err := exec.Command(node, runner, score, table).CombinedOutput()
 	if err != nil {
@@ -290,7 +290,7 @@ process.exit(bad === 0 ? 0 : 1);
 // upstream files byte for byte. Each section runs from the line after BEGIN to
 // the newline before END.
 func TestVoskLicenceSectionsAreUpstreamVerbatim(t *testing.T) {
-	text := readLabFile(t, "../../web/static/licenses/vosk-browser.txt")
+	text := readLabFile(t, "../../web/lab_static/licenses/vosk-browser.txt")
 	want := map[string]string{
 		"COPYING": "bb618af833c817ab01c1564bd3ec75ba4b4f9cf30910a4a2168e30a674ee8cc6",
 		"NOTICE":  "31dac6be41950e1c649686f51a1fe1b47c9cdcd993def80bd104f85df2badd5c",
@@ -332,7 +332,7 @@ func TestVoskPinsAgreeAndDownloadsAreStrict(t *testing.T) {
 		npmSum  = "75ff4cb82862ad418ac4fffee24f2d055ea124e89cf0845d257bfae3e113d147b909d74eccb6483621ce58291aefae600731c958db502a06986a44b415764824"
 		commit  = "9408929cf175"
 		vendor  = "../../scripts/vosk/vendor.sh"
-		pinsDir = "../../web/static/lab/vosk/"
+		pinsDir = "../../web/lab_static/vosk/"
 	)
 	script := readLabFile(t, vendor)
 	prov := readLabFile(t, pinsDir+"PROVENANCE")
@@ -380,7 +380,7 @@ func TestVoskPinsAgreeAndDownloadsAreStrict(t *testing.T) {
 	if !strings.Contains(dockerfile, "FROM "+image+" AS builder\n") || !strings.Contains(dockerfile, "FROM "+image+" AS vosk\n") {
 		t.Error("Dockerfile must keep the builder line and run the vosk stage on the same image")
 	}
-	if !strings.Contains(dockerfile, "RUN scripts/vosk/vendor.sh --out /out\n") || !strings.Contains(dockerfile, "COPY --from=vosk /out/vosk.js /out/vosk-model-small-en-us-0.15.tar.gz /app/web/static/lab/vosk/\n") {
+	if !strings.Contains(dockerfile, "RUN scripts/vosk/vendor.sh --out /out\n") || !strings.Contains(dockerfile, "COPY --from=vosk /out/vosk.js /out/vosk-model-small-en-us-0.15.tar.gz /app/web/lab_static/vosk/\n") {
 		t.Error("Dockerfile does not fetch with vendor.sh and copy only its verified output")
 	}
 
@@ -406,7 +406,7 @@ func TestVoskPinsAgreeAndDownloadsAreStrict(t *testing.T) {
 	// The binaries stay out of git and out of an unverified image.
 	for _, f := range []string{"../../.gitignore", "../../.dockerignore"} {
 		src := readLabFile(t, f)
-		for _, pat := range []string{"web/static/lab/vosk/vosk.js", "web/static/lab/vosk/*.tar.gz"} {
+		for _, pat := range []string{"web/lab_static/vosk/vosk.js", "web/lab_static/vosk/*.tar.gz"} {
 			if !strings.Contains(src, pat+"\n") {
 				t.Errorf("%s lacks %s", filepath.Base(f), pat)
 			}

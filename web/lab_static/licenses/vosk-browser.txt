@@ -10,7 +10,7 @@ sha256 (bb618af8...8cc6 and 31dac6be...dd5c).
 
 Model: vosk-model-small-en-us-0.15 from https://alphacephei.com/vosk/models,
 Apache-2.0. The model is not in git: the image build fetches it and checks its
-sha256 (web/static/lab/vosk/PROVENANCE).
+sha256 (web/lab_static/vosk/PROVENANCE).
 
 -----BEGIN COPYING-----
                                  Apache License
