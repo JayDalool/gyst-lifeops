@@ -26,7 +26,7 @@ func primaryMarkup(t *testing.T, body string) string {
 }
 func TestUIShellFiveLinksAndNestedSelection(t *testing.T) {
 	h := testHandler(t)
-	for _, tt := range []struct{ path, current string }{{"/", "today"}, {"/today", "today"}, {"/projects", "projects"}, {"/projects/new", "projects"}, {"/galaxy", "projects"}, {"/roadmap", "projects"}, {"/health", "health"}, {"/health/plan", "health"}, {"/learn", "learn"}, {"/courses", "learn"}, {"/courses/new", "learn"}, {"/more", "more"}, {"/settings", "more"}, {"/tasks/new", "more"}, {"/plan-import", "more"}} {
+	for _, tt := range []struct{ path, current string }{{"/", "today"}, {"/today", "today"}, {"/projects", "projects"}, {"/projects/new", "projects"}, {"/galaxy", "projects"}, {"/roadmap", "projects"}, {"/health", "health"}, {"/health/plan", "health"}, {"/learn", "learn"}, {"/courses", "learn"}, {"/courses/new", "learn"}, {"/assistant", "assistant"}, {"/more", "more"}, {"/settings", "more"}, {"/tasks/new", "more"}, {"/plan-import", "more"}} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
 		if rec.Code != 200 {
@@ -43,10 +43,10 @@ func TestUIShellFiveLinksAndNestedSelection(t *testing.T) {
 				nav = nav[:i] + nav[i+end+len("</div>"):]
 			}
 		}
-		if strings.Count(nav, "<a ") != 5 || strings.Count(nav, `aria-current="page"`) != 1 {
+		if strings.Count(nav, "<a ") != 6 || strings.Count(nav, `aria-current="page"`) != 1 {
 			t.Fatalf("invalid nav: %s", nav)
 		}
-		for _, path := range []string{"today", "projects", "health", "learn", "more"} {
+		for _, path := range []string{"today", "projects", "health", "learn", "assistant", "more"} {
 			if !strings.Contains(nav, `href="/`+path+`"`) {
 				t.Fatalf("missing destination %s", path)
 			}
@@ -54,8 +54,8 @@ func TestUIShellFiveLinksAndNestedSelection(t *testing.T) {
 		if !strings.Contains(nav, `href="/`+tt.current+`" aria-current="page"`) {
 			t.Fatalf("wrong active state at %s: %s", tt.path, nav)
 		}
-		if strings.Count(nav, "<svg") != 5 {
-			t.Fatal("navigation must use five SVG icons")
+		if strings.Count(nav, "<svg") != 6 {
+			t.Fatal("navigation must use six SVG icons")
 		}
 		for _, hook := range []string{`data-command-open`, `data-quick-task`, `href="#main-content"`} {
 			if !strings.Contains(rec.Body.String(), hook) {

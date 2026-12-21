@@ -89,8 +89,8 @@ func TestHealthKeepsMainTabBarAndHasOneSwitcher(t *testing.T) {
 		if i := strings.Index(nav, `<div class="gyst-health-sub"`); i >= 0 {
 			nav = nav[:i] + nav[i+strings.Index(nav[i:], "</div>")+len("</div>"):]
 		}
-		if strings.Count(nav, "<a ") != 5 || strings.Count(nav, `aria-current="page"`) != 1 || !strings.Contains(nav, `href="/health" aria-current="page"`) {
-			t.Errorf("%s: the main tab bar must have five links with Health current: %s", name, nav)
+		if strings.Count(nav, "<a ") != 6 || strings.Count(nav, `aria-current="page"`) != 1 || !strings.Contains(nav, `href="/health" aria-current="page"`) {
+			t.Errorf("%s: the main tab bar must have six links (Secretary since GYST-298) with Health current: %s", name, nav)
 		}
 		if strings.Contains(body, "hv3-tabbar") {
 			t.Errorf("%s: still renders the Health-only tab bar", name)
