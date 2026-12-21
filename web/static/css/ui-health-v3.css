@@ -15,7 +15,7 @@
 }
 
 /* ---------- Page ---------- */
-.hv3 { --hv3-gap: var(--vn-s6); max-width: 760px; margin: 0 auto; display: grid; gap: var(--hv3-gap); min-width: 0; color: var(--vn-ink); font-family: var(--vn-font); padding-bottom: var(--vn-s8); }
+.hv3 { --hv3-gap: var(--vn-s6); max-width: 760px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hv3-gap); min-width: 0; color: var(--vn-ink); font-family: var(--vn-font); padding-bottom: var(--vn-s8); }
 @media (min-width: 1024px) { .hv3 { max-width: 1120px; } }
 .hv3 *, .hv3 *::before, .hv3 *::after { box-sizing: border-box; }
 .hv3 h1, .hv3 h2, .hv3 h3, .hv3 p, .hv3 ul, .hv3 ol, .hv3 dl, .hv3 dd, .hv3 figure { margin: 0; }
@@ -35,7 +35,7 @@
 .hv3-dot.ok { background: var(--vn-ok); } .hv3-dot.warn { background: var(--vn-warn); }
 
 .hv3-banner { display: flex; align-items: center; gap: var(--vn-s3); padding: var(--vn-s3) var(--vn-s4); border-radius: var(--vn-r-lg); background: var(--vn-surface-2); color: var(--vn-ink-2); font-size: var(--vn-t-sub); flex-wrap: wrap; }
-.hv3-banner > span:first-of-type { flex: 1; min-width: 12em; }
+.hv3-banner > span:first-of-type { flex: 1; min-width: min(12em, 100%); }
 .hv3-banner a { font-weight: 600; min-height: 44px; display: inline-flex; align-items: center; }
 .hv3-banner.warn { background: var(--vn-warn-soft); color: var(--vn-warn-text); }
 .hv3-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 2px 9px; border-radius: var(--vn-r-pill); font-size: var(--vn-t-foot); font-weight: 600; white-space: nowrap; background: var(--vn-idle-soft); color: var(--vn-idle-text); }
@@ -463,6 +463,12 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 
 /* Steps + weight */
 .hv3-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--vn-s3); }
+/* GYST-265: at 200% zoom (188px) two tiles leave 40px of content each, less than the title plus its 44px link. */
+/* GYST-265 review: the same 188px pass for the macro cards and the sync chip (the checklist head is further down, after its base rules). */
+@media (max-width: 239px) {
+  .hv3-duo, .hv3-macs { grid-template-columns: minmax(0, 1fr); }
+  .hv3-cstate, .hv3-mac-note { white-space: normal; max-width: 100%; }
+}
 .hv3-tile-card { display: grid; gap: var(--vn-s2); align-content: start; padding: var(--vn-s3) var(--vn-s4); min-width: 0; }
 .hv3-tile-h { display: flex; align-items: center; justify-content: space-between; gap: var(--vn-s2); min-height: 32px; }
 .hv3-tile-h .hv3-k { font-size: var(--vn-t-foot); font-weight: 650; }
@@ -482,6 +488,8 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 .hv3-cl2-badge { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--vn-surface-2); color: var(--vn-ink-3); }
 .hv3-cl2-badge.done { background: var(--vn-ok); color: #fff; }
 .hv3-cl2-badge .gyst-icon { width: 18px; height: 18px; }
+/* GYST-265 review: after the base rules, so it wins; the badge is aria-hidden and decorative. */
+@media (max-width: 239px) { .hv3-cl2-h { grid-template-columns: minmax(0, 1fr) auto; } .hv3-cl2-badge { display: none; } }
 .hv3-cl2-h h2 { font: 650 var(--vn-t-body)/1.25 var(--vn-font-display); }
 .hv3-cl2-h a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--vn-ink-3); }
 .hv3-cl2 .hv3-bar i { background: var(--vn-ok); }
