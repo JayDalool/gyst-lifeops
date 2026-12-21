@@ -214,9 +214,18 @@ random 32-hex `account_ref` and an `account_label` ("main", "second"; 2 to 12
 lowercase letters, unique per integration among account rows). The row CHECKs
 keep grant fields and account fields apart. `write_mode`
 is `off` (default) or `ask` (Ask every time; no auto-confirm, 19A D6).
-`display_label` is the account's address, shown on the card only; never
-copied into credential rows, audit, logs, tickets or prompts. `external_ref` is
-the Zoho account id; `api_base` comes from the region table. Connected or not
+No account address, display name or probe answer is stored (rule (d), owner
+ruling 2026-12-21): `display_label` stays NULL on every account row, and the
+card shows only the label ("main", "second", "company") and a fixed status.
+`external_ref` is `h1:` + hex HMAC-SHA256, over the integration name, a zero
+byte and the identity (the trimmed, lower-cased address on Google, the account
+id on Zoho), under a random 32-byte match value in
+`<integration>.match` in the credential folder (0600, made once, never deleted
+by a revoke or a sweep; if it is missing while a row holds an `external_ref`,
+connect is refused as `match_unavailable`). The address lives in memory from
+the identity read to the HMAC and is then dropped. It is a keyed HMAC, not a
+plain hash, because a bare hash of an address can be guessed from a list.
+`api_base` comes from the region table. Connected or not
 comes from the gate and the credential row, not from this table.
 
 Google: two accounts ("main" and "second") per Google integration, on one
@@ -350,7 +359,8 @@ per 10 s per grant) makes one read-only call and keeps no content: calendar
 `GET /calendar/v3/users/me/calendarList/primary` with a minimal `fields` mask
 (covered by `calendar.calendarlist.readonly`; `calendar.events` alone does not
 cover it), Gmail `GET /gmail/v1/users/me/profile` with a minimal `fields` mask,
-Zoho `GET /api/accounts` (only the account id is kept, as `external_ref`).
+Zoho `GET /api/accounts` (the account id is read, never kept: only its HMAC is
+stored, as `external_ref`).
 These are the foundation's profile operations. It stores and shows one fixed
 outcome (`ok`, `reconnect`, `scope_missing`, `unreachable`) with the time and
 latency, and writes one audit row.
@@ -523,9 +533,9 @@ A separate stack beside production, for the owner to sign in and test.
 - Google mail client: `https://www.googleapis.com/auth/gmail.readonly`
 - Zoho: `ZohoMail.accounts.READ`, `ZohoMail.messages.CREATE`,
   `ZohoMail.messages.READ`, `ZohoMail.folders.READ`
-- No `openid`, `email` or profile scope: the card's address comes from the
-  Gmail profile or the primary calendar-list entry, read in the connection
-  test.
+- No `openid`, `email` or profile scope: the address is read once at connect,
+  from the Gmail profile or the primary calendar-list entry, held in memory
+  for the duplicate check and never stored (section 2d, rule (d)).
 
 ## Why
 

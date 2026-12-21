@@ -356,3 +356,27 @@ func TestN8NTokenIsRedactedInSummaryAndFormatting(t *testing.T) {
 		t.Fatalf("states missing:\n%s", out)
 	}
 }
+
+// GYST-291: the OAuth base URL is https with a host, no user info, no path, no
+// query; the Zoho region is ca. The error names the variable, never the value.
+func TestOAuthBaseURLAndZohoRegion(t *testing.T) {
+	c, err := load(t, nil, env("GYST_OAUTH_BASE_URL", " https://box.tail1234.ts.net:3443 "))
+	if err != nil || c.OAuthBaseURL != "https://box.tail1234.ts.net:3443" || c.ZohoRegion != "ca" {
+		t.Fatalf("good URL: %+v %v", c, err)
+	}
+	if c, err := load(t, nil, env()); err != nil || c.OAuthBaseURL != "" || c.ZohoRegion != "ca" {
+		t.Fatalf("unset: %+v %v", c, err)
+	}
+	for _, bad := range []string{"http://box.tail1234.ts.net", "https://", "https://user:pw-fictional@box.ts.net", "https://box.ts.net/path", "https://box.ts.net?x=1", "https://box.ts.net#f", "box.ts.net"} {
+		_, err := load(t, nil, env("GYST_OAUTH_BASE_URL", bad))
+		if err == nil || !strings.Contains(err.Error(), "GYST_OAUTH_BASE_URL") || strings.Contains(err.Error(), "pw-fictional") || strings.Contains(err.Error(), bad) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if _, err := load(t, nil, env("GYST_ZOHO_REGION", "eu")); err == nil || !strings.Contains(err.Error(), "GYST_ZOHO_REGION") {
+		t.Errorf("region eu: %v", err)
+	}
+	if c, err := load(t, nil, env("GYST_ZOHO_REGION", " CA ")); err != nil || c.ZohoRegion != "ca" {
+		t.Errorf("region CA: %+v %v", c, err)
+	}
+}

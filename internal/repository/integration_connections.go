@@ -56,3 +56,103 @@ func (r *Repository) ClearClientID(ctx context.Context, integration, updatedAt s
 		return err
 	})
 }
+
+// ConnectionAccount is one connected account of an integration (GYST-291). It
+// has no address column on purpose: display_label stays NULL on every row
+// (rule (d), CTO 2026-12-21), so nothing here can carry or return one.
+type ConnectionAccount struct {
+	Integration     string
+	AccountRef      string
+	Label           string
+	ExternalRef     string // "h1:" + hex HMAC; "" when none
+	LastTestAt      string
+	LastTestOutcome string
+	LastErrorCode   string
+	UpdatedAt       string
+}
+
+const accountColumns = `integration, account_ref, account_label, external_ref, last_test_at, last_test_outcome, last_error_code, updated_at`
+
+func scanAccount(sc interface{ Scan(...any) error }) (ConnectionAccount, error) {
+	var a ConnectionAccount
+	var ext, at, out, code sql.NullString
+	err := sc.Scan(&a.Integration, &a.AccountRef, &a.Label, &ext, &at, &out, &code, &a.UpdatedAt)
+	a.ExternalRef, a.LastTestAt, a.LastTestOutcome, a.LastErrorCode = ext.String, at.String, out.String, code.String
+	return a, err
+}
+
+// ListAccounts returns the account rows of an integration, by label.
+func (r *Repository) ListAccounts(ctx context.Context, integration string) ([]ConnectionAccount, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+accountColumns+` FROM integration_connections
+		WHERE integration = ? AND account_ref <> '' ORDER BY account_label`, integration)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ConnectionAccount
+	for rows.Next() {
+		a, err := scanAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// GetAccountByLabel returns the account row of a label, or nil.
+func (r *Repository) GetAccountByLabel(ctx context.Context, integration, label string) (*ConnectionAccount, error) {
+	a, err := scanAccount(r.db.QueryRowContext(ctx, `SELECT `+accountColumns+` FROM integration_connections
+		WHERE integration = ? AND account_ref <> '' AND account_label = ?`, integration, label))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// InsertAccount makes the row of a new label with its ref and label only. The
+// credential comes next; a failure between leaves a row that shows "Not
+// connected", and the next connect of that label reuses its ref.
+func (r *Repository) InsertAccount(ctx context.Context, integration, ref, label, at string) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `INSERT INTO integration_connections(integration, account_ref, account_label, updated_at)
+			VALUES (?, ?, ?, ?)`, integration, ref, label, at)
+		return err
+	})
+}
+
+// SetAccountConnected records a finished connect or a good test: the HMAC (or
+// "" to leave it), the ok outcome and the time, and clears any error code.
+func (r *Repository) SetAccountConnected(ctx context.Context, integration, ref, externalRef, at string) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `UPDATE integration_connections
+			SET external_ref = CASE WHEN ? = '' THEN external_ref ELSE ? END,
+			    last_test_at = ?, last_test_outcome = 'ok', last_error_code = NULL, updated_at = ?
+			WHERE integration = ? AND account_ref = ?`, externalRef, externalRef, at, at, integration, ref)
+		return err
+	})
+}
+
+// SetAccountStatus records a test or refresh outcome ('reconnect',
+// 'scope_missing', 'unreachable' or 'ok') and a fixed error code ("" clears it).
+func (r *Repository) SetAccountStatus(ctx context.Context, integration, ref, outcome, errorCode, at string) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `UPDATE integration_connections
+			SET last_test_at = ?, last_test_outcome = ?, last_error_code = NULLIF(?, ''), updated_at = ?
+			WHERE integration = ? AND account_ref = ?`, at, outcome, errorCode, at, integration, ref)
+		return err
+	})
+}
+
+// DeleteAccount removes one account row. B's migration has no delete trigger
+// on this table; a disconnected label later gets a new ref.
+func (r *Repository) DeleteAccount(ctx context.Context, integration, ref string) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `DELETE FROM integration_connections
+			WHERE integration = ? AND account_ref = ? AND account_ref <> ''`, integration, ref)
+		return err
+	})
+}

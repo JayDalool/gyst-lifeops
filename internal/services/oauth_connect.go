@@ -1,0 +1,401 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"lifeops-tracker/internal/clock"
+	"lifeops-tracker/internal/repository"
+	"lifeops-tracker/internal/sealbox"
+)
+
+// OAuth connect (GYST-291, ADR 0017 sections 3 and 5). Start makes a state
+// record and the consent URL; Callback finishes it. The rules, in the order the
+// callback applies them:
+//
+//   state (single use, removed first) -> both gates -> Zoho data centre ->
+//   code exchange -> scope check -> identity probe -> per-integration lock ->
+//   duplicate check by HMAC -> account row -> sealed credential -> external_ref.
+//
+// The duplicate check (b) runs before any account row, account_ref, credential
+// row or key file is created or changed, so a refused duplicate leaves every
+// table and file as it was. The address (rule (d)) is held in memory from the
+// probe to the HMAC and then dropped: it is never written, logged, audited or
+// put in an error text.
+
+// OAuthError is a refusal with a fixed code. Its text is the code, so nothing a
+// provider sent can reach a log line, an audit row or a page through it.
+type OAuthError struct{ Code string }
+
+func (e *OAuthError) Error() string { return "oauth: " + e.Code }
+
+// Codes (also the audit words and the page's fixed texts).
+const (
+	CodeOK               = "ok"
+	CodeDenied           = "denied"
+	CodeStateInvalid     = "state_invalid"
+	CodeScopeMismatch    = "scope_mismatch"
+	CodeDuplicate        = "duplicate_account"
+	CodeMatchUnavailable = "match_unavailable"
+	CodeExchangeFailed   = "exchange_failed"
+	CodeProbeFailed      = "probe_failed"
+	CodeStoreFailed      = "store_failed"
+	CodeNotConfigured    = "not_configured"
+	CodeGateOff          = "gate_off"
+	CodeBadAccount       = "unknown_account"
+)
+
+// OAuthConnector is the connect flow, the credential source and Disconnect.
+type OAuthConnector struct {
+	Svc       *Service
+	Providers map[string]OAuthProvider
+	BaseURL   string
+	Logger    *slog.Logger
+	// Next carries the token and probe calls: nil means http.DefaultTransport.
+	// Tests put a fake provider here; nothing else sets it.
+	Next   http.RoundTripper
+	States *OAuthStates
+
+	mu       sync.Mutex
+	locks    map[string]*sync.Mutex
+	lastTest map[string]time.Time
+	cache    accessCache
+
+	// afterRowInsert is a test seam run between the new account row and its
+	// credential. Nil in production.
+	afterRowInsert func()
+}
+
+// NewOAuthConnector validates the registry and builds the connector.
+func NewOAuthConnector(svc *Service, baseURL, zohoRegion string) (*OAuthConnector, error) {
+	reg, err := NewOAuthRegistry(zohoRegion)
+	if err != nil {
+		return nil, err
+	}
+	return &OAuthConnector{Svc: svc, Providers: reg, BaseURL: baseURL, States: NewOAuthStates(svc.Now),
+		locks: map[string]*sync.Mutex{}, lastTest: map[string]time.Time{}}, nil
+}
+
+// SessionBinding is what a state record keeps of the session that started it.
+func SessionBinding(rawToken string) string { return hashSessionToken(rawToken) }
+
+// lockFor is the one lock of an integration, covering every label: the steps
+// from the probe to the final row update run under it, and Disconnect takes the
+// same one, so two labels can never both pass the duplicate check at once and
+// a Disconnect can never split a reconnect.
+func (o *OAuthConnector) lockFor(grant string) func() {
+	o.mu.Lock()
+	l := o.locks[grant]
+	if l == nil {
+		l = &sync.Mutex{}
+		o.locks[grant] = l
+	}
+	o.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+func (o *OAuthConnector) systemActor() repository.AuditEvent {
+	return repository.AuditEvent{ActorType: AuditActorSystem, ActorRef: "system:oauth", Ingress: AuditIngressInternal}
+}
+
+// audit writes one row: detail is the fixed word and the label only.
+func (o *OAuthConnector) audit(ctx context.Context, actor repository.AuditEvent, action, grant, word, label string) {
+	actor.Action, actor.TargetRef = action, "credential:"+grant
+	switch word {
+	case CodeOK, "reconnect", "scope_missing":
+		actor.Outcome = AuditOutcomeSuccess
+		if word != CodeOK {
+			actor.Outcome = AuditOutcomeFailed
+		}
+	case CodeDenied:
+		actor.Outcome = AuditOutcomeDenied
+	default:
+		actor.Outcome = AuditOutcomeFailed
+	}
+	actor.Detail = word
+	if label != "" {
+		actor.Detail += " account=" + label
+	}
+	if err := o.Svc.RecordAudit(ctx, actor); err != nil {
+		o.log().Error("audit write failed", slog.String("action", action))
+	}
+}
+
+func mustParseURL(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return &url.URL{}
+	}
+	return u
+}
+
+// RedirectURI is the base URL plus the registry's path: never from a request.
+func (o *OAuthConnector) RedirectURI(p OAuthProvider) string { return o.BaseURL + p.CallbackPath }
+
+// StartInput is a connect request that already passed the handler's guards.
+type StartInput struct {
+	Grant, Label string
+	SessionHash  string
+	Actor        repository.AuditEvent
+}
+
+// Start makes the consent URL. Refused before any state record is made: an
+// unknown grant, a label the grant does not accept, no base URL, a grant gate
+// that is off, a client gate that is off or holds no secret.
+func (o *OAuthConnector) Start(ctx context.Context, in StartInput) (string, error) {
+	p, ok := o.Providers[in.Grant]
+	if !ok || !p.HasLabel(in.Label) {
+		return "", &OAuthError{Code: CodeBadAccount}
+	}
+	if o.BaseURL == "" {
+		return "", &OAuthError{Code: CodeNotConfigured}
+	}
+	if o.Svc.Gate.Allowed(ctx, in.Grant) != nil || o.Svc.Gate.Allowed(ctx, ClientGate(in.Grant)) != nil {
+		return "", &OAuthError{Code: CodeGateOff}
+	}
+	g, err := o.Svc.Repo.GetConnectionGrant(ctx, in.Grant)
+	if err != nil || g == nil || g.ClientID == "" {
+		return "", &OAuthError{Code: CodeNotConfigured}
+	}
+	if row, err := o.Svc.Repo.GetActiveCredential(ctx, ClientGate(in.Grant), CredentialKindOAuthClient, ""); err != nil || row == nil {
+		return "", &OAuthError{Code: CodeNotConfigured}
+	}
+	rec := OAuthStateRecord{SessionHash: in.SessionHash, Grant: in.Grant, Label: in.Label, Family: p.Family, RedirectURI: o.RedirectURI(p)}
+	opts := []oauth2.AuthCodeOption{oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent")}
+	if p.PKCE {
+		rec.Verifier = oauth2.GenerateVerifier()
+		opts = append(opts, oauth2.S256ChallengeOption(rec.Verifier))
+	}
+	state, err := o.States.New(rec)
+	if err != nil {
+		return "", &OAuthError{Code: CodeStoreFailed}
+	}
+	cfg := &oauth2.Config{ClientID: g.ClientID, Endpoint: oauth2.Endpoint{AuthURL: p.AuthURL, TokenURL: p.TokenURL},
+		RedirectURL: rec.RedirectURI, Scopes: p.ScopeParam}
+	return cfg.AuthCodeURL(state, opts...), nil
+}
+
+// CallbackInput is what the callback request carries, already taken off the
+// URL by the handler.
+type CallbackInput struct {
+	Family         string // the path segment: google or zoho
+	State, Code    string
+	ProviderError  string // the provider's error parameter, if any
+	AccountsServer string // Zoho's accounts-server parameter
+	SessionHash    string
+	Actor          repository.AuditEvent
+}
+
+// CallbackResult names what connected.
+type CallbackResult struct{ Grant, Label string }
+
+// Callback finishes a connect. Every refusal is an *OAuthError with a fixed
+// code, audited once.
+func (o *OAuthConnector) Callback(ctx context.Context, in CallbackInput) (CallbackResult, error) {
+	rec, ok := o.States.Take(in.State) // single use: gone before any other check
+	if !ok || rec.SessionHash != in.SessionHash || rec.Family != in.Family {
+		o.audit(ctx, in.Actor, AuditActionIntegrationConnect, grantOfFamily(in.Family, rec), CodeStateInvalid, "")
+		return CallbackResult{}, &OAuthError{Code: CodeStateInvalid}
+	}
+	fail := func(code string) (CallbackResult, error) {
+		o.audit(ctx, in.Actor, AuditActionIntegrationConnect, rec.Grant, code, rec.Label)
+		return CallbackResult{}, &OAuthError{Code: code}
+	}
+	p, ok := o.Providers[rec.Grant]
+	if !ok || !p.HasLabel(rec.Label) || rec.RedirectURI != o.RedirectURI(p) {
+		return fail(CodeStateInvalid)
+	}
+	if in.ProviderError != "" {
+		// Whatever the provider says besides access_denied, nothing is stored and
+		// its text is not kept.
+		return fail(CodeDenied)
+	}
+	if o.Svc.Gate.Allowed(ctx, rec.Grant) != nil || o.Svc.Gate.Allowed(ctx, ClientGate(rec.Grant)) != nil {
+		return fail(CodeGateOff)
+	}
+	if p.AccountsServer != "" && in.AccountsServer != p.AccountsServer {
+		return fail(CodeExchangeFailed)
+	}
+	if in.Code == "" {
+		return fail(CodeExchangeFailed)
+	}
+	clientID, clientSecret, err := o.clientPair(ctx, rec.Grant)
+	if err != nil {
+		return fail(CodeNotConfigured)
+	}
+	defer clientSecret.Wipe()
+	tok, err := o.exchange(ctx, p, clientID, clientSecret, in.Code, rec)
+	if err != nil {
+		code, _ := tokenErrorCode(err)
+		o.logTokenFailure("exchange", rec.Grant, rec.Label, code)
+		return fail(CodeExchangeFailed)
+	}
+	if !p.ScopesEqual(grantedScopes(tok)) {
+		return fail(CodeScopeMismatch)
+	}
+	if tok.RefreshToken == "" || tok.AccessToken == "" {
+		return fail(CodeScopeMismatch)
+	}
+	refresh := sealbox.NewSecret([]byte(tok.RefreshToken))
+	defer refresh.Wipe()
+
+	unlock := o.lockFor(rec.Grant)
+	defer unlock()
+	status, identity, perr := o.probeCall(p, fixedAccess(tok.AccessToken))
+	if perr != nil || status != http.StatusOK {
+		return fail(CodeProbeFailed)
+	}
+	if err := o.finishConnect(ctx, p, rec, identity, refresh); err != nil {
+		var oe *OAuthError
+		if errors.As(err, &oe) {
+			return fail(oe.Code)
+		}
+		return fail(CodeStoreFailed)
+	}
+	o.audit(ctx, in.Actor, AuditActionIntegrationConnect, rec.Grant, CodeOK, rec.Label)
+	return CallbackResult{Grant: rec.Grant, Label: rec.Label}, nil
+}
+
+func grantOfFamily(family string, rec OAuthStateRecord) string {
+	if rec.Grant != "" {
+		return rec.Grant
+	}
+	if family == providerZoho {
+		return IntegrationZohoMail
+	}
+	return IntegrationGoogleMail // the target names an integration; the family has no row, so one fixed name
+}
+
+// finishConnect runs with the integration's lock held: the duplicate check,
+// then the writes, in the order that leaves no half state a reconnect can't
+// repair.
+func (o *OAuthConnector) finishConnect(ctx context.Context, p OAuthProvider, rec OAuthStateRecord, identity string, refresh sealbox.Secret) error {
+	repo, store := o.Svc.Repo, o.Svc.Gate.Store
+	rows, err := repo.ListAccounts(ctx, rec.Grant)
+	if err != nil {
+		return &OAuthError{Code: CodeStoreFailed}
+	}
+	holdsRef := false
+	for _, r := range rows {
+		if r.ExternalRef != "" {
+			holdsRef = true
+		}
+	}
+	// The match value may be made only while no row depends on the old one.
+	key, err := store.matchKey(rec.Grant, !holdsRef)
+	if err != nil {
+		return &OAuthError{Code: CodeMatchUnavailable}
+	}
+	ext := identityRef(key, rec.Grant, normalizeIdentity(rec.Grant, identity))
+	wipe(key)
+	var own *repository.ConnectionAccount
+	for i := range rows {
+		if rows[i].Label == rec.Label {
+			own = &rows[i]
+			continue
+		}
+		if rows[i].ExternalRef == ext {
+			return &OAuthError{Code: CodeDuplicate}
+		}
+	}
+	at := clock.FormatInstant(o.Svc.Now())
+	ref := ""
+	if own != nil {
+		ref = own.AccountRef // (a): a label with a row keeps its ref
+	} else {
+		if ref, err = NewAccountRef(); err != nil {
+			return &OAuthError{Code: CodeStoreFailed}
+		}
+		if err := repo.InsertAccount(ctx, rec.Grant, ref, rec.Label, at); err != nil {
+			return &OAuthError{Code: CodeStoreFailed}
+		}
+	}
+	if o.afterRowInsert != nil {
+		o.afterRowInsert()
+	}
+	// A failure from here on leaves the row without a live credential: it shows
+	// "Not connected", and the next connect of the label reuses this ref.
+	if err := store.Store(ctx, StoreInput{Integration: rec.Grant, Kind: CredentialKindOAuthRefresh, Account: ref,
+		ScopeProfile: p.ScopeProfile, Secret: refresh}); err != nil {
+		return &OAuthError{Code: CodeStoreFailed}
+	}
+	o.dropAccess(rec.Grant, ref)
+	if err := repo.SetAccountConnected(ctx, rec.Grant, ref, ext, at); err != nil {
+		return &OAuthError{Code: CodeStoreFailed}
+	}
+	return nil
+}
+
+// Disconnect ends one account: its credential row and key file, then its
+// account row. It takes the integration's lock, so it can't run between the
+// steps of a reconnect. The grant's gate and the other account are not touched.
+func (o *OAuthConnector) Disconnect(ctx context.Context, grant, label string, actor repository.AuditEvent) error {
+	p, ok := o.Providers[grant]
+	if !ok || !p.HasLabel(label) {
+		return &OAuthError{Code: CodeBadAccount}
+	}
+	unlock := o.lockFor(grant)
+	defer unlock()
+	acct, err := o.Svc.Repo.GetAccountByLabel(ctx, grant, label)
+	if err != nil {
+		return &OAuthError{Code: CodeStoreFailed}
+	}
+	if acct == nil {
+		return &OAuthError{Code: CodeBadAccount}
+	}
+	if err := o.Svc.Gate.Store.Remove(ctx, grant, CredentialKindOAuthRefresh, acct.AccountRef); err != nil {
+		return &OAuthError{Code: CodeStoreFailed}
+	}
+	if err := o.Svc.Repo.DeleteAccount(ctx, grant, acct.AccountRef); err != nil {
+		return &OAuthError{Code: CodeStoreFailed}
+	}
+	o.dropAccess(grant, acct.AccountRef)
+	actor.Action, actor.TargetRef, actor.Outcome = AuditActionCredentialRevoked, "credential:"+grant, AuditOutcomeSuccess
+	actor.Detail = "account_removed account=" + label
+	if err := o.Svc.RecordAudit(ctx, actor); err != nil {
+		o.log().Error("audit write failed", slog.String("action", actor.Action))
+	}
+	return nil
+}
+
+// AccountState is what the card may show of an account: its label and one
+// fixed word. Never an address, a ref or a time of a token.
+type AccountState struct {
+	Label string
+	// State is "connected", "reconnect" (the provider refused the saved
+	// credential), "unreachable" (the last call failed at the provider) or
+	// "not_connected" (a row with no live credential).
+	State string
+}
+
+// AccountStates lists the account rows of a grant.
+func (o *OAuthConnector) AccountStates(ctx context.Context, grant string) []AccountState {
+	rows, err := o.Svc.Repo.ListAccounts(ctx, grant)
+	if err != nil {
+		return nil
+	}
+	var out []AccountState
+	for _, r := range rows {
+		st := AccountState{Label: r.Label, State: "not_connected"}
+		if c, err := o.Svc.Repo.GetActiveCredential(ctx, grant, CredentialKindOAuthRefresh, r.AccountRef); err == nil && c != nil {
+			switch {
+			case r.LastTestOutcome == "reconnect":
+				st.State = "reconnect"
+			case r.LastErrorCode == "provider_unreachable":
+				st.State = "unreachable"
+			default:
+				st.State = "connected"
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}

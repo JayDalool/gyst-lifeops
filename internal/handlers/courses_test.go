@@ -283,13 +283,17 @@ func TestRenderSettingsFeed(t *testing.T) {
 	}
 }
 
-// Guard: this feature must not pull in Google OAuth / API client dependencies.
+// Guard: this feature must not pull in Google API client dependencies. The core
+// golang.org/x/oauth2 library is allowed since GYST-291 (plan accepted by Jay,
+// vetted by the security seat); google.golang.org/api and cloud.google.com
+// (which includes compute/metadata, pulled in by oauth2/google) stay banned,
+// and internal/guard pins that only the two token files import oauth2.
 func TestNoOAuthDependencies(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	if err != nil {
 		t.Fatalf("read go.mod: %v", err)
 	}
-	for _, banned := range []string{"golang.org/x/oauth2", "google.golang.org/api", "cloud.google.com"} {
+	for _, banned := range []string{"google.golang.org/api", "cloud.google.com"} {
 		if strings.Contains(string(body), banned) {
 			t.Fatalf("unexpected OAuth/Google dependency present: %s", banned)
 		}

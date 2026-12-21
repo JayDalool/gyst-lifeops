@@ -47,6 +47,8 @@ services:
       - JIRA_API_TOKEN=${JIRA_API_TOKEN:-}
       - JIRA_BASE_URL=${JIRA_BASE_URL:-}
       - SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN:-}
+      - GYST_OAUTH_BASE_URL=${GYST_OAUTH_BASE_URL:-}
+      - GYST_ZOHO_REGION=${GYST_ZOHO_REGION:-}
   caddy:
     image: caddy:2.10.2-alpine
     container_name: gyst-caddy

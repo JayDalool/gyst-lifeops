@@ -1,0 +1,269 @@
+package handlers
+
+import (
+	"bytes"
+	"fmt"
+	"html"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"lifeops-tracker/internal/leakscan"
+	"lifeops-tracker/internal/services"
+)
+
+// GYST-291 C1a: Connect, the provider's return and the connection test, through
+// the handlers. Fictional ids only; the provider is a fake behind the connector.
+
+const connectBase = "https://box.tail1234.ts.net:3443"
+
+type handlerIdP struct{ identity string }
+
+func (p *handlerIdP) RoundTrip(req *http.Request) (*http.Response, error) {
+	reply := func(body string) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: req}, nil
+	}
+	switch {
+	case req.Method == http.MethodPost && req.URL.Host == "oauth2.googleapis.com":
+		return reply(fmt.Sprintf(`{"access_token":"acc-1","refresh_token":%q,"expires_in":3600,"scope":%q}`,
+			leakscan.Planted()[1].Value+"-h", "https://www.googleapis.com/auth/gmail.readonly"))
+	case req.Host == "gmail.googleapis.com" || req.URL.Host == "gmail.googleapis.com":
+		return reply(fmt.Sprintf(`{"emailAddress":%q}`, p.identity))
+	}
+	return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{}, Request: req}, nil
+}
+
+func connectFixture(t *testing.T) *secFixture {
+	t.Helper()
+	f := integFixture(t)
+	oc, err := services.NewOAuthConnector(f.env.Svc, connectBase, "ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oc.Next = &handlerIdP{identity: leakscan.Planted()[11].Value}
+	oc.Logger = f.h.Logger
+	f.h.OAuth = oc
+	return f
+}
+
+func (f *secFixture) saveClient(grant string) {
+	f.freshLimiter()
+	form := clientForm(leakscan.Planted()[10].Value)
+	form.Set("integration", grant)
+	if rec := f.integPost("/settings/integrations/client", form, oauthPrivateHost); rec.Code != http.StatusSeeOther {
+		f.t.Fatalf("save client = %d", rec.Code)
+	}
+}
+
+func connectForm(grant, label string) url.Values {
+	return url.Values{"integration": {grant}, "label": {label}, "password": {testPassword}}
+}
+
+func (f *secFixture) accountRows() int {
+	return f.count(`SELECT COUNT(*) FROM integration_connections WHERE account_ref <> ''`)
+}
+
+func TestConnectGuardsStoreNothingAndMakeNoState(t *testing.T) {
+	f := connectFixture(t)
+	f.saveClient("google_mail")
+	post := func(name string, form url.Values, host string, want int, mutate ...func(*http.Request)) {
+		t.Helper()
+		f.freshLimiter()
+		var rec *httptest.ResponseRecorder
+		if len(mutate) > 0 {
+			rec = f.do(http.MethodPost, "/settings/integrations/connect", form, mutate...)
+		} else {
+			rec = f.integPost("/settings/integrations/connect", form, host)
+		}
+		if rec.Code != want {
+			t.Errorf("%s = %d, want %d", name, rec.Code, want)
+		}
+		if loc := rec.Header().Get("Location"); loc != "" {
+			t.Errorf("%s redirected to %q", name, loc)
+		}
+		if f.accountRows() != 0 {
+			t.Fatalf("%s stored an account", name)
+		}
+	}
+	wrong := connectForm("google_mail", "main")
+	wrong.Set("password", "nope")
+	post("wrong password", wrong, oauthPrivateHost, http.StatusUnauthorized)
+	if n := f.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'reauth.failed'`); n != 1 {
+		t.Errorf("%d reauth.failed rows", n)
+	}
+	post("public ingress", connectForm("google_mail", "main"), oauthPublicHost, http.StatusForbidden)
+	post("unknown integration", connectForm("github", "main"), oauthPrivateHost, http.StatusBadRequest)
+	post("a client gate name", connectForm("google_mail_client", "main"), oauthPrivateHost, http.StatusBadRequest)
+	post("label not accepted", connectForm("google_mail", "company"), oauthPrivateHost, http.StatusBadRequest)
+	post("another label", connectForm("google_mail", "third"), oauthPrivateHost, http.StatusBadRequest)
+	post("no client saved", connectForm("google_calendar", "main"), oauthPrivateHost, http.StatusConflict)
+	post("cross-site", connectForm("google_mail", "main"), "", http.StatusForbidden, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") })
+	f.freshLimiter()
+	if rec := f.do(http.MethodGet, "/settings/integrations/connect", nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET = %d", rec.Code)
+	}
+	f.h.AuthDisabled = true
+	post("sign-in disabled", connectForm("google_mail", "main"), oauthPrivateHost, http.StatusForbidden)
+	f.h.AuthDisabled = false
+	if _, err := f.env.Svc.Gate.RevokeAs(t.Context(), "google_mail", f.env.Svc.Gate.Actor); err != nil {
+		t.Fatal(err)
+	}
+	post("grant switched off", connectForm("google_mail", "main"), oauthPrivateHost, http.StatusConflict)
+	f.h.OAuth.BaseURL = ""
+	post("no base URL", connectForm("google_mail", "main"), oauthPrivateHost, http.StatusConflict)
+}
+
+// The whole flow through the handlers: start, the provider's return, the card.
+func TestConnectFlowCallbackGuardsAndTheCardShowsOnlyLabels(t *testing.T) {
+	f := connectFixture(t)
+	f.saveClient("google_mail")
+	address := leakscan.Planted()[11].Value
+	f.freshLimiter()
+	rec := f.integPost("/settings/integrations/connect", connectForm("google_mail", "main"), oauthPrivateHost)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("connect = %d", rec.Code)
+	}
+	to, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || to.Host != "accounts.google.com" || to.Query().Get("redirect_uri") != connectBase+"/integrations/google/callback" {
+		t.Fatalf("consent URL %v %v", to, err)
+	}
+	state := to.Query().Get("state")
+	back := "/integrations/google/callback?state=" + url.QueryEscape(state) + "&code=authcode-123"
+
+	// The callback is tailnet only, and needs the session: a forged Host or
+	// forwarded header is not the tailnet.
+	if r := f.do(http.MethodGet, back, nil, func(r *http.Request) { r.Host = oauthPublicHost }); r.Code != http.StatusNotFound {
+		t.Errorf("public host callback = %d", r.Code)
+	}
+	if r := f.do(http.MethodGet, back, nil, func(r *http.Request) { r.Host = oauthPublicHost; r.Header.Set("X-Forwarded-Host", oauthPrivateHost) }); r.Code != http.StatusNotFound {
+		t.Errorf("forwarded host callback = %d", r.Code)
+	}
+	anon := httptest.NewRequest(http.MethodGet, back, nil)
+	anon.Host = oauthPrivateHost
+	arec := httptest.NewRecorder()
+	f.h.Authenticated().ServeHTTP(arec, anon)
+	if arec.Code != http.StatusSeeOther || !strings.HasPrefix(arec.Header().Get("Location"), "/login") || f.accountRows() != 0 {
+		t.Errorf("no session: %d to %q, %d rows", arec.Code, arec.Header().Get("Location"), f.accountRows())
+	}
+	if r := f.do(http.MethodPost, back, url.Values{}, func(r *http.Request) { r.Host = oauthPrivateHost }); r.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST callback = %d", r.Code)
+	}
+	if r := f.do(http.MethodGet, "/integrations/other/callback", nil, func(r *http.Request) { r.Host = oauthPrivateHost }); r.Code != http.StatusNotFound {
+		t.Errorf("unknown provider path = %d", r.Code)
+	}
+
+	// The real return, through the request log.
+	var reqLog bytes.Buffer
+	logged := RequestLog(slog.New(slog.NewTextHandler(&reqLog, &slog.HandlerOptions{Level: slog.LevelDebug})), f.h.Authenticated())
+	req := httptest.NewRequest(http.MethodGet, back, nil)
+	req.Host = oauthPrivateHost
+	req.AddCookie(f.cookie)
+	lrec := httptest.NewRecorder()
+	logged.ServeHTTP(lrec, req)
+	if lrec.Code != http.StatusSeeOther || lrec.Header().Get("Location") != "/settings?integrations=connected#integrations" {
+		t.Fatalf("callback = %d to %q", lrec.Code, lrec.Header().Get("Location"))
+	}
+	for _, secret := range []string{state, "authcode-123", address} {
+		if strings.Contains(reqLog.String(), secret) || strings.Contains(f.logs.String(), secret) {
+			t.Errorf("a log line holds %q", secret[:6])
+		}
+	}
+	// The same return again: the state was used.
+	again := httptest.NewRequest(http.MethodGet, back, nil)
+	again.Host = oauthPrivateHost
+	again.AddCookie(f.cookie)
+	r2 := httptest.NewRecorder()
+	f.h.Authenticated().ServeHTTP(r2, again)
+	if r2.Header().Get("Location") != "/settings?integrations=connect_state_invalid#integrations" {
+		t.Errorf("reused state = %q", r2.Header().Get("Location"))
+	}
+	if strings.Contains(r2.Header().Get("Location"), "authcode") || strings.Contains(r2.Header().Get("Location"), state) {
+		t.Error("a redirect carries the code or the state")
+	}
+
+	// The card shows the label and a fixed status, nothing of the account.
+	page := f.do(http.MethodGet, "/settings?integrations=connected", nil)
+	body := html.UnescapeString(page.Body.String())
+	i := strings.Index(body, `id="integrations"`)
+	card := body[i : i+strings.Index(body[i:], "</section>")]
+	for _, want := range []string{`data-account="main"`, "Connected", "Connect main again", "Test main"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("card lacks %q", want)
+		}
+	}
+	for _, fd := range leakscan.New(leakscan.Planted()).Scan("page", []byte(body)) {
+		t.Errorf("%s", fd)
+	}
+	if f.count(`SELECT COUNT(*) FROM integration_connections WHERE display_label IS NOT NULL`) != 0 {
+		t.Error("display_label is not NULL")
+	}
+	// A second connect of the same identity on another label is the duplicate
+	// refusal, with a fixed code in the redirect.
+	f.freshLimiter()
+	rec = f.integPost("/settings/integrations/connect", connectForm("google_mail", "second"), oauthPrivateHost)
+	to2, _ := url.Parse(rec.Header().Get("Location"))
+	dup := httptest.NewRequest(http.MethodGet, "/integrations/google/callback?state="+url.QueryEscape(to2.Query().Get("state"))+"&code=authcode-456", nil)
+	dup.Host = oauthPrivateHost
+	dup.AddCookie(f.cookie)
+	drec := httptest.NewRecorder()
+	f.h.Authenticated().ServeHTTP(drec, dup)
+	if drec.Header().Get("Location") != "/settings?integrations=connect_duplicate_account#integrations" {
+		t.Errorf("duplicate = %q", drec.Header().Get("Location"))
+	}
+	if f.accountRows() != 1 {
+		t.Errorf("%d account rows", f.accountRows())
+	}
+	// The notice for that code is fixed text.
+	n := html.UnescapeString(f.do(http.MethodGet, strings.Split(drec.Header().Get("Location"), "#")[0], nil).Body.String())
+	if !strings.Contains(n, "already connected") {
+		t.Error("the duplicate notice is missing")
+	}
+	// Audit: only fixed words and the label.
+	rows, _ := f.env.DB.Query(`SELECT detail FROM audit_events WHERE action = 'integration.connect'`)
+	var details []string
+	for rows.Next() {
+		var d string
+		rows.Scan(&d)
+		details = append(details, d)
+	}
+	rows.Close()
+	if strings.Join(details, ";") != "ok account=main;state_invalid;duplicate_account account=second" {
+		t.Errorf("connect audit details = %v", details)
+	}
+}
+
+func TestConnectionTestIsOnePerGrantPer10SecondsAndPrivateOnly(t *testing.T) {
+	f := connectFixture(t)
+	f.saveClient("google_mail")
+	f.freshLimiter()
+	rec := f.integPost("/settings/integrations/connect", connectForm("google_mail", "main"), oauthPrivateHost)
+	to, _ := url.Parse(rec.Header().Get("Location"))
+	cb := httptest.NewRequest(http.MethodGet, "/integrations/google/callback?state="+url.QueryEscape(to.Query().Get("state"))+"&code=c", nil)
+	cb.Host = oauthPrivateHost
+	cb.AddCookie(f.cookie)
+	f.h.Authenticated().ServeHTTP(httptest.NewRecorder(), cb)
+	if f.accountRows() != 1 {
+		t.Fatal("not connected")
+	}
+	form := url.Values{"integration": {"google_mail"}, "label": {"main"}}
+	if r := f.integPost("/settings/integrations/test", form, oauthPublicHost); r.Code != http.StatusForbidden {
+		t.Errorf("public test = %d", r.Code)
+	}
+	r := f.integPost("/settings/integrations/test", form, oauthPrivateHost)
+	if r.Code != http.StatusSeeOther || !strings.HasPrefix(r.Header().Get("Location"), "/settings?integrations=test_") {
+		t.Fatalf("test = %d to %q", r.Code, r.Header().Get("Location"))
+	}
+	if r := f.integPost("/settings/integrations/test", form, oauthPrivateHost); r.Code != http.StatusTooManyRequests {
+		t.Errorf("second test within 10 s = %d", r.Code)
+	}
+	if n := f.count(`SELECT COUNT(*) FROM audit_events WHERE action = 'integration.test'`); n != 1 {
+		t.Errorf("%d integration.test rows", n)
+	}
+	if r := f.integPost("/settings/integrations/test", url.Values{"integration": {"google_mail"}, "label": {"third"}}, oauthPrivateHost); r.Code != http.StatusBadRequest && r.Code != http.StatusTooManyRequests {
+		t.Errorf("unknown label test = %d", r.Code)
+	}
+}

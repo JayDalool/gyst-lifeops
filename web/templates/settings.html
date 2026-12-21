@@ -247,6 +247,21 @@
           <div class="form-row"><button class="btn danger" type="submit">Remove client</button></div>
         </form>
         {{end}}
+        {{range .Accounts}}<p data-account="{{.Label}}" data-account-state="{{.State}}"><b>{{.Label}}</b> <span class="meta">· {{.StateText}}</span></p>{{end}}
+        {{if .ConnectLabel}}
+        <form class="form-stack" method="post" action="/settings/integrations/connect" autocomplete="off">
+          <input type="hidden" name="integration" value="{{.Name}}">
+          <input type="hidden" name="label" value="{{.ConnectLabel}}">
+          <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required><small>Required to start the sign-in.</small></label>
+          <div class="form-row"><button class="btn" type="submit">{{.ConnectText}}</button></div>
+        </form>
+        {{end}}
+        {{if .Accounts}}
+        <form class="form-stack" method="post" action="/settings/integrations/test" autocomplete="off">
+          <input type="hidden" name="integration" value="{{.Name}}">
+          {{range .Accounts}}{{if eq .State "connected"}}<div class="form-row"><button class="btn" type="submit" name="label" value="{{.Label}}">Test {{.Label}}</button></div>{{end}}{{end}}
+        </form>
+        {{end}}
       </div>
       {{end}}
     </li>
