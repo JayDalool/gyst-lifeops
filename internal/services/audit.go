@@ -59,6 +59,20 @@ const (
 	AuditActionNutritionFoodUpdate  = "nutrition.food.update"
 	AuditActionNutritionFoodArchive = "nutrition.food.archive"
 
+	// Integration credential store (GYST-201). Detail is a fixed word, never an
+	// id, scope or value; the target is "credential:<integration>".
+	AuditActionCredentialCreated = "credential.created"
+	AuditActionCredentialRotated = "credential.rotated"
+	AuditActionCredentialRevoked = "credential.revoked"
+	AuditActionCredentialDenied  = "credential.denied"
+
+	// OAuth integrations (GYST-290, ADR 0017 section 7). The outcome and a fixed
+	// word are the detail; never an address, label, token, code or state.
+	AuditActionIntegrationConnect       = "integration.connect"
+	AuditActionIntegrationRefresh       = "integration.refresh"
+	AuditActionIntegrationTest          = "integration.test"
+	AuditActionIntegrationPermissionSet = "integration.permission.set"
+
 	AuditActorHuman   = "human"
 	AuditActorMachine = "machine"
 	AuditActorSystem  = "system"
@@ -92,6 +106,10 @@ var auditActions = map[string]bool{
 	AuditActionNutritionFoodUpdate: true, AuditActionNutritionFoodArchive: true,
 	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true, AuditActionAIUsageCorrect: true,
 	AuditActionSecretaryOn: true, AuditActionSecretaryOff: true,
+	AuditActionCredentialCreated: true, AuditActionCredentialRotated: true,
+	AuditActionCredentialRevoked: true, AuditActionCredentialDenied: true,
+	AuditActionIntegrationConnect: true, AuditActionIntegrationRefresh: true,
+	AuditActionIntegrationTest: true, AuditActionIntegrationPermissionSet: true,
 	AuditActionApprovalPropose: true, AuditActionApprovalConfirm: true, AuditActionApprovalDismiss: true,
 	AuditActionApprovalRefuse: true, AuditActionSecretaryTask: true, AuditActionSecretaryProj: true,
 }

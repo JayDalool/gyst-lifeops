@@ -98,6 +98,20 @@ private key and webhook secret, provider token, n8n per-workflow webhook secrets
 live in the environment/secret file with `0600` permissions, never in the database
 and never in page output.
 
+**Exception (integrations, Jay's decision of 2026-12-19):** the OAuth client
+secret for each connected account's provider is entered on the Integrations card
+in Settings and stored as a sealed row of kind `oauth_client` under GYST-201's
+credential store rules: AES-256-GCM through `internal/sealbox`, its own key file
+in `data/credentials/`, beside `integration_credentials` (where the AI key
+already lives). The OAuth client ID is not a secret and is stored in plain form
+with the connection. Refresh tokens are always `integration_credentials` rows.
+Only the preview instance may read the client secret from a Jay-only `0600`
+file. Until GYST-277's migration adds the `oauth_client` kind, no client secret
+is stored and production cannot connect a provider.
+This supersedes, for OAuth clients only, ADR 0008, ADR 0002 point 4 and the 19A
+"Secrets layout"; see ADR 0017 (integrations foundation; pending, a draft until
+the owner merges it).
+
 ### D.2 Lifecycle
 
 | Step | Rule |

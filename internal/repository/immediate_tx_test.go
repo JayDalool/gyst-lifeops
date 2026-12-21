@@ -1,12 +1,15 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -632,5 +635,28 @@ func TestImmediateTxPoolAndPersistenceAfterUncleanExit(t *testing.T) {
 				t.Fatalf("persisted rows=%d last ID=%d err=%v; want only ID 99", count, id, err)
 			}
 		})
+	}
+}
+
+// GYST-200 GATE J2-3: a write transaction that holds the lock over 200 ms is
+// logged once with fixed text and a millisecond count; a short one is not.
+func TestImmediateTxLogsSlowTransactions(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	repo := newTestRepo(t)
+	if err := repo.immediateTx(context.Background(), func(conn *sql.Conn) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "db.slow_tx") {
+		t.Fatalf("a short transaction was logged: %s", buf.String())
+	}
+	err := repo.immediateTx(context.Background(), func(conn *sql.Conn) error {
+		time.Sleep(SlowTxLimit + 80*time.Millisecond)
+		return errors.New("rolled back")
+	})
+	if err == nil || strings.Count(buf.String(), "db.slow_tx") != 1 || !strings.Contains(buf.String(), "slow write transaction") {
+		t.Fatalf("slow transaction not logged once: %v %q", err, buf.String())
 	}
 }

@@ -8,3 +8,7 @@ backups/
 FoodData_Central_*
 surveyDownload.json
 cnf_fcen_*
+# GYST-293: the VX-1 lab's vosk.js and model are fetched and sha256-verified at
+# image build (scripts/vosk/vendor.sh); only their pins are in git.
+web/lab_static/vosk/vosk.js
+web/lab_static/vosk/*.tar.gz

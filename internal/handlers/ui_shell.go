@@ -21,6 +21,8 @@ func primarySection(page string) string {
 		return "health"
 	case "courses", "learn":
 		return "learn"
+	case "assistant":
+		return "secretary"
 	default:
 		return "more"
 	}
@@ -136,12 +138,10 @@ func livePages(pages []pageDef, coachOn bool) []pageDef {
 
 func (h *Handler) pagesNow() []pageDef {
 	pages := livePages(allPages, h.coach() != nil)
-	// The Secretary has a tile and a search item only while it is on and has its
-	// key, so none is offered that would open to "off" (GYST-256). It is not in
-	// allPages, whose count the launcher tests pin with the switch off.
-	if h.secretaryReady() {
-		pages = append(pages, secretaryPage)
-	}
+	// The Secretary is always listed (GYST-298): while it is off or has no key its page says so and links
+	// to Settings, so the tile and the search item are the way to find it and turn it on. It is not in
+	// allPages, whose count the launcher tests pin.
+	pages = append(pages, secretaryPage)
 	return pages
 }
 

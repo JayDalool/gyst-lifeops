@@ -48,11 +48,17 @@ type Handler struct {
 	N8NURL        string
 	// automationLimit caps accepted events per minute.
 	automationLimit automationLimiter
+	// Jobs reports whether external sends are open (GYST-200 J5). Nil means the
+	// job runner has not started; the page says so.
+	Jobs JobsGate
 	// Auth holds the password hash used to sign in. Never rendered or logged.
 	Auth services.AuthConfig
 	// AuthDisabled is an emergency escape hatch for a lockout. It serves every
 	// route unauthenticated and logs loudly on each request; never leave it on.
 	AuthDisabled bool
+	// LabVoice turns the VX-1 lab page /lab/voice on (GYST_LAB_VOICE=1, GYST-293).
+	// Off, the route is a 404 like any unknown path.
+	LabVoice bool
 	// loginLimiter throttles failed sign-ins (GYST-VN-006). It is built in New.
 	// A nil limiter makes POST /login fail closed rather than run unthrottled.
 	loginLimiter *authlimit.Limiter
@@ -354,6 +360,8 @@ type SettingsData struct {
 	Backup        backupView
 	Spend         spendView
 	Secretary     secretaryCard
+	Integrations  integrationsCard
+	Jobs          jobsRow
 }
 
 // backupView is the Data card's backup line (GYST-184). It holds fixed words
@@ -436,6 +444,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.galaxy(w, r)
 		}
+	case "lab":
+		h.lab(w, r)
 	case "more":
 		h.more(w, r)
 	case "apps":
@@ -2463,6 +2473,11 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		http.Redirect(w, r, "/settings#prayer", http.StatusSeeOther)
 		return
 	}
+	// GET and HEAD /settings/jobs: the read-only job list (GYST-200 J5).
+	if len(segments) == 2 && segments[1] == "jobs" {
+		h.jobsPage(w, r)
+		return
+	}
 	// POST /settings/ai: save or remove the AI provider settings and key
 	// (GYST-169). Needs the password again.
 	if len(segments) == 2 && segments[1] == "ai" {
@@ -2479,6 +2494,19 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 	// password again.
 	if len(segments) == 2 && segments[1] == "secretary" {
 		h.secretarySwitchPost(w, r)
+		return
+	}
+	// POST /settings/integrations/revoke and /on: switch an integration off or
+	// on again (GYST-201). Each needs the password on that request.
+	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "revoke" || segments[2] == "on") {
+		h.integrationsPost(w, r, segments[2] == "on")
+		return
+	}
+	// POST /settings/integrations/client and /client/remove: a grant's OAuth
+	// client pair (GYST-290). Each needs the password on that request.
+	if len(segments) >= 3 && len(segments) <= 4 && segments[1] == "integrations" && segments[2] == "client" &&
+		(len(segments) == 3 || segments[3] == "remove") {
+		h.integrationsClientPost(w, r, len(segments) == 4)
 		return
 	}
 	// POST /settings/sessions/revoke-all: sign out every device, this one
@@ -2515,7 +2543,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary")), IntegrationsNotice: integrationsNotice(r.URL.Query().Get("integrations"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.
@@ -2969,6 +2997,24 @@ func (h *Handler) render(w http.ResponseWriter, page string, data any) {
 // renderStatus renders a page with an explicit status, for a form re-shown
 // with its typed values and an error.
 func (h *Handler) renderStatus(w http.ResponseWriter, status int, page string, data any) {
+	tmpl, err := h.pageTemplate(page)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
+		serverError(w, err)
+	}
+}
+
+// pageTemplate parses the shared layout files and one page. renderStatus and
+// the lab page (lab_voice.go, which must hold its answer back until the render
+// has worked) both start here.
+func (h *Handler) pageTemplate(page string) (*template.Template, error) {
 	files := []string{
 		filepath.Join(h.TemplateDir, "layout.html"),
 		filepath.Join(h.TemplateDir, "rocket_route.html"),
@@ -2980,7 +3026,7 @@ func (h *Handler) renderStatus(w http.ResponseWriter, status int, page string, d
 		filepath.Join(h.TemplateDir, "health_components.html"),
 		filepath.Join(h.TemplateDir, page),
 	}
-	tmpl, err := template.New("layout.html").Funcs(template.FuncMap{
+	return template.New("layout.html").Funcs(template.FuncMap{
 		"primarySection": primarySection,
 		"phoneTab":       phoneTab,
 		"projectsArea":   projectsArea,
@@ -3075,17 +3121,6 @@ func (h *Handler) renderStatus(w http.ResponseWriter, status int, page string, d
 			return template.CSS(strconv.Itoa(value) + "%")
 		},
 	}).ParseFiles(files...)
-	if err != nil {
-		serverError(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if status != http.StatusOK {
-		w.WriteHeader(status)
-	}
-	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
-		serverError(w, err)
-	}
 }
 
 func taskFromRequest(r *http.Request) (models.Task, error) {

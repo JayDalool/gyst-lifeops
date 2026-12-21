@@ -1,0 +1,95 @@
+package services
+
+import "net/http"
+
+// The integrations that have a gate today and the requests each may make
+// (GYST-201 K2). A new outbound integration needs a line here, a profile with
+// at least one operation, and a golden request test.
+const (
+	IntegrationHevy   = "hevy"
+	IntegrationGitHub = "github"
+	IntegrationJira   = "jira"
+	IntegrationSlack  = "slack"
+	// The AI providers share the names of the spend meter's routes.
+	IntegrationAnthropic = "anthropic"
+	IntegrationOpenAI    = "openai"
+
+	// The OAuth grants of ADR 0017 (GYST-290). Each has its own gate, so
+	// revoking mail never ends the calendar, and a <grant>_client gate for its
+	// client secret (see CredentialKindOAuthClient).
+	IntegrationGoogleCalendar = "google_calendar"
+	IntegrationGoogleMail     = "google_mail"
+	IntegrationZohoMail       = "zoho_mail"
+)
+
+// OAuthGrants lists the grant gates in the order Settings lists them.
+var OAuthGrants = []string{IntegrationGoogleCalendar, IntegrationGoogleMail, IntegrationZohoMail}
+
+// ClientGate is the gate that holds a grant's client secret.
+func ClientGate(grant string) string { return grant + "_client" }
+
+// GrantOfClientGate is the inverse of ClientGate; ok is false for any other name.
+func GrantOfClientGate(name string) (string, bool) {
+	for _, g := range OAuthGrants {
+		if name == ClientGate(g) {
+			return g, true
+		}
+	}
+	return "", false
+}
+
+// ClientGates lists the three client gates.
+func ClientGates() []string {
+	out := make([]string, 0, len(OAuthGrants))
+	for _, g := range OAuthGrants {
+		out = append(out, ClientGate(g))
+	}
+	return out
+}
+
+// GatedIntegrations is the registry in the order Settings lists it: the older
+// integrations, the three OAuth grants, then their client gates (which the
+// Settings card does not list as rows of their own).
+var GatedIntegrations = append(append([]string{IntegrationHevy, IntegrationGitHub, IntegrationJira, IntegrationSlack, IntegrationAnthropic, IntegrationOpenAI},
+	OAuthGrants...), ClientGates()...)
+
+// HevyProfile is the three reads the sync makes today and nothing else. The
+// key travels in the api-key header, as the Hevy API wants.
+func HevyProfile() Profile {
+	h := HeaderPlace{Name: "api-key"}
+	q := []string{"page", "pageSize"}
+	return Profile{Integration: IntegrationHevy, Ops: []Operation{
+		{Method: http.MethodGet, Host: "api.hevyapp.com", Path: "/v1/workouts", Query: q, Header: h},
+		{Method: http.MethodGet, Host: "api.hevyapp.com", Path: "/v1/routines", Query: q, Header: h},
+		{Method: http.MethodGet, Host: "api.hevyapp.com", Path: "/v1/exercise_templates", Query: q, Header: h},
+	}}
+}
+
+// GoogleCalendarProfile holds the one read-only connection test of ADR 0017
+// section 5. calendar.events alone does not cover calendarList, which is why
+// the registry also asks for calendar.calendarlist.readonly. Reads and writes
+// are added by the tickets that need them, where they are reviewed.
+func GoogleCalendarProfile() Profile {
+	return Profile{Integration: IntegrationGoogleCalendar, Ops: []Operation{
+		{Method: http.MethodGet, Host: "www.googleapis.com", Path: "/calendar/v3/users/me/calendarList/primary",
+			Query: []string{"fields"}, Header: HeaderPlace{Name: "Authorization", Prefix: "Bearer "}},
+	}}
+}
+
+// GoogleMailProfile is the Gmail profile read used as the connection test.
+func GoogleMailProfile() Profile {
+	return Profile{Integration: IntegrationGoogleMail, Ops: []Operation{
+		{Method: http.MethodGet, Host: "gmail.googleapis.com", Path: "/gmail/v1/users/me/profile",
+			Query: []string{"fields"}, Header: HeaderPlace{Name: "Authorization", Prefix: "Bearer "}},
+	}}
+}
+
+// ZohoMailProfile is the Zoho accounts read used as the connection test. The
+// host is the Canadian data centre of ADR 0017 section 3; the region table
+// moves it when another region is configured.
+func ZohoMailProfile() Profile {
+	return Profile{Integration: IntegrationZohoMail, Ops: []Operation{
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts",
+			Header: HeaderPlace{Name: "Authorization", Prefix: "Zoho-oauthtoken "}},
+	}}
+}

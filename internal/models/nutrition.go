@@ -136,6 +136,8 @@ type DiaryItem struct {
 	AIEstFatG     *float64  `json:"ai_est_fat_g"`
 	CreatedVia    string    `json:"created_via"`
 	Link          *FoodLink `json:"-"`
+	// AIKept is the decision stored at confirmation (GYST-195); never serialised.
+	AIKept AIKept `json:"-"`
 }
 
 // AIAccuracyStat is the gap between the AI estimate and the saved value of one
@@ -170,6 +172,27 @@ type NewDiaryItem struct {
 	QuantityProvenance string
 }
 
+// AIKept is, per value, what the camera confirm decided (GYST-195): 1 the
+// value is still the AI's figure, 0 the owner typed another. nil is "not
+// decided" (every old row, linked row, skipped field or unknown script) and
+// means the old rule applies.
+type AIKept struct{ Kcal, ProteinG, CarbsG, FatG *int64 }
+
+// holds applies one stored decision. It returns (answer, decided).
+func keptHolds(kept *int64, provenance string, present bool) (bool, bool) {
+	switch {
+	case kept == nil:
+		return false, false
+	case *kept == 1:
+		return present, true
+	case *kept == 0 && provenance == "user":
+		return false, true
+	}
+	// 0 on an ai_estimate row, or any out-of-range value, never removes or
+	// creates a label: fall back to the rule.
+	return false, false
+}
+
 // EstimatedValues says which of an item's four AI-estimable values are still
 // the AI's (GYST-180).
 type EstimatedValues struct{ Kcal, ProteinG, CarbsG, FatG bool }
@@ -180,7 +203,8 @@ func (e EstimatedValues) Any() bool { return e.Kcal || e.ProteinG || e.CarbsG ||
 // EstimateHolds is the ONE rule for "this saved value is still the AI's
 // estimate": it equals the estimate scaled to the saved grams and rounded to
 // 0.1, in the order of services.CameraScale and food-camera-math.js (v*g/base,
-// then round). The day totals, the diary rows and the Coach all classify
+// then round). A decision stored at confirmation (AIKept) comes first, see
+// ItemEstimated; this rule decides every value without one. The day totals, the diary rows and the Coach all classify
 // through it, so a value never counts in one place and not in another.
 func EstimateHolds(saved, est *float64, grams, estGrams float64) bool {
 	if saved == nil || est == nil || !(grams > 0) || !(estGrams > 0) {
@@ -191,19 +215,31 @@ func EstimateHolds(saved, est *float64, grams, estGrams float64) bool {
 
 // ItemEstimated classifies one live item. Only items saved from a photo review
 // with the AI's numbers kept (provenance ai_estimate, or user after an edit)
-// can hold estimates; a database or label item never does.
-func ItemEstimated(provenance string, grams, estGrams *float64, saved, est Nutrients, link *FoodLink) EstimatedValues {
+// can hold estimates; a database or label item never does. A stored decision
+// (kept) wins over EstimateHolds because the stored grams are rounded to 0.1 and
+// a typed value can then equal the rescaled estimate by chance, which the owner
+// still typed (GYST-195). This is the one reader of the four ai_kept_* columns.
+func ItemEstimated(provenance string, grams, estGrams *float64, saved, est Nutrients, link *FoodLink, kept AIKept) EstimatedValues {
 	if link != nil { // a linked row is decided by its food alone (GYST-236 B5)
 		return FoodEstimated(link.Provenance, link.Mask, saved)
 	}
 	if (provenance != NutritionProvenanceAIEstimate && provenance != "user") || grams == nil || estGrams == nil {
 		return EstimatedValues{}
 	}
+	if !(*grams > 0) || !(*estGrams > 0) {
+		return EstimatedValues{}
+	}
+	one := func(k *int64, sv, ev *float64) bool {
+		if v, decided := keptHolds(k, provenance, sv != nil); decided {
+			return v
+		}
+		return EstimateHolds(sv, ev, *grams, *estGrams)
+	}
 	return EstimatedValues{
-		Kcal:     EstimateHolds(saved.Kcal, est.Kcal, *grams, *estGrams),
-		ProteinG: EstimateHolds(saved.ProteinG, est.ProteinG, *grams, *estGrams),
-		CarbsG:   EstimateHolds(saved.CarbsG, est.CarbsG, *grams, *estGrams),
-		FatG:     EstimateHolds(saved.FatG, est.FatG, *grams, *estGrams),
+		Kcal:     one(kept.Kcal, saved.Kcal, est.Kcal),
+		ProteinG: one(kept.ProteinG, saved.ProteinG, est.ProteinG),
+		CarbsG:   one(kept.CarbsG, saved.CarbsG, est.CarbsG),
+		FatG:     one(kept.FatG, saved.FatG, est.FatG),
 	}
 }
 
@@ -211,7 +247,7 @@ func ItemEstimated(provenance string, grams, estGrams *float64, saved, est Nutri
 func (it DiaryItem) Estimated() EstimatedValues {
 	return ItemEstimated(it.NutritionProvenance, it.Grams, it.AIEstGrams,
 		Nutrients{Kcal: it.Kcal, ProteinG: it.ProteinG, CarbsG: it.CarbsG, FatG: it.FatG},
-		Nutrients{Kcal: it.AIEstKcal, ProteinG: it.AIEstProteinG, CarbsG: it.AIEstCarbsG, FatG: it.AIEstFatG}, it.Link)
+		Nutrients{Kcal: it.AIEstKcal, ProteinG: it.AIEstProteinG, CarbsG: it.AIEstCarbsG, FatG: it.AIEstFatG}, it.Link, it.AIKept)
 }
 
 // SavedFoodPrefix starts the provider_id of a food saved from a photo review.

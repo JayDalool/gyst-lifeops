@@ -63,8 +63,11 @@ when it is removed.
   AES-256-GCM ciphertext with a random 12-byte nonce (new on every save). The
   32-byte data key is a random file, `ai_settings.key`, in the same folder as
   the database (`data/` in Docker), created with mode 0600 on the first save.
-  It is never logged. A key file that is missing, not 32 bytes, or readable by
-  group or other is treated as "no key", and a save fails with a fixed message.
+  It is never logged. A key file that is missing, not 32 bytes, not a regular
+  file (a symlink is refused), readable by group or other, or owned by a
+  different user than the server process is treated as "no key", and a save
+  fails with a fixed message. In Docker the server runs as root (the Dockerfile
+  has no USER line and compose sets no user), so the file must be owned by root.
 - **Tampering.** A ciphertext that fails authentication (or a missing key file)
   counts as not configured: the Coach stays off and Settings says the saved
   key can't be read and to enter it again.
@@ -73,7 +76,9 @@ when it is removed.
 - **Backups and restore.** `lifeops backup` (VACUUM INTO) copies the database
   only, so a backup holds the ciphertext and never the data key. After a
   restore, either put the original `ai_settings.key` back beside the database
-  (keep it somewhere private, with the same care as the database) or enter the
+  as a regular file (not a link), mode 0600, owned by root (the container's
+  user: `chown root` and `chmod 600`; keep a copy somewhere private, with the
+  same care as the database) or enter the
   API key again in Settings. Without the key file the saved key is unreadable,
   and the next save creates a new key file. Do not copy `ai_settings.key` into
   `data/backups/` or any shared place.
@@ -154,8 +159,15 @@ screen shows the result; saving a reviewed meal is described in
   sentence; it is matched on status, error type and message prefix together.
 - Browser checks: `go build -tags browsercheck` adds `GYST_BROWSERCHECK_ANTHROPIC_URL`
   (only `http://127.0.0.1:<port>/`, otherwise the program refuses to start) and
-  `cmd/fakeanthropic`, a loopback fake (`-mode=ok|credit|spend`). The Dockerfile,
-  Makefile, compose file and CI never use the tag.
+  `cmd/fakeanthropic`, a loopback fake (`-mode=ok|credit|spend`) that echoes the
+  requested model (up to 64 bytes, else `fake`). Since GYST-305 the tagged build
+  also gives the spend meter exactly two routes for that URL (`/v1/messages` and
+  `?beta=true`, `http://127.0.0.1:<port>` only, port 1-65535, else start-up stops)
+  and no real provider route; every other meter check still runs. The plain
+  build keeps the three real routes. The Dockerfile, Makefile, compose file and
+  CI never use the tag, so the tagged tests (`go test -tags browsercheck
+  ./internal/spendmeter/ ./internal/healthcoach/ ./cmd/fakeanthropic/`) are run
+  by hand on each head.
 - The model identifies and, since GYST-180, estimates calories, protein, carbs
   and fat for the grams it gives (`est_kcal`, `est_protein_g`, `est_carbs_g`,
   `est_fat_g`, each a number or null, same pattern as `est_grams`). Only the
@@ -171,7 +183,9 @@ screen shows the result; saving a reviewed meal is described in
   AI's macros are discarded; an unmatched food shows the estimate prefilled,
   labelled "AI estimate" and editable, and it is held server-side per review.
   Saving it unedited stores `ai_est_*` and nutrition provenance `ai_estimate`;
-  any edit makes the item `user` and leaves `ai_est_*` as the AI gave them. The
+  any edit makes the item `user` and leaves `ai_est_*` as the AI gave them. A
+  per-value decision stored at confirmation (`ai_kept_*`, GYST-195) comes first;
+  rows without one use the rule. The
   disclosure is per value (`models.EstimateHolds`, one rule for the day total,
   the diary rows and the review): a value that still equals the estimate scaled
   to the saved grams (rounded to 0.1 like the script) is still an estimate. An

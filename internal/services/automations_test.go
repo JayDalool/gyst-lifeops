@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/repository"
 )
 
@@ -250,14 +249,8 @@ func TestAutomationSubSecondOrderKeepsRunning(t *testing.T) {
 // GYST-131 (Codex P2): the insert has committed, so a failing prune must not
 // turn the response into an error (n8n would retry a stored event).
 func TestAutomationFailingPruneStillReportsApplied(t *testing.T) {
-	database, err := db.Open(filepath.Join(t.TempDir(), "lifeops.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := database.Exec(`CREATE TRIGGER fail_prune BEFORE DELETE ON automation_events
 		BEGIN SELECT RAISE(ABORT, 'prune blocked'); END`); err != nil {
 		t.Fatal(err)

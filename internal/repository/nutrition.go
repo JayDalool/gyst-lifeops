@@ -76,7 +76,7 @@ func addEstimated(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, out map[string]models.NutritionDayTotals, from, to string) error {
 	rows, err := q.Query(`SELECT m.local_date, i.nutrition_provenance, i.grams, i.ai_est_grams,
- i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g, f.data_provenance, f.dataset_version
+ i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g, i.ai_kept_kcal, i.ai_kept_protein_g, i.ai_kept_carbs_g, i.ai_kept_fat_g, f.data_provenance, f.dataset_version
  FROM nutrition_meal_items i JOIN nutrition_meals m ON m.id = i.meal_id LEFT JOIN nutrition_foods f ON f.id = i.food_id AND f.version = i.food_version
  WHERE i.archived_at IS NULL AND m.archived_at IS NULL AND m.local_date >= ? AND m.local_date <= ?
  AND (f.data_provenance = 'ai_estimate' OR (i.food_id IS NULL AND i.nutrition_provenance IN ('ai_estimate', 'user') AND i.grams > 0 AND i.ai_est_grams > 0))`, from, to)
@@ -88,12 +88,13 @@ func addEstimated(q interface {
 		var date, prov string
 		var grams, base *float64
 		var saved, est models.Nutrients
+		var kept models.AIKept
 		var fprov, fmask sql.NullString
 		if err := rows.Scan(&date, &prov, &grams, &base, &saved.Kcal, &saved.ProteinG, &saved.CarbsG, &saved.FatG,
-			&est.Kcal, &est.ProteinG, &est.CarbsG, &est.FatG, &fprov, &fmask); err != nil {
+			&est.Kcal, &est.ProteinG, &est.CarbsG, &est.FatG, &kept.Kcal, &kept.ProteinG, &kept.CarbsG, &kept.FatG, &fprov, &fmask); err != nil {
 			return err
 		}
-		e := models.ItemEstimated(prov, grams, base, saved, est, foodLink(fprov, fmask))
+		e := models.ItemEstimated(prov, grams, base, saved, est, foodLink(fprov, fmask), kept)
 		if !e.Any() {
 			continue
 		}
@@ -386,6 +387,9 @@ type DiaryItemInsert struct {
 	// AIEst holds the AI's own nutrients at its estimated grams (GYST-179),
 	// written once here and never by a later edit. nil when it gave none.
 	AIEst *models.Nutrients
+	// AIKept is the per-value decision made at confirmation (GYST-195); the
+	// zero value writes four NULLs.
+	AIKept models.AIKept
 }
 
 // DiaryMealInsert is the meal row for CreateMealWithItems.
@@ -419,10 +423,10 @@ func (r *Repository) CreateMealWithItems(ctx context.Context, m DiaryMealInsert,
 			}
 			if _, e := conn.ExecContext(ctx, `INSERT INTO nutrition_meal_items (meal_id, food_id, food_version, name, unit, amount, grams,
  quantity_provenance, nutrition_provenance, kcal, protein_g, carbs_g, fat_g, fiber_g, ai_est_grams,
- ai_est_kcal, ai_est_protein_g, ai_est_carbs_g, ai_est_fat_g, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+ ai_est_kcal, ai_est_protein_g, ai_est_carbs_g, ai_est_fat_g, ai_kept_kcal, ai_kept_protein_g, ai_kept_carbs_g, ai_kept_fat_g, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				mealID, it.FoodID, it.FoodVersion, it.Name, it.Unit, it.Amount, it.Grams, it.QuantityProvenance, it.NutritionProv,
 				it.Nutrients.Kcal, it.Nutrients.ProteinG, it.Nutrients.CarbsG, it.Nutrients.FatG, it.Nutrients.FiberG, it.AIEstGrams,
-				est.Kcal, est.ProteinG, est.CarbsG, est.FatG, m.CreatedAt); e != nil {
+				est.Kcal, est.ProteinG, est.CarbsG, est.FatG, it.AIKept.Kcal, it.AIKept.ProteinG, it.AIKept.CarbsG, it.AIKept.FatG, m.CreatedAt); e != nil {
 				return e
 			}
 		}
@@ -496,14 +500,14 @@ func collectItemIDs(ctx context.Context, conn *sql.Conn, mealID int64, out *[]in
 }
 
 const diaryItemSelect = `SELECT i.id, i.meal_id, m.meal_slot, m.local_date, i.food_id, i.food_version, i.name, i.unit, i.amount, i.grams,
- i.quantity_provenance, i.nutrition_provenance, i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.fiber_g, i.created_at, i.archived_at, m.archived_at, i.ai_est_grams, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g, m.created_via, f.data_provenance, f.dataset_version
+ i.quantity_provenance, i.nutrition_provenance, i.kcal, i.protein_g, i.carbs_g, i.fat_g, i.fiber_g, i.created_at, i.archived_at, m.archived_at, i.ai_est_grams, i.ai_est_kcal, i.ai_est_protein_g, i.ai_est_carbs_g, i.ai_est_fat_g, i.ai_kept_kcal, i.ai_kept_protein_g, i.ai_kept_carbs_g, i.ai_kept_fat_g, m.created_via, f.data_provenance, f.dataset_version
  FROM nutrition_meal_items i JOIN nutrition_meals m ON m.id = i.meal_id LEFT JOIN nutrition_foods f ON f.id = i.food_id AND f.version = i.food_version`
 
 func scanDiaryItem(row scanner) (models.DiaryItem, error) {
 	var it models.DiaryItem
 	var archived, mealArchived, fprov, fmask sql.NullString
 	err := row.Scan(&it.ID, &it.MealID, &it.MealSlot, &it.LocalDate, &it.FoodID, &it.FoodVersion, &it.Name, &it.Unit, &it.Amount, &it.Grams,
-		&it.QuantityProvenance, &it.NutritionProvenance, &it.Kcal, &it.ProteinG, &it.CarbsG, &it.FatG, &it.FiberG, &it.CreatedAt, &archived, &mealArchived, &it.AIEstGrams, &it.AIEstKcal, &it.AIEstProteinG, &it.AIEstCarbsG, &it.AIEstFatG, &it.CreatedVia, &fprov, &fmask)
+		&it.QuantityProvenance, &it.NutritionProvenance, &it.Kcal, &it.ProteinG, &it.CarbsG, &it.FatG, &it.FiberG, &it.CreatedAt, &archived, &mealArchived, &it.AIEstGrams, &it.AIEstKcal, &it.AIEstProteinG, &it.AIEstCarbsG, &it.AIEstFatG, &it.AIKept.Kcal, &it.AIKept.ProteinG, &it.AIKept.CarbsG, &it.AIKept.FatG, &it.CreatedVia, &fprov, &fmask)
 	it.Link = foodLink(fprov, fmask)
 	it.ArchivedAt = archived.String
 	if it.ArchivedAt == "" {

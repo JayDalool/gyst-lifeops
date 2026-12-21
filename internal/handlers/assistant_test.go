@@ -545,8 +545,9 @@ func TestAssistantLeftOutLine(t *testing.T) {
 
 func TestAssistantClearAndNav(t *testing.T) {
 	f := newSecFixture(t, secText("An answer."))
-	if len(secretaryPages(f.h)) != 0 {
-		t.Fatal("the Secretary is in the navigation while off")
+	// GYST-298: listed while off too, so Jay can find the page that tells him how to turn it on.
+	if len(secretaryPages(f.h)) != 1 {
+		t.Fatal("the Secretary is not in the navigation while off")
 	}
 	f.on()
 	if len(secretaryPages(f.h)) != 1 {
@@ -582,3 +583,34 @@ var (
 )
 
 type modelsTask = models.Task
+
+// GYST-298: the main menu always has a Secretary link (sidebar), on a
+// signed-in page whatever the switch says, so Jay can find the page and turn it on.
+func TestSecretaryMenuLinkOnEverySignedInPage(t *testing.T) {
+	f := newSecFixture(t, secText("x"))
+	for _, state := range []string{"off", "on"} {
+		if state == "on" {
+			f.on()
+		}
+		for _, path := range []string{"/today", "/settings", "/assistant"} {
+			rec := f.do(http.MethodGet, path, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s %s = %d", state, path, rec.Code)
+			}
+			body := rec.Body.String()
+			if n := strings.Count(body, `<a href="/assistant"`); n != 1 {
+				t.Fatalf("%s %s: %d Secretary menu links, want 1 (sidebar)", state, path, n)
+			}
+		}
+	}
+}
+
+// GYST-298: off says so and links to Settings > Secretary; on shows the normal page.
+func TestAssistantOffStateLinksToSettings(t *testing.T) {
+	f := newSecFixture(t, secText("x"))
+	wantAll(t, f.page(), "The Secretary is off", `href="/settings#secretary"`)
+	f.on()
+	on := f.page()
+	wantNone(t, on, "The Secretary is off", "sec-state-off")
+	wantAll(t, on, "Conversation")
+}
