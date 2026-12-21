@@ -8,23 +8,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"lifeops-tracker/internal/db"
 )
 
 // GYST-279 c1: two Confirms on one approval at the same moment. The claim is
 // the single-use lock (GYST-269), so exactly one may win; the loser must get
 // ErrApprovalNotClaimed so its caller never applies or queues a second send.
 func TestClaimApprovalTx_DoubleClaimOnlyOneWins(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "claim.db")
-	database, err := db.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The shared template, not db.Migrate: only testdb_test.go migrates.
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "claim.db"))
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, filepath.Join("..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
 	r := New(database)
 	ctx := context.Background()
 
