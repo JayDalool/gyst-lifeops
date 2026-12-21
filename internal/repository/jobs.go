@@ -553,6 +553,36 @@ func (r *Repository) FailJobTry(ctx context.Context, id int64, token, code strin
 	return state, err
 }
 
+// ReleaseJob gives a claimed job back to ready, due at next, without counting
+// a failure and without touching its planned effects. GYST-286: a gate read
+// that failed is not a revoke, so it must not cost the job a failure either.
+// A send in doubt is not released (ErrEffectOpen): recovery owns it.
+func (r *Repository) ReleaseJob(ctx context.Context, id int64, token string, next time.Time) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		var inDoubt int
+		err := conn.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM job_effects WHERE job_id = jobs.id AND state IN ('sending', 'unknown'))
+ FROM jobs WHERE id = ? AND state = 'running' AND claim_token = ?`, id, token).Scan(&inDoubt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrJobLost
+		}
+		if err != nil {
+			return err
+		}
+		if inDoubt > 0 {
+			return ErrEffectOpen
+		}
+		res, err := conn.ExecContext(ctx, `UPDATE jobs SET state = 'ready', next_at = ?, claim_token = NULL, lease_until = NULL WHERE id = ? AND claim_token = ?`,
+			clock.FormatInstant(next), id, token)
+		if err != nil {
+			return err
+		}
+		if c, _ := res.RowsAffected(); c != 1 {
+			return ErrJobLost
+		}
+		return nil
+	})
+}
+
 // UnknownEffects lists the effects in doubt, oldest first, with the count of
 // checks made (a provider query may answer them, c4).
 func (r *Repository) UnknownEffects(ctx context.Context) ([]Effect, error) {

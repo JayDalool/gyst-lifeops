@@ -394,10 +394,11 @@ func (e *JobEngine) Process(ctx context.Context, j *repository.Job) {
 		}
 	}()
 	// Gate check 2 of 4: a claim that slipped in before the revoke is ended
-	// before any work. The kind is not run; the job and its planned effects are
-	// held by the second transaction, which this also runs.
+	// before any work. The kind is not run. A confirmed revoke ends the closed
+	// integrations' jobs; a gate read that fails hands the job back to ready,
+	// one tick later, and counts no failure.
 	if !e.integrationOpen(ctx, kind) {
-		e.endClosedIntegrations(ctx)
+		e.closedOrUnreadable(ctx, j, kind)
 		return
 	}
 	e.point("job_started")
@@ -433,6 +434,19 @@ func (e *JobEngine) failTry(ctx context.Context, j *repository.Job, code string)
 		// ErrEffectOpen or ErrJobLost: the job ends through recovery or finish.
 		_ = err
 	}
+}
+
+// closedOrUnreadable handles a gate that says closed to a job already claimed.
+// A real revoke ends the jobs of the integration. Anything else (a failed gate
+// read) gives this job back to ready after one tick and counts no failure, so
+// it is not left 'running' until its lease runs out (GYST-286). The claim's own
+// +1 on attempts stays (accepted, no migration).
+func (e *JobEngine) closedOrUnreadable(ctx context.Context, j *repository.Job, kind JobKind) {
+	if e.integrationRevoked(ctx, kind) {
+		e.endClosedIntegrations(ctx)
+		return
+	}
+	_ = e.repo.ReleaseJob(ctx, j.ID, j.ClaimToken, e.now().Add(Tick))
 }
 
 // renewLoop keeps the lease until the work stops or the maximum run time ends
@@ -483,7 +497,7 @@ func (e *JobEngine) runEffects(ctx, runCtx context.Context, j *repository.Job, k
 		if !e.integrationOpen(ctx, kind) {
 			// Switched off between effects: nothing more is committed as 'sending'.
 			// The planned rest is held by the second transaction of the revoke.
-			e.endClosedIntegrations(ctx)
+			e.closedOrUnreadable(ctx, j, kind)
 			return
 		}
 		eff, err := e.repo.BeginSend(ctx, j.ID, j.ClaimToken, e.now())
