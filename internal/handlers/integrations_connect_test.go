@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -202,7 +203,11 @@ func TestConnectFlowCallbackGuardsAndTheCardShowsOnlyLabels(t *testing.T) {
 		t.Error("display_label is not NULL")
 	}
 	// A second connect of the same identity on another label is the duplicate
-	// refusal, with a fixed code in the redirect.
+	// refusal, with a fixed code in the redirect. The live registry has only
+	// "main" in C1a, so this part runs on a registry that also lists "second".
+	p := f.h.OAuth.Providers["google_mail"]
+	p.Labels = []string{"main", "second"}
+	f.h.OAuth.Providers["google_mail"] = p
 	f.freshLimiter()
 	rec = f.integPost("/settings/integrations/connect", connectForm("google_mail", "second"), oauthPrivateHost)
 	to2, _ := url.Parse(rec.Header().Get("Location"))
@@ -265,5 +270,88 @@ func TestConnectionTestIsOnePerGrantPer10SecondsAndPrivateOnly(t *testing.T) {
 	}
 	if r := f.integPost("/settings/integrations/test", url.Values{"integration": {"google_mail"}, "label": {"third"}}, oauthPrivateHost); r.Code != http.StatusBadRequest && r.Code != http.StatusTooManyRequests {
 		t.Errorf("unknown label test = %d", r.Code)
+	}
+}
+
+// C1a's live registry lists only "main" for the Google grants and "company" for
+// Zoho. Nothing in the route special-cases "second": Start refuses it before any
+// state record, and nothing is written.
+func TestConnectRefusesTheLabelSecondWithTheLiveRegistry(t *testing.T) {
+	f := connectFixture(t)
+	f.saveClient("google_mail")
+	snap := func() string {
+		var b strings.Builder
+		for _, q := range []string{
+			`SELECT integration||account_ref||COALESCE(account_label,'') FROM integration_connections ORDER BY 1`,
+			`SELECT uid||integration||account_ref||generation||key_id||state FROM integration_credentials ORDER BY 1`,
+			`SELECT uid||state FROM integration_client_secrets ORDER BY 1`,
+		} {
+			rows, err := f.env.DB.Query(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var s string
+				rows.Scan(&s)
+				b.WriteString(s + "\n")
+			}
+			rows.Close()
+		}
+		keys, _ := f.env.Svc.Gate.Store.KeyFilesOf("google_mail")
+		fmt.Fprint(&b, keys)
+		return b.String()
+	}
+	before := snap()
+	f.freshLimiter()
+	rec := f.integPost("/settings/integrations/connect", connectForm("google_mail", "second"), oauthPrivateHost)
+	if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
+		t.Fatalf("label second = %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if snap() != before {
+		t.Error("a refused label changed an account row, a credential row or a credential file")
+	}
+	_, err := f.h.OAuth.Start(t.Context(), services.StartInput{Grant: "google_mail", Label: "second", SessionHash: "s"})
+	var oe *services.OAuthError
+	if !errors.As(err, &oe) || oe.Code != services.CodeBadAccount {
+		t.Errorf("Start = %v, want unknown_account", err)
+	}
+	if oe.Code != "unknown_account" {
+		t.Errorf("code %q", oe.Code)
+	}
+	if f.h.OAuth.States.Len() != 0 {
+		t.Error("a refused label made a state record")
+	}
+}
+
+// A callback without a session goes to plain /login: no next, none of the
+// provider's query (the code and the state must not ride into a login URL).
+func TestCallbackWithoutASessionRedirectsToPlainLogin(t *testing.T) {
+	f := connectFixture(t)
+	for _, path := range []string{"/integrations/google/callback", "/integrations/zoho/callback"} {
+		req := httptest.NewRequest(http.MethodGet, path+"?state=state-xyz-123&code=code-abc-456", nil)
+		req.Host = oauthPrivateHost
+		rec := httptest.NewRecorder()
+		f.h.Authenticated().ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+			t.Fatalf("%s = %d to %q", path, rec.Code, rec.Header().Get("Location"))
+		}
+		all := rec.Body.String() + fmt.Sprint(rec.Header())
+		if strings.Contains(all, "state-xyz-123") || strings.Contains(all, "code-abc-456") {
+			t.Errorf("%s: the code or the state is in the answer", path)
+		}
+	}
+	// A normal page keeps its next.
+	req := httptest.NewRequest(http.MethodGet, "/settings?x=1", nil)
+	rec := httptest.NewRecorder()
+	f.h.Authenticated().ServeHTTP(rec, req)
+	if rec.Header().Get("Location") != "/login?next=%2Fsettings%3Fx%3D1" {
+		t.Errorf("settings = %q", rec.Header().Get("Location"))
+	}
+	// Only the exact callback paths: a lookalike keeps its next.
+	req = httptest.NewRequest(http.MethodGet, "/integrations/google/callback/x?code=c", nil)
+	rec = httptest.NewRecorder()
+	f.h.Authenticated().ServeHTTP(rec, req)
+	if !strings.HasPrefix(rec.Header().Get("Location"), "/login?next=") {
+		t.Errorf("lookalike = %q", rec.Header().Get("Location"))
 	}
 }

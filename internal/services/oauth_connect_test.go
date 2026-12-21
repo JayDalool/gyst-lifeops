@@ -423,7 +423,7 @@ func TestMatchFileIsMadeOnceSurvivesRevokeAndDisconnectAndIsChecked(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.Next, restarted.Logger, restarted.States = env.oc.Next, env.oc.Logger, env.oc.States
+	restarted.Next, restarted.Logger, restarted.States, restarted.Providers = env.oc.Next, env.oc.Logger, env.oc.States, env.oc.Providers
 	env.oc = restarted // a new process: no memory of the old connector
 	if err := env.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); err != nil {
 		t.Fatal(err)

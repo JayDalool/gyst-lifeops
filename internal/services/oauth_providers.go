@@ -91,7 +91,8 @@ func NewOAuthRegistry(zohoRegion string) (map[string]OAuthProvider, error) {
 		return OAuthProvider{
 			Grant: grant, Family: providerGoogle, CallbackPath: "/integrations/google/callback",
 			ScopeProfile: scopeProfile, Scopes: scopes, ScopeParam: scopes,
-			Labels:  []string{LabelMain, LabelSecond},
+			// C1a lists "main" only; GYST-291 C1b adds LabelSecond with the picker.
+			Labels:  []string{LabelMain},
 			AuthURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: "https://oauth2.googleapis.com/token",
 			PKCE: true, Profile: p,
 		}

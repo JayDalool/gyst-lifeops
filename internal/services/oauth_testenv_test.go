@@ -172,6 +172,15 @@ func newOAuthEnv(t *testing.T) *oauthEnv {
 		t.Fatal(err)
 	}
 	oc.Next = env.idp
+	// The duplicate and lock tests need a second Google label. The live registry
+	// lists only "main" in C1a, so this test registry widens it (the callback
+	// path under test is the real one).
+	for g, p := range oc.Providers {
+		if p.Family == providerGoogle {
+			p.Labels = []string{LabelMain, LabelSecond}
+			oc.Providers[g] = p
+		}
+	}
 	oc.Logger = slog.New(slog.NewTextHandler(env.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	oc.States = NewOAuthStates(func() time.Time { return env.now })
 	env.oc = oc
