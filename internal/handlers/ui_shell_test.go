@@ -73,6 +73,7 @@ func TestUIShellFiveLinksAndNestedSelection(t *testing.T) {
 		}
 	}
 }
+
 // GYST-298: below 1024 px Galaxy's own bar is a five-column grid (ui-shell.css), so a sixth link
 // would wrap More onto a second row over the canvas. Galaxy is protected (17A): five links, no Secretary.
 func TestGalaxyBarStaysAtFiveLinks(t *testing.T) {
@@ -83,6 +84,11 @@ func TestGalaxyBarStaysAtFiveLinks(t *testing.T) {
 		t.Fatalf("/galaxy: %d", rec.Code)
 	}
 	nav := primaryMarkup(t, rec.Body.String())
+	// The Projects areas group is not one of the bar's five links.
+	if i := strings.Index(nav, `<div class="gyst-projects-sub"`); i >= 0 {
+		end := strings.Index(nav[i:], "</div>")
+		nav = nav[:i] + nav[i+end+len("</div>"):]
+	}
 	if n := strings.Count(nav, "<a "); n != 5 {
 		t.Fatalf("Galaxy's bar must keep five links, got %d: %s", n, nav)
 	}
