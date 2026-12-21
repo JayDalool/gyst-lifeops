@@ -214,9 +214,13 @@ built. The chosen calendars will be synced into a second SQLite file,
 `data/sync.db`, which is not backed up. GYST writes event changes to the
 provider first and then re-syncs, so the provider stays the source of truth.
 The Secretary reads the synced copy and never holds a provider token. OAuth
-client IDs and secrets come from the environment file; each account's refresh
-token is encrypted in the main database, never kept in an environment
-variable. Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
+client secrets are entered on the Integrations card in Settings and stored as
+sealed `oauth_client` rows under the credential store's rules (see "Credential
+store (GYST-201 K1)"), client IDs in plain form with the connection (only the
+preview instance may read them from a Jay-only `0600` file); each account's
+refresh token is an `integration_credentials` row, never kept in an
+environment variable ([ADR 0017](adr/0017-integrations-foundation.md), pending;
+09 §D.1 exception). Decisions: [19A](audit/vnext/19A_CONNECTED_DATA_DECISIONS.md);
 design: [ADR 0002](adr/0002-secretary-reads-synced-store.md).
 
 ## Personal agents
@@ -783,7 +787,15 @@ Tokens GYST stores for integrations (OAuth refresh tokens, later the AI
 key) live in `integration_credentials`, with one
 `integration_gates` row per integration (state `on` or `revoked`, an epoch that
 only goes up by one). Rows are never deleted. Server tokens that stay in the
-environment (Hevy, GitHub, Jira, Slack, push, OAuth client secrets) have no kind and can't be rows.
+environment (Hevy, GitHub, Jira, Slack, push) have no kind and can't be rows.
+
+OAuth client secrets (rule from [ADR 0017](adr/0017-integrations-foundation.md),
+pending, and the 09 §D.1 exception; replaces "client secrets stay in the
+environment"): kind `oauth_client`, sealed with `sealbox` under the same key-file,
+associated-data and gate rules, on their own `<grant>_client` gate so a grant
+revoke leaves them. The merged kind CHECK allows only `oauth_refresh` and
+`ai_key`, so GYST-277 adds them in an additive sibling table; until then none is
+stored. Only the preview may read a client pair from a Jay-only `0600` file.
 
 - **One key file per credential:** `data/credentials/<integration>.<key_id>.key`,
   32 random bytes, 0600, `O_EXCL`, the file and then the folder fsynced before

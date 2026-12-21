@@ -52,10 +52,18 @@ principle (see [Exception](#exception-to-09-b10)).
    The few live provider calls ("Sync now", a bounded refresh of a stale copy,
    an attachment download, the rest of a long email) are made by the sync
    service, never by the model.
-4. **Secrets.** OAuth client IDs and secrets come from the environment file.
-   Refresh tokens (and IMAP app passwords) are encrypted in the main database
-   with the existing AI-key pattern. Access tokens stay in memory. No refresh
-   token is ever kept in an environment variable or the repository.
+4. **Secrets.** OAuth client secrets are entered on the Integrations card in
+   Settings and stored as sealed `oauth_client` rows under GYST-201's
+   credential store rules (`internal/sealbox`, one key file each in
+   `data/credentials/`); client IDs are stored in plain form with the
+   connection; only the preview instance may read them from a Jay-only `0600`
+   file (amended 2026-12-19 by Jay's decision, see
+   [ADR 0017](0017-integrations-foundation.md), pending, and the 09 §D.1
+   exception; this point first said they come from the environment file).
+   Refresh tokens are `integration_credentials` rows of kind `oauth_refresh`,
+   sealed the same way. (An IMAP app password has no kind in the merged store;
+   ADR 0017 connects Zoho with OAuth instead.) Access tokens stay in memory. No
+   refresh token is ever kept in an environment variable or the repository.
 5. **The provider stays the source of truth.** GYST writes a change to the
    provider first, stores the provider's reply, then re-syncs that calendar or
    folder. Edits, moves and deletions made at the provider reach GYST through
