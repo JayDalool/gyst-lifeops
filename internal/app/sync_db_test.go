@@ -224,7 +224,10 @@ func TestCalendarSyncJobNamesItsIntegration(t *testing.T) {
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	// Due an hour ahead, so the running job runner never claims the job before
+	// the revoke: an open job is the state this test needs, and a job the runner
+	// had already finished ('done') is rightly not held.
+	now := time.Now().Add(time.Hour)
 	for i := 0; i < 3; i++ {
 		if err := services.EnqueueCalendarSync(ctx, a.service.Repo, now); err != nil {
 			t.Fatal(err)
