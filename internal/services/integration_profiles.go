@@ -89,12 +89,17 @@ func GoogleMailProfile() Profile {
 	}}
 }
 
-// ZohoMailProfile is the Zoho accounts read used as the connection test. The
-// host is the Canadian data centre of ADR 0017 section 3; the region table
-// moves it when another region is configured.
+// ZohoMailProfile is the Zoho accounts read used as the connection test, plus the
+// two reads of GYST-308: the folder list and the message list. Reads only: no
+// send, move, delete or mark-read, and not the content endpoint. The host is the
+// Canadian data centre of ADR 0017 section 3; the region table moves it when
+// another region is configured.
 func ZohoMailProfile() Profile {
+	h := HeaderPlace{Name: "Authorization", Prefix: "Zoho-oauthtoken "}
 	return Profile{Integration: IntegrationZohoMail, Ops: []Operation{
-		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts",
-			Header: HeaderPlace{Name: "Authorization", Prefix: "Zoho-oauthtoken "}},
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts", Header: h},
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts/{accountId}/folders", Header: h},
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts/{accountId}/messages/view",
+			Query: []string{"folderId", "start", "limit", "status"}, Header: h},
 	}}
 }

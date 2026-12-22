@@ -46,6 +46,9 @@ var httpAllowed = map[string]bool{
 	// GYST-270: the primary-calendar events reader, on the scoped client it is given (GET only;
 	// the profile allows one path and seven query keys, and the reader holds no credential).
 	"internal/providers/google/calendar.go": true,
+	// GYST-308: the Zoho mail reader, on the scoped client it is given (GET only; the profile allows
+	// three paths and four query keys, and the reader holds no credential and sends nothing).
+	"internal/providers/zoho/mail.go": true,
 	// GYST-200 J4: the job engine's web push adapter (an http.Client with no redirects and a 10 s
 	// timeout, an httptrace). Not wired into the app yet (R1 A). Protected control changed.
 	"internal/services/jobs_push.go": true,
