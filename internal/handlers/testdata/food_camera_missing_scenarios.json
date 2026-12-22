@@ -1,0 +1,15 @@
+[
+ {
+  "id": "no_estimate",
+  "note": "GYST-304: an unmatched food with grams and no AI estimate",
+  "eg": 200,
+  "ops": []
+ },
+ {
+  "id": "refused_twice",
+  "note": "GYST-304: the server refuses a repeated food; the review stays with the typed grams",
+  "eg": 200,
+  "ops": [["gc", "250"]],
+  "confirmError": "Check the review: Test food is listed twice. Change the grams of one, or remove one. Nothing was saved."
+ }
+]
