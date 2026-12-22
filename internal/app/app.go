@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -230,7 +231,17 @@ func New(cfg Config) (*App, error) {
 	webHandler.OAuth = oauth
 	// GYST-270: the Secretary's calendar copy lives in data/sync.db (ADR 0002). A
 	// file that will not open never stops the start: the calendar stays off.
-	syncDB, calendar := openCalendar(cfg, oauth, logger)
+	syncDB, calendar, mail := openSync(cfg, oauth, logger)
+	if mail != nil {
+		jobs.mail = mail
+		webHandler.Mail = mail
+		// The same start sweep as the calendar's: a revoked grant's count or an
+		// account that is gone is removed before any request.
+		if err := mail.Sweep(context.Background()); err != nil {
+			logger.Warn("zoho mail sweep failed", "code", "sweep")
+		}
+		spawn("zoho_mail", mail.RunTick)
+	}
 	if calendar != nil {
 		jobs.calendar = calendar
 		webHandler.Calendar = calendar
@@ -317,11 +328,12 @@ func New(cfg Config) (*App, error) {
 	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, unlock: unlock, jobs: jobs, syncDB: syncDB}, nil
 }
 
-// openCalendar opens data/sync.db and builds the calendar sync on it, with the
-// hook that purges an account's rows when it disconnects or reconnects. It
-// returns a nil syncer (calendar off) when the file cannot be opened even after
-// the move-aside of a broken one; the one log line holds no path or error text.
-func openCalendar(cfg Config, oauth *services.OAuthConnector, logger *slog.Logger) (*sql.DB, *services.CalendarSyncer) {
+// openSync opens data/sync.db once and builds the calendar sync (GYST-270) and
+// the Zoho mail sync (GYST-308) on it, with the one account hook that fans out to
+// both, so a Disconnect or reconnect purges each one's rows. It returns nil
+// syncers (calendar and mail off) when the file cannot be opened even after the
+// move-aside of a broken one; the one log line holds no path or error text.
+func openSync(cfg Config, oauth *services.OAuthConnector, logger *slog.Logger) (*sql.DB, *services.CalendarSyncer, *services.ZohoMailSyncer) {
 	migrations := cfg.SyncMigrationsDir
 	if migrations == "" {
 		migrations = filepath.Join(filepath.Dir(cfg.MigrationsDir), "migrations_sync")
@@ -329,11 +341,17 @@ func openCalendar(cfg Config, oauth *services.OAuthConnector, logger *slog.Logge
 	syncDB, err := db.OpenSync(filepath.Join(filepath.Dir(cfg.DBPath), "sync.db"), migrations)
 	if err != nil {
 		logger.Warn("calendar store unavailable; calendar is off", "event", "calendar.store_unavailable")
-		return nil, nil
+		return nil, nil, nil
 	}
 	calendar := services.NewCalendarSyncer(oauth, repository.NewCalendarStore(syncDB))
-	oauth.SetAccountHook(calendar.OnAccount)
-	return syncDB, calendar
+	mail := services.NewZohoMailSyncer(oauth, repository.NewMailStore(syncDB))
+	// One hook slot on the connector, so the two syncers share it. Each ignores a
+	// grant that is not its own; both run, and the errors are joined, so a failed
+	// calendar purge never skips the mail purge.
+	oauth.SetAccountHook(func(ctx context.Context, grant, ref, event string) error {
+		return errors.Join(calendar.OnAccount(ctx, grant, ref, event), mail.OnAccount(ctx, grant, ref, event))
+	})
+	return syncDB, calendar, mail
 }
 
 // labStatic serves /static/lab/* from labDir when the lab is on, and is a plain

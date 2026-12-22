@@ -479,6 +479,9 @@ type AccountState struct {
 	State string
 	// ScopeUnreported: Zoho's token answer did not list the permissions.
 	ScopeUnreported bool
+	// ScopeMissing: a permission is missing (the token answer or a read said so).
+	// State is reconnect then, so the card and the Secretary say Connect again.
+	ScopeMissing bool
 }
 
 // ErrCodeScopeUnreported is the fixed last_error_code of such an account.
@@ -497,6 +500,10 @@ func (o *OAuthConnector) AccountStates(ctx context.Context, grant string) []Acco
 			switch {
 			case r.LastTestOutcome == "reconnect":
 				st.State = "reconnect"
+			case r.LastTestOutcome == testScope:
+				// GYST-308: scope_missing used to read as connected, so a mailbox
+				// that Zoho refused looked fine and empty.
+				st.State, st.ScopeMissing = "reconnect", true
 			case r.LastErrorCode == "provider_unreachable":
 				st.State = "unreachable"
 			default:

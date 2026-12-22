@@ -39,7 +39,7 @@ func brokenFiles(t *testing.T, dir string) []string {
 }
 
 // sync.db is its own file with its own schema_migrations, made 0600 (side files
-// too), and holds only the calendar tables.
+// too), and holds only the calendar tables and the mail count (GYST-308).
 func TestSyncDBIsSeparateAndPrivate(t *testing.T) {
 	path := syncPath(t)
 	d := mustSyncOpen(t, path)
@@ -70,7 +70,7 @@ func TestSyncDBIsSeparateAndPrivate(t *testing.T) {
 		rows.Scan(&s)
 		names = append(names, s)
 	}
-	if got := strings.Join(names, ","); got != "calendar_events,calendar_sync,schema_migrations" {
+	if got := strings.Join(names, ","); got != "calendar_events,calendar_sync,mail_sync,schema_migrations" {
 		t.Errorf("tables %s", got)
 	}
 }
@@ -184,5 +184,58 @@ func TestMoveSyncAsideTakesTheSideFiles(t *testing.T) {
 		if err != nil || string(b) != "content"+f {
 			t.Errorf("moved sync.db%s: %q, %v", f, b, err)
 		}
+	}
+}
+
+// GYST-308: a sync.db made by GYST-270 (calendar tables only) gains the mail count
+// table on the next open and keeps its rows; a fresh file gets both; the CHECKs
+// refuse a count outside 0..1000 and a "more" flag that is not 0 or 1.
+func TestMailSyncTableMigratesFreshAndFromTheCalendarEra(t *testing.T) {
+	// A GYST-270-era file: only the first migration applied.
+	era := t.TempDir()
+	first, err := os.ReadFile(filepath.Join(syncMigrations, "20261223100000_calendar_events.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(era, "20261223100000_calendar_events.sql"), first, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := syncPath(t)
+	d, err := OpenSync(path, era)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO calendar_sync (integration, account_ref, synced_at) VALUES ('google_calendar', 'ref', '2026-12-22T10:00:00.000000000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	if d, err = OpenSync(path, syncMigrations); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM calendar_sync`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("calendar row after the upgrade: %d %v", n, err)
+	}
+	if err := d.QueryRow(`SELECT count(*) FROM schema_migrations WHERE filename = '20261224100000_mail_messages.sql'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("mail migration not recorded: %d %v", n, err)
+	}
+	if _, err := d.Exec(`INSERT INTO mail_sync VALUES ('zoho_mail', 'ref', '2026-12-22T10:00:00.000000000Z', 1000, 1)`); err != nil {
+		t.Fatalf("a valid count was refused: %v", err)
+	}
+	for name, q := range map[string]string{
+		"over the cap":  `INSERT INTO mail_sync VALUES ('zoho_mail', 'r2', '2026-12-22T10:00:00.000000000Z', 1001, 1)`,
+		"negative":      `INSERT INTO mail_sync VALUES ('zoho_mail', 'r3', '2026-12-22T10:00:00.000000000Z', -1, 0)`,
+		"bad more flag": `INSERT INTO mail_sync VALUES ('zoho_mail', 'r4', '2026-12-22T10:00:00.000000000Z', 5, 2)`,
+		"no time":       `INSERT INTO mail_sync (integration, account_ref, unread_count, unread_more) VALUES ('zoho_mail', 'r5', 5, 0)`,
+	} {
+		if _, err := d.Exec(q); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A fresh file reaches the same schema.
+	fresh := mustSyncOpen(t, syncPath(t))
+	if err := fresh.QueryRow(`SELECT count(*) FROM mail_sync`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("fresh file: %d %v", n, err)
 	}
 }
