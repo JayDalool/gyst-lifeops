@@ -234,6 +234,9 @@ func (s *Service) RunMailWorker(ctx context.Context) {
 	if s.MailSender == nil || s.MailProcessStart.IsZero() {
 		return
 	}
+	// Once, before any attempt of this run: no attempt is in flight in this
+	// process yet, so a stamp without an audit row can only be a crash leftover.
+	s.SweepUnauditedMailAttempts(ctx)
 	t := time.NewTicker(mailPoll)
 	defer t.Stop()
 	for {
@@ -244,6 +247,34 @@ func (s *Service) RunMailWorker(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// SweepUnauditedMailAttempts writes the missing zoho.mail.send row (result
+// unknown) for every attempt that was stamped but whose process died before the
+// outcome and its row were written. The row stays applying and is never sent
+// again; this only restores the one-row-per-attempt audit trail.
+func (s *Service) SweepUnauditedMailAttempts(ctx context.Context) int {
+	rows, err := s.Repo.UnauditedSendAttempts(ctx, KindMailSend, AuditActionMailSend)
+	if err != nil {
+		slog.Error("mail attempt sweep failed", "event", "mail.send.sweep_failed")
+		return 0
+	}
+	n := 0
+	for _, row := range rows {
+		recipients := 0
+		if _, p, err := validateMail([]byte(row.Payload)); err == nil {
+			recipients = len(p.recipients())
+		}
+		tx, err := s.Repo.BeginTx(ctx)
+		if err != nil {
+			continue
+		}
+		if err := s.mailAudit(ctx, tx, row.ID, "unknown", AuditOutcomeFailed, recipients); err == nil && tx.Commit() == nil {
+			n++
+		}
+		tx.Rollback()
+	}
+	return n
 }
 
 // SendDueMail handles every due row once and returns how many provider calls it
