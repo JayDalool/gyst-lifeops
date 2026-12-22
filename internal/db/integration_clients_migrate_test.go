@@ -344,7 +344,12 @@ func schemaOf(t *testing.T, d *sql.DB) map[string]schemaObj {
 
 // olderMigrations copies every migration except ours into a new folder, so a
 // database can be built the way it was before this ticket.
-func olderMigrations(t *testing.T) string {
+func olderMigrations(t *testing.T) string { return migrationsBefore(t, clientMigration, false) }
+
+// migrationsBefore copies the migrations sorted before name (and name itself
+// when inclusive), so this test keeps comparing exactly the client migration
+// however many later ones (GYST-322 and on) the folder gains.
+func migrationsBefore(t *testing.T, name string, inclusive bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	entries, err := os.ReadDir("../../migrations")
@@ -352,7 +357,7 @@ func olderMigrations(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.IsDir() || e.Name() >= clientMigration {
+		if e.IsDir() || e.Name() > name || (e.Name() == name && !inclusive) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join("../../migrations", e.Name()))
@@ -432,7 +437,8 @@ func TestClientMigrationIsAdditive(t *testing.T) {
 	}
 	rowsBefore := dump()
 
-	if err := Migrate(d, "../../migrations"); err != nil {
+	through := migrationsBefore(t, clientMigration, true)
+	if err := Migrate(d, through); err != nil {
 		t.Fatal(err)
 	}
 	after := schemaOf(t, d)
@@ -469,7 +475,7 @@ func TestClientMigrationIsAdditive(t *testing.T) {
 
 	var n1, n2 int
 	d.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n1)
-	if err := Migrate(d, "../../migrations"); err != nil {
+	if err := Migrate(d, through); err != nil {
 		t.Fatalf("second pass: %v", err)
 	}
 	d.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n2)

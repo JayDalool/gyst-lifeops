@@ -24,6 +24,8 @@ const (
 	// MaxPerTurn and MaxPending are the S23 "not bulk" caps.
 	MaxPerTurn = 5
 	MaxPending = 10
+	// MaxPayloadBytes mirrors the approval_requests payload CHECK.
+	MaxPayloadBytes = 4096
 )
 
 // Origins and agents are Go lists, not SQL CHECKs, so a later ticket adds one
@@ -61,6 +63,11 @@ type Service struct {
 	// Enabled says whether the agent is switched on (Secretary off switch, S36).
 	Enabled func(agent string) bool
 	Now     func() time.Time
+	// ProcessStart is when this process began (GYST-322). A deferred send that
+	// was confirmed before it and never attempted is not sent on its own: the
+	// card asks again. Zero means unknown, and then nothing counts as restarted
+	// here while the send worker refuses to run.
+	ProcessStart time.Time
 
 	mu      sync.RWMutex
 	actions map[string]Action
@@ -207,6 +214,11 @@ func (s *Service) Propose(ctx context.Context, in ProposeInput) (int64, error) {
 	if err != nil {
 		return deny("invalid", ErrInvalid)
 	}
+	// The row's CHECK allows 4096 bytes. Counting the canonical bytes here (escapes
+	// included) refuses a message that is too long instead of cutting it (GYST-322).
+	if len(canonical) > MaxPayloadBytes {
+		return deny("too_large", ErrInvalid)
+	}
 	// The canonical form is what Jay sees and what is hashed; it is checked again
 	// because Validate may add words (defaults) the raw input did not hold.
 	if s.Guard(canonical) != nil {
@@ -289,10 +301,14 @@ func (s *Service) Confirm(ctx context.Context, id int64, postedHash string, acto
 	}
 	now := s.Now()
 	act := s.action(row.Kind)
+	_, deferred := act.(Deferred)
+	// A held send that this process did not confirm and never attempted may be
+	// confirmed again (fresh password, new hold); anything else non-pending is used.
+	reconfirm := deferred && s.restarted(row)
 	switch {
 	case noSession(actor):
 		return deny("signed_out", ErrNoSession)
-	case row.Status != "pending":
+	case row.Status != "pending" && !reconfirm:
 		return deny("used", ErrUsed)
 	case row.ExpiresAt <= clock.FormatInstant(now):
 		return deny("expired", ErrExpired)
@@ -300,7 +316,7 @@ func (s *Service) Confirm(ctx context.Context, id int64, postedHash string, acto
 		return deny("unregistered_kind", ErrForbiddenKind)
 	case !s.Enabled(row.Agent):
 		return deny("off", ErrOff)
-	case act.StepUp() != StepUpNone:
+	case act.StepUp() > StepUpReauth, act.StepUp() == StepUpReauth && !actor.PasswordChecked:
 		return deny("step_up", ErrStepUp)
 	case len(postedHash) != 64 || subtle.ConstantTimeCompare([]byte(postedHash), []byte(row.PayloadHash)) != 1,
 		Hash([]byte(row.Payload)) != row.PayloadHash:
@@ -312,6 +328,9 @@ func (s *Service) Confirm(ctx context.Context, id int64, postedHash string, acto
 		return deny("guard", ErrWithheld)
 	}
 
+	if d, ok := act.(Deferred); ok {
+		return s.confirmDeferred(ctx, row, d.Hold(), actor, now, deny)
+	}
 	tx, err := s.Repo.BeginTx(ctx)
 	if err != nil {
 		return Ref{}, ErrUnavailable
@@ -411,4 +430,100 @@ func (s *Service) Origin(ctx context.Context, id int64) string {
 		return ""
 	}
 	return row.Origin
+}
+
+// restarted reports a held send that was confirmed before this process started
+// and never attempted.
+func (s *Service) restarted(row repository.ApprovalRequest) bool {
+	return !s.ProcessStart.IsZero() && row.Status == "applying" && row.AttemptAt == "" &&
+		row.DecidedAt != "" && row.DecidedAt < clock.FormatInstant(s.ProcessStart)
+}
+
+// confirmDeferred is Confirm for a Deferred kind: one transaction claims the row
+// into 'applying' with its hold and writes the approval.confirm row. Nothing is
+// sent here; the worker does that once send_after has passed (GYST-322).
+func (s *Service) confirmDeferred(ctx context.Context, row repository.ApprovalRequest, hold time.Duration, actor Actor, now time.Time, deny func(string, error) (Ref, error)) (Ref, error) {
+	tx, err := s.Repo.BeginTx(ctx)
+	if err != nil {
+		return Ref{}, ErrUnavailable
+	}
+	defer tx.Rollback()
+	start := ""
+	if !s.ProcessStart.IsZero() {
+		start = clock.FormatInstant(s.ProcessStart)
+	}
+	if err := s.Repo.ClaimApprovalForSendTx(tx, row.ID, row.PayloadHash, row.Agent, clock.FormatInstant(now), clock.FormatInstant(now.Add(hold)), start); err != nil {
+		tx.Rollback()
+		if errors.Is(err, repository.ErrApprovalNotClaimed) {
+			return deny("used", ErrUsed)
+		}
+		return Ref{}, ErrUnavailable
+	}
+	taint := "0"
+	if row.Tainted {
+		taint = "1"
+	}
+	if err := s.Audit.RecordAuditTx(ctx, tx, repository.AuditEvent{
+		ActorType: "human", ActorRef: actor.Ref, Ingress: ingressOr(actor.Ingress),
+		Action: "approval.confirm", TargetRef: "approval:" + strconv.FormatInt(row.ID, 10), Outcome: "success",
+		Detail: fmt.Sprintf("kind=%s tainted=%s hold=%d", safeWord(row.Kind), taint, int(hold/time.Second)), RequestID: actor.RequestID,
+	}); err != nil {
+		return Ref{}, ErrUnavailable
+	}
+	if err := tx.Commit(); err != nil {
+		return Ref{}, ErrUnavailable
+	}
+	return Ref{Type: "hold", ID: row.ID}, nil
+}
+
+// Cancel closes a held send before its hold ends: applying -> dismissed. After
+// send_after, or once an attempt is stamped, it is refused as used, so Cancel
+// and the worker never both win (the same guarded row decides).
+func (s *Service) Cancel(ctx context.Context, id int64, actor Actor) error {
+	if !s.ready() {
+		return ErrUnavailable
+	}
+	row, err := s.Repo.ApprovalByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.actorRefuse(ctx, "unknown", repository.ApprovalRequest{}, id, actor)
+		return ErrUnknown
+	}
+	if err != nil {
+		return ErrUnavailable
+	}
+	deny := func(reason string, err error) error {
+		s.actorRefuse(ctx, reason, row, id, actor)
+		return err
+	}
+	if noSession(actor) {
+		return deny("signed_out", ErrNoSession)
+	}
+	if _, ok := s.action(row.Kind).(Deferred); !ok || row.Status != "applying" {
+		return deny("used", ErrUsed)
+	}
+	now := s.Now()
+	tx, err := s.Repo.BeginTx(ctx)
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer tx.Rollback()
+	ok, err := s.Repo.CancelApprovalSendTx(tx, id, row.Agent, clock.FormatInstant(now))
+	if err != nil {
+		return ErrUnavailable
+	}
+	if !ok {
+		tx.Rollback()
+		return deny("used", ErrUsed)
+	}
+	if err := s.Audit.RecordAuditTx(ctx, tx, repository.AuditEvent{
+		ActorType: "human", ActorRef: actor.Ref, Ingress: ingressOr(actor.Ingress),
+		Action: "approval.dismiss", TargetRef: "approval:" + strconv.FormatInt(id, 10), Outcome: "success",
+		Detail: fmt.Sprintf("kind=%s phase=hold", safeWord(row.Kind)), RequestID: actor.RequestID,
+	}); err != nil {
+		return ErrUnavailable
+	}
+	if err := tx.Commit(); err != nil {
+		return ErrUnavailable
+	}
+	return nil
 }

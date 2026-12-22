@@ -49,6 +49,11 @@ const (
 	AuditActionSecretaryTask   = "secretary.task.create"
 	AuditActionSecretaryProj   = "secretary.project.create"
 
+	// One row per send decision or provider attempt (GYST-322). Detail is
+	// "result=<sent|refused|unknown|changed|gate_off|cap> recipients=<n>": never
+	// an address, subject, body, credential or host.
+	AuditActionMailSend = "zoho.mail.send"
+
 	// Food diary (Issue #207). Detail is a fixed word, never a food name,
 	// quantity or nutrient value.
 	AuditActionNutritionMealCreate  = "nutrition.meal.create"
@@ -112,6 +117,7 @@ var auditActions = map[string]bool{
 	AuditActionIntegrationTest: true, AuditActionIntegrationPermissionSet: true,
 	AuditActionApprovalPropose: true, AuditActionApprovalConfirm: true, AuditActionApprovalDismiss: true,
 	AuditActionApprovalRefuse: true, AuditActionSecretaryTask: true, AuditActionSecretaryProj: true,
+	AuditActionMailSend: true,
 }
 
 var (

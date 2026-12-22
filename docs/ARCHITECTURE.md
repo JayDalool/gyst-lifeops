@@ -723,6 +723,17 @@ instants only, never a title, text, address, amount, key or provider error text.
   switch, the credential store, mail, calendar and Slack adapters. The admin
   list is `/settings/jobs` (J5).
 
+## Mail send engine (GYST-322)
+
+The Secretary only drafts a mail (`propose_mail`, recipients must be in Jay's own question). A send lives in `lifeops.db` (`approval_requests`, `audit_events`), never in the sync cache.
+
+- Confirm needs the GYST password checked in the same request (the handler sets `Actor.PasswordChecked` after the login throttle); the row then moves `pending -> applying` with `send_after = now + 20 s` (`approvals.Deferred`). Cancel works until `send_after`.
+- A separate worker (`Service.RunMailWorker`, outside jobs and assistant turns) makes the one guarded `UPDATE ... SET attempt_at` (`StampSendAttemptTx`), commits, and only then calls `MailSender` once. It never retries: an accepted send is `applied`, a definite refusal `failed`, anything else stays `applying` with `attempt_at` ("not known whether sent").
+- A row confirmed before this process started and not yet attempted is never sent on its own; the card asks again.
+- Limits: 10 sends an hour, 30 a day, 5 new addresses a day (rolling windows, counted on attempts; new addresses by keyed HMAC in `mail_send_addresses`, key in a 0600 file beside the database, never the environment). Body up to 3000 bytes, plain text; the canonical payload must fit the row's 4096-byte CHECK.
+- Audit: one `zoho.mail.send` row per decision or attempt, detail `result=<sent|refused|unknown|changed|gate_off|cap> recipients=<n>`; never an address, subject, body, credential or host.
+- No transport is wired yet: without a `MailSender` the kind is not registered, `propose_mail` is not offered and no worker starts.
+
 ## Designed for later
 
 The data model supports a future mobile sync client. AI roadmap and quest logic
