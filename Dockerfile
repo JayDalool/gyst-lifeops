@@ -1,4 +1,4 @@
-FROM golang:1.27.4-bookworm AS builder
+FROM golang:1.27.5-bookworm AS builder
 
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o lifeops ./cmd/lifeops
 # mismatch (scripts/vosk/vendor.sh, pins in web/lab_static/vosk). Same image as
 # the builder, so the repack tooling is the one the pins were made with. Drop
 # this stage and its COPY below when VX-1 is done.
-FROM golang:1.27.4-bookworm AS vosk
+FROM golang:1.27.5-bookworm AS vosk
 WORKDIR /v
 COPY scripts/vosk/vendor.sh scripts/vosk/vendor.sh
 COPY web/lab_static/vosk/SHA256SUMS web/lab_static/vosk/PROVENANCE web/lab_static/vosk/
