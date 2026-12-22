@@ -1,4 +1,5 @@
 - [ ] GYST-325 · After deploy: reconnect company mailbox, set Ask every time, send one test mail to yourself · /settings#integrations
+- [ ] GYST-306 · connect Google and Zoho once after release · Settings
 - [ ] GYST-293 · VX-1: after the image rebuild, set GYST_LAB_VOICE=1, run /lab/voice on iPhone, paste results · docs/runbooks/deploy.md
 - [ ] GYST-201 · after deploy: confirm AI key moved (Settings > AI shows set; ai_settings.key gone) · https://github.com/JayDalool/gyst-lifeops/pull/378
 - [ ] GYST-201 · stat the live AI key file owner vs container user before deploy · https://github.com/JayDalool/gyst-lifeops/pull/378
