@@ -4,7 +4,7 @@
 -- table under its own integration name, so a later ticket may not reuse this
 -- timestamp.
 --
--- Q1 of GYST-308 was answered "count only": no sender, subject, snippet,
+-- Q1 of GYST-308 is not yet answered by Jay; built to option A, count only: no sender, subject, snippet,
 -- address or id is kept, so this file creates no per-message table. A ticket that
 -- is later allowed to store headers adds one in a file that sorts after this.
 CREATE TABLE mail_sync (

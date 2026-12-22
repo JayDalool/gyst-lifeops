@@ -12,7 +12,7 @@ import (
 )
 
 // GYST-308: the brief's mail section is the stored unread count and nothing else
-// (Q1: count only). Every sender, subject and snippet below is made up.
+// (Q1 not yet answered by Jay; option A, count only). Every sender, subject and snippet below is made up.
 
 type fakeMail struct {
 	u     secretary.MailUnread

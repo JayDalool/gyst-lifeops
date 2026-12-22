@@ -24,7 +24,7 @@ import (
 
 // GYST-308 tests. A fictional Zoho Mail answers the account, folder and message
 // list reads behind the connector's Next transport; every subject, name, address
-// and id is made up. Q1 was "count only", so no test expects mail text anywhere.
+// and id is made up. Q1 is option A (count only, not yet answered by Jay), so no test expects mail text anywhere.
 
 const (
 	zohoHost    = "mail.zohocloud.ca"

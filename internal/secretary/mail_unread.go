@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// The mail slot of the brief (GYST-308). Q1 was answered "count only": the
+// The mail slot of the brief (GYST-308). Q1 not yet answered by Jay; built to option A, the recommended default: the
 // Secretary learns how many unread messages the company mailbox holds and when
 // that was counted, and nothing else. No sender, subject, snippet or address
 // reaches this package, so there is no mail text for a tool to wrap or for the

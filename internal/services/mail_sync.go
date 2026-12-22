@@ -14,7 +14,7 @@ import (
 
 // The Zoho Mail sync of GYST-308 (ADR 0017 sections 3 and 5, ADR 0002): a job that
 // reads the company mailbox's Inbox through GYST-306's scoped client and stores
-// ONE number, the unread count, in data/sync.db. Q1 was answered "count only", so
+// ONE number, the unread count, in data/sync.db. Q1 not yet answered by Jay; built to option A (count only), so
 // no sender, subject, snippet or address is read into memory, stored or logged.
 // It never runs inside an assistant turn, holds no credential (the connector's
 // token source hands one to each request) and logs and audits fixed words and
@@ -148,7 +148,7 @@ func (s *ZohoMailSyncer) Sync(ctx context.Context) error {
 
 // read asks Zoho for the account, the folders and up to mailMaxPages pages of
 // unread Inbox messages. The Sent folder must exist (a half-known mailbox is a
-// bad answer) but is never listed: it does not count and, with Q1 = count only, is
+// bad answer) but is never listed: it does not count and, with Q1 option A (count only), is
 // never read.
 func (s *ZohoMailSyncer) read(ctx context.Context, m *zoho.Mail, ref string) (unread int, more bool, err error) {
 	if s.accountRef != ref || s.accountID == "" {
