@@ -31,7 +31,7 @@ async function run(s) {
   const ids = {}; let review, posted;
   const doc = { getElementById: i => ids[i] || (ids[i] = new El('x')), createElement: t => new El(t), createTextNode: t => ({ nodeValue: t, textContent: t }), body: { contains: () => false }, activeElement: null };
   const win = { FoodCameraMath: M, createImageBitmap: () => Promise.resolve({ width: 4, height: 4 }), location: {} };
-  const fetch = (u, o) => { if (/confirm/.test(u)) { posted = JSON.parse(o.body); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ redirect: 'x' }) }); } return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(review) }); };
+  const fetch = (u, o) => { if (/confirm/.test(u)) { posted = JSON.parse(o.body); if (s.confirmError) return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: s.confirmError }) }); return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ redirect: 'x' }) }); } return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(review) }); };
   ids['camera-input'] = new El('input'); ids['camera-input'].files = [{}];
   new Function('window', 'document', 'fetch', 'FormData', 'createImageBitmap', 'setTimeout', 'clearTimeout', src)(win, doc, fetch, class { append() {} }, win.createImageBitmap, () => 0, () => {});
   review = { nonce: 'n', items: [{ idx: 0, name: 'Test food', est_grams: s.eg, est_nutrition: s.est, confidence: .9, visible: true, match: null, ask_grams: false }], questions: [], uncertainties: [] };
@@ -51,7 +51,11 @@ async function run(s) {
     else throw new Error('unknown op ' + o);
   }
   posted = null; ids['cam-form'].fire('submit'); await settle();
-  return posted ? { item: posted.items[0], portion: posted.portion } : null;
+  // GYST-304: the review's tag texts, so a test can read what the owner is told.
+  const tagTexts = (li.children[0] ? li.children[0].children : []).map(c => c.textContent);
+  // GYST-304: after a refused save the review must still be on screen with the owner's edits.
+  const after = { error: ids['cam-error-text'] ? ids['cam-error-text'].textContent : '', rows: ids['cam-items'].children.length, grams: gi.value };
+  return posted ? { item: posted.items[0], portion: posted.portion, tags: tagTexts, after } : null;
 }
 
 (async () => {
