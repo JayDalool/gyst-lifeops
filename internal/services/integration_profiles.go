@@ -65,14 +65,19 @@ func HevyProfile() Profile {
 	}}
 }
 
-// GoogleCalendarProfile holds the one read-only connection test of ADR 0017
-// section 5. calendar.events alone does not cover calendarList, which is why
-// the registry also asks for calendar.calendarlist.readonly. Reads and writes
-// are added by the tickets that need them, where they are reviewed.
+// GoogleCalendarProfile holds the read-only connection test of ADR 0017
+// section 5 and the one events read of GYST-270. calendar.events alone does not
+// cover calendarList, which is why the registry also asks for
+// calendar.calendarlist.readonly. The events path is a literal ("primary"), not
+// a template, so no calendar id is ever sent. Writes are added by the tickets
+// that need them, where they are reviewed; none is here.
 func GoogleCalendarProfile() Profile {
 	return Profile{Integration: IntegrationGoogleCalendar, Ops: []Operation{
 		{Method: http.MethodGet, Host: "www.googleapis.com", Path: "/calendar/v3/users/me/calendarList/primary",
 			Query: []string{"fields"}, Header: HeaderPlace{Name: "Authorization", Prefix: "Bearer "}},
+		{Method: http.MethodGet, Host: "www.googleapis.com", Path: "/calendar/v3/calendars/primary/events",
+			Query:  []string{"timeMin", "timeMax", "singleEvents", "orderBy", "maxResults", "pageToken", "fields"},
+			Header: HeaderPlace{Name: "Authorization", Prefix: "Bearer "}},
 	}}
 }
 

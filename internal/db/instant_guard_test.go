@@ -52,24 +52,27 @@ func TestBannedNowPatterns(t *testing.T) {
 }
 
 func TestNewMigrationsAvoidSQLiteNowDefaults(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", "migrations", "*.sql"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no migrations found: %v", err)
-	}
-	sort.Strings(files)
-	for _, f := range files {
-		name := filepath.Base(f)
-		if name <= instantGuardCutoff {
-			continue
+	// data/sync.db has its own migrations (GYST-270, ADR 0002); the same rule holds there.
+	for _, dir := range []string{"migrations", "migrations_sync"} {
+		files, err := filepath.Glob(filepath.Join("..", "..", dir, "*.sql"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no migrations found in %s: %v", dir, err)
 		}
-		body, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(body)
-		for _, loc := range bannedNow.FindAllStringIndex(text, -1) {
-			line := strings.Count(text[:loc[0]], "\n") + 1
-			t.Errorf("%s:%d uses a SQLite now-default; write clock.FormatInstant(Clock.Now()) from the app (GYST-VN-004): %s", name, line, strings.Join(strings.Fields(text[loc[0]:loc[1]]), " "))
+		sort.Strings(files)
+		for _, f := range files {
+			name := filepath.Base(f)
+			if name <= instantGuardCutoff {
+				continue
+			}
+			body, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(body)
+			for _, loc := range bannedNow.FindAllStringIndex(text, -1) {
+				line := strings.Count(text[:loc[0]], "\n") + 1
+				t.Errorf("%s/%s:%d uses a SQLite now-default; write clock.FormatInstant(Clock.Now()) from the app (GYST-VN-004): %s", dir, name, line, strings.Join(strings.Fields(text[loc[0]:loc[1]]), " "))
+			}
 		}
 	}
 }

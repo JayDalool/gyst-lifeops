@@ -78,6 +78,37 @@ type OAuthConnector struct {
 	// afterRowInsert is a test seam run between the new account row and its
 	// credential. Nil in production.
 	afterRowInsert func()
+
+	// onAccount is the one hook of GYST-270: app wiring sets it so an account's
+	// stored provider copies (data/sync.db) go with the account. It is called with
+	// the integration lock held, after the account row changed: "connect" (a new
+	// row), "reconnect" (a label that already had a row, whose Google account may
+	// be another one now) and "disconnect". Nil in tests that do not wire it.
+	onAccount func(ctx context.Context, grant, ref, event string) error
+}
+
+// Account events passed to the hook.
+const (
+	AccountConnect    = "connect"
+	AccountReconnect  = "reconnect"
+	AccountDisconnect = "disconnect"
+)
+
+// SetAccountHook sets the hook. Call it before the server serves requests.
+func (o *OAuthConnector) SetAccountHook(f func(ctx context.Context, grant, ref, event string) error) {
+	o.onAccount = f
+}
+
+// accountEvent runs the hook. An error is a fixed log code: the connect or the
+// disconnect itself has already succeeded, and the sweep finishes a purge that
+// failed here.
+func (o *OAuthConnector) accountEvent(ctx context.Context, grant, ref, event string) {
+	if o.onAccount == nil {
+		return
+	}
+	if err := o.onAccount(context.WithoutCancel(ctx), grant, ref, event); err != nil {
+		o.log().Warn("account hook failed", slog.String("grant", grant), slog.String("event", event), slog.String("code", "account_hook_failed"))
+	}
 }
 
 // NewOAuthConnector validates the registry and builds the connector.
@@ -395,6 +426,13 @@ func (o *OAuthConnector) finishConnect(ctx context.Context, p OAuthProvider, rec
 	if err := repo.SetAccountConnected(ctx, rec.Grant, ref, ext, note, at); err != nil {
 		return &OAuthError{Code: CodeStoreFailed}
 	}
+	// GYST-270: a reconnect keeps the ref (rule a) but the Google account behind
+	// it may be another one, so what was stored for that ref must not be shown.
+	event := AccountConnect
+	if own != nil {
+		event = AccountReconnect
+	}
+	o.accountEvent(ctx, rec.Grant, ref, event)
 	return nil
 }
 
@@ -422,6 +460,7 @@ func (o *OAuthConnector) Disconnect(ctx context.Context, grant, label string, ac
 		return &OAuthError{Code: CodeStoreFailed}
 	}
 	o.dropAccess(grant, acct.AccountRef)
+	o.accountEvent(ctx, grant, acct.AccountRef, AccountDisconnect) // ADR 0002 M13: removed together
 	actor.Action, actor.TargetRef, actor.Outcome = AuditActionCredentialRevoked, "credential:"+grant, AuditOutcomeSuccess
 	actor.Detail = "account_removed account=" + label
 	if err := o.Svc.RecordAudit(ctx, actor); err != nil {
