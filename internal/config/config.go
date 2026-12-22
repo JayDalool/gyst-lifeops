@@ -23,6 +23,7 @@ import (
 )
 
 const (
+	DefaultPort   = 8080
 	DefaultAddr   = ":8080"
 	DefaultDBPath = "data/lifeops.db"
 )
@@ -52,6 +53,11 @@ type Push struct{ PublicKey, PrivateKey, Subscriber string }
 // Configured reports whether web push can send.
 func (p Push) Configured() bool {
 	return p.PublicKey != "" && p.PrivateKey != "" && p.Subscriber != ""
+}
+
+// display is Configured for the summary: whitespace-only values do not count.
+func (p Push) display() bool {
+	return has(p.PublicKey) && has(p.PrivateKey) && has(p.Subscriber)
 }
 
 // Providers are the credentials for external-link sync.
@@ -175,6 +181,57 @@ func (l *loader) trimmedSecret(name string) string {
 	return strings.TrimSpace(l.secret(name))
 }
 
+// ErrPort is returned by ListenPort for a PORT outside 1 to 65535 or not a number.
+var ErrPort = errors.New("PORT must be an integer from 1 to 65535")
+
+// ListenPort is the one PORT rule, shared by Load (the -addr default) and the
+// healthcheck target: unset or blank means DefaultPort; otherwise the trimmed
+// value must be a decimal integer from 1 to 65535. It reads only PORT.
+func ListenPort(getenv func(string) string) (int, error) {
+	raw := strings.TrimSpace(getenv("PORT"))
+	if raw == "" {
+		return DefaultPort, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, ErrPort
+	}
+	return n, nil
+}
+
+// PasswordHashFlag is the legacy flag name the pre-Load scan looks for.
+const PasswordHashFlag = "passwordhash"
+
+// newFlagSet registers every server flag once, so Load and FlagKinds cannot
+// disagree about which flags exist or whether they take a value.
+func newFlagSet(c *Config, addrDefault, dbDefault string) *flag.FlagSet {
+	fs := flag.NewFlagSet("lifeops", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&c.Addr, "addr", addrDefault, "HTTP listen address")
+	fs.BoolVar(&c.GeneratePasswordHash, PasswordHashFlag, false, "generate a bcrypt password hash")
+	fs.StringVar(&c.DBPath, "db", dbDefault, "SQLite database path")
+	fs.StringVar(&c.MigrationsDir, "migrations", "migrations", "migrations directory")
+	fs.StringVar(&c.SyncMigrationsDir, "sync-migrations", "migrations_sync", "sync database migrations directory")
+	fs.StringVar(&c.SeedPath, "seed-file", "seeds/example.sql", "example seed data file")
+	fs.StringVar(&c.TemplateDir, "templates", "web/templates", "HTML templates directory")
+	fs.StringVar(&c.StaticDir, "static", "web/static", "static assets directory")
+	fs.BoolVar(&c.LoadSeed, "seed", true, "load example seed data when the database is empty")
+	return fs
+}
+
+// FlagKinds lists the server flags from the same registration Load uses: name
+// to whether the flag is a boolean (takes no separate value). It reads nothing
+// from the environment.
+func FlagKinds() map[string]bool {
+	var c Config
+	kinds := map[string]bool{}
+	newFlagSet(&c, DefaultAddr, DefaultDBPath).VisitAll(func(f *flag.Flag) {
+		b, ok := f.Value.(interface{ IsBoolFlag() bool })
+		kinds[f.Name] = ok && b.IsBoolFlag()
+	})
+	return kinds
+}
+
 // Load parses the server flags in args (without the program name) and reads
 // the environment. Flag defaults come from the environment where it supplies
 // one (PORT for -addr, DB_PATH for -db); an explicit flag wins. Every
@@ -183,26 +240,14 @@ func Load(args []string, getenv func(string) string, readFile func(string) ([]by
 	l := &loader{getenv: getenv, readFile: readFile}
 
 	addrDefault := DefaultAddr
-	if port := strings.TrimSpace(getenv("PORT")); port != "" {
-		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-			l.fail("PORT must be an integer from 1 to 65535")
-		} else {
-			addrDefault = ":" + strconv.Itoa(n)
-		}
+	if port, err := ListenPort(getenv); err != nil {
+		l.fail("PORT must be an integer from 1 to 65535")
+	} else {
+		addrDefault = ":" + strconv.Itoa(port)
 	}
 
 	var c Config
-	fs := flag.NewFlagSet("lifeops", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.StringVar(&c.Addr, "addr", addrDefault, "HTTP listen address")
-	fs.BoolVar(&c.GeneratePasswordHash, "passwordhash", false, "generate a bcrypt password hash")
-	fs.StringVar(&c.DBPath, "db", DBPathFromEnv(getenv), "SQLite database path")
-	fs.StringVar(&c.MigrationsDir, "migrations", "migrations", "migrations directory")
-	fs.StringVar(&c.SyncMigrationsDir, "sync-migrations", "migrations_sync", "sync database migrations directory")
-	fs.StringVar(&c.SeedPath, "seed-file", "seeds/example.sql", "example seed data file")
-	fs.StringVar(&c.TemplateDir, "templates", "web/templates", "HTML templates directory")
-	fs.StringVar(&c.StaticDir, "static", "web/static", "static assets directory")
-	fs.BoolVar(&c.LoadSeed, "seed", true, "load example seed data when the database is empty")
+	fs := newFlagSet(&c, addrDefault, DBPathFromEnv(getenv))
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -306,13 +351,17 @@ func ValidN8NToken(token string) bool {
 
 func n8nTokenState(token string) string {
 	switch {
-	case token == "":
+	case !has(token):
 		return "NOT CONFIGURED"
 	case !ValidN8NToken(token):
 		return "INVALID, endpoint off (too short or contains whitespace)"
 	}
 	return "CONFIGURED"
 }
+
+// has reports whether a setting holds anything but whitespace. It is for the
+// displayed state only; the loaded bytes are never changed by it.
+func has(s string) bool { return strings.TrimSpace(s) != "" }
 
 func state(set bool) string {
 	if set {
@@ -361,21 +410,21 @@ func (c Config) Summary() []string {
 		"HEALTH_AI_PROVIDER: " + aiProvider,
 		"HEALTH_AI_MODEL: " + aiModel,
 		"HEALTH_AI_VISION_MODEL: " + aiVisionModel,
-		"GYST_PASSWORD_HASH: " + state(c.PasswordHash != ""),
-		"GYST_HEALTH_SYNC_TOKEN: " + state(c.HealthSyncToken != ""),
+		"GYST_PASSWORD_HASH: " + state(has(c.PasswordHash)),
+		"GYST_HEALTH_SYNC_TOKEN: " + state(has(c.HealthSyncToken)),
 		"GYST_N8N_EVENT_TOKEN: " + n8nTokenState(c.N8NEventToken),
 		"GYST_N8N_WORKFLOWS: " + state(strings.TrimSpace(c.N8NWorkflows) != ""),
 		"GYST_N8N_URL: " + state(strings.TrimSpace(c.N8NURL) != ""),
-		"HEVY_API_KEY: " + state(c.HevyAPIKey != ""),
-		"ANTHROPIC_API_KEY: " + state(c.HealthAI.AnthropicKey != ""),
-		"OPENAI_API_KEY: " + state(c.HealthAI.OpenAIKey != ""),
-		"VAPID (web push): " + state(c.Push.Configured()),
-		"GITHUB_TOKEN: " + state(c.Providers.GitHubToken != ""),
-		"JIRA (email, token): " + state(c.Providers.JiraEmail != "" && c.Providers.JiraToken != ""),
-		"JIRA_BASE_URL: " + state(c.Providers.JiraBaseURL != ""),
+		"HEVY_API_KEY: " + state(has(c.HevyAPIKey)),
+		"ANTHROPIC_API_KEY: " + state(has(c.HealthAI.AnthropicKey)),
+		"OPENAI_API_KEY: " + state(has(c.HealthAI.OpenAIKey)),
+		"VAPID (web push): " + state(c.Push.display()),
+		"GITHUB_TOKEN: " + state(has(c.Providers.GitHubToken)),
+		"JIRA (email, token): " + state(has(c.Providers.JiraEmail) && has(c.Providers.JiraToken)),
+		"JIRA_BASE_URL: " + state(has(c.Providers.JiraBaseURL)),
 		"JIRA sync: " + c.jiraSyncState(),
-		"SLACK_BOT_TOKEN: " + state(c.Providers.SlackToken != ""),
-		"GYST_OAUTH_BASE_URL: " + state(c.OAuthBaseURL != ""),
+		"SLACK_BOT_TOKEN: " + state(has(c.Providers.SlackToken)),
+		"GYST_OAUTH_BASE_URL: " + state(has(c.OAuthBaseURL)),
 	}
 }
 
@@ -384,7 +433,7 @@ func (c Config) Summary() []string {
 func (c Config) jiraSyncState() string {
 	p := c.Providers
 	switch {
-	case p.JiraEmail == "" && p.JiraToken == "":
+	case !has(p.JiraEmail) && !has(p.JiraToken):
 		return "off (not configured)"
 	case !validJiraBaseURL(p.JiraBaseURL):
 		return "INCOMPLETE, sync off (JIRA_BASE_URL is missing or not a valid https URL)"

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"lifeops-tracker/internal/config"
 	"lifeops-tracker/internal/services"
 )
 
@@ -26,21 +27,22 @@ func passwordHashRequested(args []string) bool {
 // "--" and at the first non-flag argument, and skips the value of a
 // value-taking flag, so `-db -passwordhash` is still a database path.
 func passwordHashFlagRequested(args []string) bool {
-	valueFlags := map[string]bool{"addr": true, "db": true, "migrations": true, "seed-file": true, "templates": true, "static": true}
+	kinds := config.FlagKinds() // one list with the flag set Load parses
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-") {
 			return false
 		}
 		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		isBool, known := kinds[name]
 		switch {
-		case name == "passwordhash":
+		case name == config.PasswordHashFlag:
 			if !hasValue {
 				return true
 			}
 			on, err := strconv.ParseBool(value)
 			return err == nil && on
-		case valueFlags[name] && !hasValue:
+		case known && !isBool && !hasValue:
 			i++
 		}
 	}

@@ -7,12 +7,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
+
+	"lifeops-tracker/internal/config"
 )
 
 const (
-	// healthcheckURL is the fixed loopback address of the in-container server.
-	healthcheckURL     = "http://127.0.0.1:8080/healthz"
 	healthcheckTimeout = 3 * time.Second
 )
 
@@ -22,14 +23,34 @@ func healthcheckRequested(args []string) bool {
 	return len(args) > 1 && args[1] == "healthcheck"
 }
 
+// healthcheckTarget is the loopback /healthz address of this container's
+// server, on the port the server itself would listen on (config.ListenPort).
+func healthcheckTarget(getenv func(string) string) (string, error) {
+	port, err := config.ListenPort(getenv)
+	if err != nil {
+		return "", err
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(port) + "/healthz", nil
+}
+
 // RunHealthcheck GETs /healthz and returns nil only for HTTP 200. It opens no
-// database, reads no environment and never prints the response body. Redirects
+// database, reads only PORT from the environment (and only when -url is
+// omitted) and never prints the response body. Redirects
 // are not followed. It exists because the runtime image has no curl or wget.
-func RunHealthcheck(args []string) error {
+func RunHealthcheck(args []string) error { return runHealthcheck(args, os.Getenv) }
+
+func runHealthcheck(args []string, getenv func(string) string) error {
 	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
-	url := fs.String("url", healthcheckURL, "healthz URL to probe")
+	url := fs.String("url", "", "healthz URL to probe (default: loopback on PORT)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *url == "" {
+		target, err := healthcheckTarget(getenv)
+		if err != nil {
+			return err
+		}
+		*url = target
 	}
 	client := &http.Client{
 		Timeout: healthcheckTimeout,
