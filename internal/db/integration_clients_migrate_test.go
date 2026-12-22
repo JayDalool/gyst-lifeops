@@ -344,7 +344,12 @@ func schemaOf(t *testing.T, d *sql.DB) map[string]schemaObj {
 
 // olderMigrations copies every migration except ours into a new folder, so a
 // database can be built the way it was before this ticket.
-func olderMigrations(t *testing.T) string {
+func olderMigrations(t *testing.T) string { return migrationsBefore(t, clientMigration, false) }
+
+// migrationsBefore copies the migrations sorted before name (and name itself
+// when inclusive), so this test keeps comparing exactly the client migration
+// however many later ones (GYST-322 and on) the folder gains.
+func migrationsBefore(t *testing.T, name string, inclusive bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	entries, err := os.ReadDir("../../migrations")
@@ -352,7 +357,7 @@ func olderMigrations(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.IsDir() || e.Name() >= clientMigration {
+		if e.IsDir() || e.Name() > name || (e.Name() == name && !inclusive) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join("../../migrations", e.Name()))
@@ -432,7 +437,8 @@ func TestClientMigrationIsAdditive(t *testing.T) {
 	}
 	rowsBefore := dump()
 
-	if err := Migrate(d, "../../migrations"); err != nil {
+	through := migrationsBefore(t, clientMigration, true)
+	if err := Migrate(d, through); err != nil {
 		t.Fatal(err)
 	}
 	after := schemaOf(t, d)
@@ -469,7 +475,7 @@ func TestClientMigrationIsAdditive(t *testing.T) {
 
 	var n1, n2 int
 	d.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n1)
-	if err := Migrate(d, "../../migrations"); err != nil {
+	if err := Migrate(d, through); err != nil {
 		t.Fatalf("second pass: %v", err)
 	}
 	d.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n2)
@@ -565,5 +571,142 @@ func TestClientMigrationRollbackDrill(t *testing.T) {
 	d.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'credential_%'`).Scan(&old)
 	if old != 13 {
 		t.Fatalf("%d credential triggers after re-applying, want 13", old)
+	}
+}
+
+// laterMigrations is what each migration after the client one may add, and
+// nothing more (GYST-322 review). A migration that is not listed may add no
+// object and no column: a new migration must be reviewed and listed here.
+// newColumns are nullable columns without a default added to an old table.
+var laterMigrations = map[string]struct {
+	newObjects []string            // "table x", "index y"
+	newColumns map[string][]string // table -> columns added, in order
+}{
+	"20261225100000_approval_send_hold.sql": {
+		newObjects: []string{"table mail_send_addresses", "index mail_send_addresses_first"},
+		newColumns: map[string][]string{"approval_requests": {"send_after", "attempt_at"}},
+	},
+}
+
+type colInfo struct {
+	name, typ string
+	notNull   int
+	dflt      sql.NullString
+	pk        int
+}
+
+func columnsOf(t *testing.T, d *sql.DB) map[string][]colInfo {
+	t.Helper()
+	tabs, err := d.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tabs.Next() {
+		var n string
+		tabs.Scan(&n)
+		names = append(names, n)
+	}
+	tabs.Close()
+	out := map[string][]colInfo{}
+	for _, n := range names {
+		rows, err := d.Query(`SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info('` + n + `')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var c colInfo
+			rows.Scan(&c.name, &c.typ, &c.notNull, &c.dflt, &c.pk)
+			out[n] = append(out[n], c)
+		}
+		rows.Close()
+	}
+	return out
+}
+
+// Every migration after the client one is applied alone on top of the last, and
+// may only add what laterMigrations lists: old objects keep their definition
+// (a table may gain the listed nullable columns at the end), nothing else is new.
+func TestLaterMigrationsAreAdditive(t *testing.T) {
+	entries, err := os.ReadDir("../../migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var later []string
+	for _, e := range entries {
+		if !e.IsDir() && e.Name() > clientMigration && strings.HasSuffix(e.Name(), ".sql") {
+			later = append(later, e.Name())
+		}
+	}
+	d := openAt(t, filepath.Join(t.TempDir(), "later.db"))
+	if err := Migrate(d, migrationsBefore(t, clientMigration, true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := laterMigrations["20261225100000_approval_send_hold.sql"]; !ok {
+		t.Fatal("the send-hold migration is not covered")
+	}
+	covered := false
+	for _, name := range later {
+		allowed := laterMigrations[name]
+		if name == "20261225100000_approval_send_hold.sql" {
+			covered = true
+		}
+		beforeObjs, beforeCols := schemaOf(t, d), columnsOf(t, d)
+		if err := Migrate(d, migrationsBefore(t, name, true)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		afterObjs, afterCols := schemaOf(t, d), columnsOf(t, d)
+
+		want := map[string]bool{}
+		for _, k := range allowed.newObjects {
+			want[k] = true
+		}
+		for k, o := range beforeObjs {
+			a, ok := afterObjs[k]
+			switch {
+			case !ok:
+				t.Errorf("%s: old object %s vanished", name, k)
+			case a.sql != o.sql && len(allowed.newColumns[o.name]) == 0:
+				t.Errorf("%s: old object %s changed", name, k)
+			}
+		}
+		for k := range afterObjs {
+			if _, old := beforeObjs[k]; !old && !want[k] {
+				t.Errorf("%s: unexpected new object %s", name, k)
+			}
+			delete(want, k)
+		}
+		for k := range want {
+			t.Errorf("%s: expected new object %s is missing", name, k)
+		}
+		// Columns: old tables keep their columns in order; only the listed
+		// nullable, default-free ones are appended.
+		for tbl, oldCols := range beforeCols {
+			now := afterCols[tbl]
+			if len(now) < len(oldCols) {
+				t.Errorf("%s: table %s lost columns", name, tbl)
+				continue
+			}
+			for i, c := range oldCols {
+				if now[i] != c {
+					t.Errorf("%s: column %s.%s changed", name, tbl, c.name)
+				}
+			}
+			var added []string
+			for _, c := range now[len(oldCols):] {
+				added = append(added, c.name)
+				if c.notNull != 0 || c.dflt.Valid || c.pk != 0 {
+					t.Errorf("%s: new column %s.%s is not a plain nullable column", name, tbl, c.name)
+				}
+			}
+			if strings.Join(added, ",") != strings.Join(allowed.newColumns[tbl], ",") {
+				t.Errorf("%s: table %s gained columns %v, allowed %v", name, tbl, added, allowed.newColumns[tbl])
+			}
+		}
+		// A new table's columns are not constrained here; its definition is the
+		// migration's own and is read in review.
+	}
+	if !covered {
+		t.Fatal("the send-hold migration was not applied by this test")
 	}
 }

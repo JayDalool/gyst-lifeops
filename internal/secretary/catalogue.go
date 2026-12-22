@@ -29,6 +29,9 @@ var allowlist = []string{
 	// The only two tools that can lead to a write, and only after Jay taps
 	// Confirm (GYST-269). Offered only when Deps.Proposer is set.
 	"propose_task", "propose_project",
+	// A draft for Jay to confirm with his password (GYST-322). Offered only when
+	// Deps.MailPropose is set, which is only when a mail transport is wired.
+	"propose_mail",
 }
 
 // builders produce the specs. A later chunk adds its builder here (see doc.go).
@@ -214,6 +217,8 @@ type Deps struct {
 	// propose tools are not offered, so a Catalogue built for a GET or for
 	// another agent stays read-only.
 	Proposer Proposer
+	// MailPropose offers propose_mail (GYST-322). False until a transport exists.
+	MailPropose bool
 }
 
 // Catalogue is one turn's set of tools. Build one per turn: freshness is

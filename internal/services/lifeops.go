@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -44,6 +45,19 @@ type Service struct {
 	// it: then nothing is gated. In production app.New always sets it, before
 	// any loop starts.
 	Gate *Integrations
+
+	// The send engine's inputs (GYST-322). Nil MailSender means no mail kind is
+	// registered and no worker runs: the engine is dormant until a transport
+	// (a later PR) is wired. MailGate says whether the company mailbox may send
+	// right now (grant live and its Settings row is "Ask every time"); nil is
+	// closed. MailMACKeyPath is the 0600 key file for the new-address cap and
+	// MailProcessStart the instant this process began; none comes from the
+	// environment.
+	MailSender       MailSender
+	MailGate         func(context.Context) bool
+	MailMACKeyPath   string
+	MailProcessStart time.Time
+	mailMu           sync.Mutex
 
 	// calendarAfterReads is a test seam run after the calendar's project data
 	// reads and before the privacy lookup. Nil in production.

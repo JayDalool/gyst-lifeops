@@ -118,7 +118,7 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 	// has no Sync and the reader only reads the stored copy: a mail or calendar
 	// provider read never runs during a turn, so the write list stays as c11 says
 	// (the calendar.sync job and its tick do the reading).
-	deps := secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}, Proposer: h.Assistant.Proposer()}
+	deps := secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}, Proposer: h.Assistant.Proposer(), MailPropose: h.Service.MailSender != nil}
 	h.wireConnected(r, &deps)
 	cat, err := secretary.New(deps)
 	if err != nil {

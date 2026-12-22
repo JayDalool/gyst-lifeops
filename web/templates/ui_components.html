@@ -35,12 +35,17 @@
 <h3 id="approval-{{.ID}}-title" class="gyst-section-title">{{.Heading}}</h3>
 <dl class="gyst-approval-lines">{{range .Lines}}<div><dt class="gyst-caption">{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
 {{if .Label}}<p class="gyst-banner" data-state="warn" data-approval-tainted>{{template "gyst.icon" "circle-alert"}}<span class="gyst-banner-copy">{{.Label}}</span></p>{{end}}
-{{if eq .State "pending"}}<div class="gyst-approval-actions">
-<form method="post" action="{{.ConfirmURL}}"><input type="hidden" name="hash" value="{{.Hash}}"><button class="gyst-button" type="submit">Confirm</button></form>
-<form method="post" action="{{.DismissURL}}"><button class="gyst-button gyst-button--secondary" type="submit">Dismiss</button></form></div>
-<p class="gyst-caption">Nothing is added until you tap Confirm.</p>
-{{else if eq .State "applied"}}<p class="gyst-state-line" data-state="ok"><span class="gyst-dot" aria-hidden="true"></span>Added{{if .AppliedURL}} · <a href="{{.AppliedURL}}">{{.AppliedText}}</a>{{end}}</p>
-{{else if eq .State "dismissed"}}<p class="gyst-state-line" data-state="idle"><span class="gyst-dot" aria-hidden="true"></span>Dismissed · nothing was added</p>
-{{else if eq .State "expired"}}<p class="gyst-state-line" data-state="warn"><span class="gyst-dot" aria-hidden="true"></span>Expired · nothing was added. Ask again.</p>
+{{if or (eq .State "pending") (eq .State "askagain")}}{{if eq .State "askagain"}}<p class="gyst-state-line" data-state="warn"><span class="gyst-dot" aria-hidden="true"></span>Not sent · the app restarted. Confirm again to send.</p>{{end}}<div class="gyst-approval-actions">
+<form method="post" action="{{.ConfirmURL}}"><input type="hidden" name="hash" value="{{.Hash}}">{{if .NeedsPassword}}<label class="gyst-caption" for="approval-{{.ID}}-pw">Your password</label><input id="approval-{{.ID}}-pw" class="gyst-input" type="password" name="password" autocomplete="current-password" required>{{end}}<button class="gyst-button" type="submit">Confirm</button></form>
+{{if eq .State "pending"}}<form method="post" action="{{.DismissURL}}"><button class="gyst-button gyst-button--secondary" type="submit">Dismiss</button></form>{{end}}</div>
+<p class="gyst-caption">{{if .NeedsPassword}}Nothing is sent until you confirm with your password. After that it waits 20 seconds and you can still cancel.{{else}}Nothing is added until you tap Confirm.{{end}}</p>
+{{else if eq .State "holding"}}<p class="gyst-state-line" data-state="info"><span class="gyst-dot" aria-hidden="true"></span>Sending in about <span data-hold-seconds="{{.HoldSeconds}}">{{.HoldSeconds}}</span> s unless you cancel</p>
+<form method="post" action="{{.CancelURL}}"><button class="gyst-button gyst-button--secondary" type="submit">Cancel</button></form>
+{{else if eq .State "sending"}}<p class="gyst-state-line" data-state="info"><span class="gyst-dot" aria-hidden="true"></span>Sending</p>
+{{else if eq .State "unknown"}}<p class="gyst-state-line" data-state="warn"><span class="gyst-dot" aria-hidden="true"></span>Not known whether it was sent. Check Sent before you send it again.</p>
+{{else if eq .State "failed"}}<p class="gyst-state-line" data-state="crit"><span class="gyst-dot" aria-hidden="true"></span>Not sent · nothing left your mailbox</p>
+{{else if eq .State "applied"}}<p class="gyst-state-line" data-state="ok"><span class="gyst-dot" aria-hidden="true"></span>{{if .NeedsPassword}}Sent{{else}}Added{{end}}{{if .AppliedURL}} · <a href="{{.AppliedURL}}">{{.AppliedText}}</a>{{end}}</p>
+{{else if eq .State "dismissed"}}<p class="gyst-state-line" data-state="idle"><span class="gyst-dot" aria-hidden="true"></span>{{if .NeedsPassword}}Cancelled · nothing was sent{{else}}Dismissed · nothing was added{{end}}</p>
+{{else if eq .State "expired"}}<p class="gyst-state-line" data-state="warn"><span class="gyst-dot" aria-hidden="true"></span>Expired · nothing was {{if .NeedsPassword}}sent{{else}}added{{end}}. Ask again.</p>
 {{else}}<p class="gyst-state-line" data-state="crit"><span class="gyst-dot" aria-hidden="true"></span>Not added</p>{{end}}
 </section>{{end}}

@@ -45,7 +45,13 @@ var (
 // SecretaryActions are the approval Actions this package owns, for
 // approvals.Service.Register.
 func (s *Service) SecretaryActions() []approvals.Action {
-	return []approvals.Action{&taskCreate{s: s}, &projectCreate{s: s}}
+	acts := []approvals.Action{&taskCreate{s: s}, &projectCreate{s: s}}
+	if s.MailSender != nil {
+		// Only with a transport wired (GYST-322): without one a confirmed send could
+		// never leave, so the kind does not exist.
+		acts = append(acts, &mailSend{s: s})
+	}
+	return acts
 }
 
 // strictDecode reads exactly one JSON object with no unknown field and nothing
