@@ -148,13 +148,17 @@ func (o *OAuthConnector) TestAccount(ctx context.Context, grant, label string, a
 		}
 	case perr == nil && status == http.StatusUnauthorized:
 		outcome, code = testReconnect, "unauthorized"
-	case perr == nil && status == http.StatusForbidden:
-		outcome, code = testScope, "scope_missing"
 	}
-	// A refresh that was refused (ErrConnectAgain) is the same word as a 401.
+	// No 403 or 429 means a missing scope (GYST-270, Google's errors page: its 403s
+	// are rate limits, quotas and a calendar rule). A missing scope is known only
+	// from the granted-scope list, at connect and on each refresh. Every other
+	// answer stays the default above: provider_unreachable, tried again on the
+	// next test or sync.
+	// A refresh that was refused (ErrConnectAgain) is the same word as a 401. A
+	// refresh whose granted-scope list lacked a scope (accessFor) keeps its own word.
 	if perr != nil {
-		if fresh := o.accountByRef(ctx, grant, acct.AccountRef); fresh != nil && fresh.LastTestOutcome == testReconnect {
-			outcome, code = testReconnect, fresh.LastErrorCode
+		if fresh := o.accountByRef(ctx, grant, acct.AccountRef); fresh != nil && (fresh.LastTestOutcome == testReconnect || fresh.LastTestOutcome == testScope) {
+			outcome, code = fresh.LastTestOutcome, fresh.LastErrorCode
 		}
 	}
 	if err := o.Svc.Repo.SetAccountStatus(context.WithoutCancel(ctx), grant, acct.AccountRef, outcome, code, clock.FormatInstant(o.Svc.Now())); err != nil {

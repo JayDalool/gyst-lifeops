@@ -80,10 +80,14 @@ type CalendarEvent struct {
 type CalendarSnapshot struct {
 	Events   []CalendarEvent
 	SyncedAt time.Time
+	// Hidden counts events the reader left out because their raw title tripped
+	// the Guard (GYST-270). The brief says how many, never which.
+	Hidden int
 }
 
-// CalendarReader is filled by the calendar chunks (C-1, C-4). Nil until then.
-// An implementation must return the events and their synced-at from one read.
+// CalendarReader is filled by StoredCalendar (GYST-270), which reads the stored
+// copy of the main account's primary calendar. Nil means "not connected": the
+// brief then says connected:false. An implementation must return the events and their synced-at from one read.
 type CalendarReader interface {
 	Events(day Day) (CalendarSnapshot, error)
 }
@@ -295,6 +299,7 @@ func (c *Catalogue) briefCalendar(day Day, asOf func(time.Time) any) (json.RawMe
 	}
 	stale := snap.SyncedAt.IsZero() || c.deps.Service.Now().Sub(snap.SyncedAt) >= freshLimit[SourceCalendar]
 	loc := c.deps.Service.Location()
+	c.noteSkips(snap.Hidden)
 	type item struct {
 		Start string   `json:"start"`
 		End   string   `json:"end"`
@@ -313,7 +318,11 @@ func (c *Catalogue) briefCalendar(day Day, asOf func(time.Time) any) (json.RawMe
 		if listed == nil {
 			listed = []item{}
 		}
-		return map[string]any{"as_of": asOf(snap.SyncedAt), "stale": stale, "connected": true, "events": listed, "total": len(items), "more": more}
+		res := map[string]any{"as_of": asOf(snap.SyncedAt), "stale": stale, "connected": true, "events": listed, "total": len(items), "more": more}
+		if snap.Hidden > 0 {
+			res["hidden_sensitive"] = snap.Hidden
+		}
+		return res
 	})
 	return raw, snap.SyncedAt
 }

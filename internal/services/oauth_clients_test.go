@@ -380,8 +380,10 @@ func TestOAuthProfilesAllowOnlyTheConnectionTest(t *testing.T) {
 		allowed string
 		refused []string
 	}{
+		// GYST-270: the primary events read is allowed on purpose (see
+		// TestCalendarProfileAllowsOnlyThePrimaryEventsRead); everything else is not.
 		{GoogleCalendarProfile(), "https://www.googleapis.com/calendar/v3/users/me/calendarList/primary?fields=id", []string{
-			"https://www.googleapis.com/calendar/v3/calendars/primary/events",
+			"https://www.googleapis.com/calendar/v3/calendars/primary/events/abc",
 			"https://www.googleapis.com/calendar/v3/users/me/calendarList/primary?fields=id&x=1"}},
 		{GoogleMailProfile(), "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress", []string{
 			"https://gmail.googleapis.com/gmail/v1/users/me/messages/send",

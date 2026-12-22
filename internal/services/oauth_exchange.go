@@ -302,6 +302,19 @@ func (o *OAuthConnector) accessFor(ctx context.Context, grant, ref string) (seal
 		o.cache.drop(key)
 		return sealbox.Secret{}, ErrConnectAgain
 	}
+	// GYST-270: a refresh answer that lists the granted scopes is checked with the
+	// parser the connect uses. A registry scope absent from the list means the
+	// owner took a permission away: scope_missing, nothing cached, no call made.
+	// An answer with no scope field says nothing (Google's connect is strict, so
+	// absent here means "not reported", never "missing"): the check is skipped and
+	// an existing scope_missing is left alone below. This runs after the rotated
+	// saved credential is committed, so a rotation is never lost.
+	scopeReported := tok.Extra("scope") != nil
+	if scopeReported && p.ScopesMissing(grantedScopes(tok)) {
+		o.cache.drop(key)
+		o.setStatus(ctx, grant, acct, testScope, "scope_missing", "scope_missing")
+		return sealbox.Secret{}, ErrConnectAgain
+	}
 	// The library stamps Expiry on the real clock; the cache runs on the
 	// service's clock (the same in production, pinned in tests), so keep the
 	// remaining lifetime, not the instant.
@@ -310,7 +323,10 @@ func (o *OAuthConnector) accessFor(ctx context.Context, grant, ref string) (seal
 		exp = o.Svc.Now().Add(time.Until(tok.Expiry))
 	}
 	o.cache.put(key, accessEntry{uid: opened.Row.UID, generation: gen, epoch: opened.Row.Epoch, token: tok.AccessToken, expiry: exp})
-	if acct != nil && acct.LastErrorCode != "" && acct.LastErrorCode != ErrCodeScopeUnreported {
+	// An answer with no scope field must not clear a scope_missing that an earlier
+	// answer (or the connect) found: it proves nothing about the scopes.
+	stillMissing := acct != nil && acct.LastTestOutcome == testScope && !scopeReported
+	if acct != nil && acct.LastErrorCode != "" && acct.LastErrorCode != ErrCodeScopeUnreported && !stillMissing {
 		o.setStatus(ctx, grant, acct, "ok", "", "ok")
 	}
 	return sealbox.NewSecret([]byte(tok.AccessToken)), nil

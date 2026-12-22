@@ -182,7 +182,7 @@ func TestAssistantImports(t *testing.T) {
 	}
 }
 
-// c11 scope: the Catalogue offers exactly the 14 read-only tools, none proposes
+// c11 scope: the Catalogue offers exactly the 15 read-only tools, none proposes
 // or writes, and the turn builds it with Hevy as its only syncer.
 func TestAssistantOffersOnlyCatalogueTools(t *testing.T) {
 	r := newRig(t, text("ok"))
@@ -190,7 +190,7 @@ func TestAssistantOffersOnlyCatalogueTools(t *testing.T) {
 	names := r.catalogue().Names()
 	want := []string{"get_health_today", "get_health_plan", "get_weight_trend", "get_training_summary", "get_recent_workouts",
 		"get_exercise_progress", "get_hevy_routines", "get_food_products", "get_daily_checklist",
-		"get_day_brief", "list_tasks", "list_projects", "get_prayer_times", "get_courses"}
+		"get_day_brief", "list_tasks", "list_projects", "get_prayer_times", "get_courses", "get_connected_accounts"}
 	sort.Strings(names)
 	sort.Strings(want)
 	if fmt.Sprint(names) != fmt.Sprint(want) {

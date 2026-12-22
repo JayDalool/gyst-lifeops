@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"lifeops-tracker/internal/assistant"
@@ -112,9 +114,13 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Only Hevy is wired as a syncer (secretary.New always adds it): calendar and
-	// mail never run during a turn, so the write list stays as c11 says.
-	cat, err := secretary.New(secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}, Proposer: h.Assistant.Proposer()})
+	// Hevy is wired as a syncer (secretary.New always adds it). The calendar slot
+	// has no Sync and the reader only reads the stored copy: a mail or calendar
+	// provider read never runs during a turn, so the write list stays as c11 says
+	// (the calendar.sync job and its tick do the reading).
+	deps := secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}, Proposer: h.Assistant.Proposer()}
+	h.wireConnected(r, &deps)
+	cat, err := secretary.New(deps)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -267,4 +273,52 @@ func secretaryNotice(marker string) string {
 		return secretaryMsgOff
 	}
 	return ""
+}
+
+// wireConnected fills the Secretary's calendar reader and accounts list from the
+// stored copy and the account rows (GYST-270). Deps.Calendar is set only when the
+// grant is on and the main account has a saved credential; otherwise it stays
+// nil and the brief says connected:false.
+func (h *Handler) wireConnected(r *http.Request, deps *secretary.Deps) {
+	if h.OAuth != nil && h.Service != nil && h.Service.Gate != nil {
+		deps.Accounts = connectedAccounts{h: h}
+	}
+	if h.Calendar == nil || !h.Calendar.Connected(r.Context()) {
+		return
+	}
+	src := storedCalendar{svc: h.Calendar}
+	deps.Calendar = secretary.StoredCalendar(src, h.Service.Location())
+	deps.Syncers = map[string]secretary.Syncer{secretary.SourceCalendar: secretary.StoredCalendarSyncer(src, func() bool { return h.Calendar.Connected(r.Context()) })}
+}
+
+// storedCalendar adapts the calendar sync to secretary.CalendarSource.
+type storedCalendar struct{ svc *services.CalendarSyncer }
+
+func (s storedCalendar) Stored(ctx context.Context, from, to time.Time) ([]secretary.CalendarEvent, time.Time, error) {
+	rows, at, err := s.svc.Stored(ctx, from, to)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	out := make([]secretary.CalendarEvent, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, secretary.CalendarEvent{Start: r.Start, End: r.End, Busy: r.Busy, Title: r.Title})
+	}
+	return out, at, nil
+}
+
+// connectedAccounts adapts AccountStates to secretary.AccountLister: label and
+// state word only, "off" for a service whose gate is off.
+type connectedAccounts struct{ h *Handler }
+
+func (c connectedAccounts) Accounts(ctx context.Context, service string) ([]secretary.ConnectedAccount, error) {
+	off := c.h.Service.Gate.Allowed(ctx, service) != nil
+	var out []secretary.ConnectedAccount
+	for _, st := range c.h.OAuth.AccountStates(ctx, service) {
+		word := st.State
+		if off {
+			word = secretary.AccountOff
+		}
+		out = append(out, secretary.ConnectedAccount{Label: st.Label, State: word})
+	}
+	return out, nil
 }

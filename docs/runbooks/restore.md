@@ -223,7 +223,7 @@ else
   MODE=$(sudo stat -c '%a' data/lifeops.db)
   echo "$OLD owner $OWN mode $MODE"
   sudo install -d -m 700 "$OLD"
-  for f in lifeops.db lifeops.db-wal lifeops.db-shm; do
+  for f in lifeops.db lifeops.db-wal lifeops.db-shm sync.db sync.db-wal sync.db-shm; do
     if sudo test -e "data/$f"; then sudo mv "data/$f" "$OLD/"; fi
   done
   sudo ls "$OLD"
@@ -231,9 +231,16 @@ else
 fi
 ```
 
-All three files must leave `data/`: `sudo ls data` must show no `lifeops.db*`.
-A stale `-wal` or `-shm` left beside a restored file can be replayed onto it and
-corrupt it.
+All six files must leave `data/`: `sudo ls data` must show no `lifeops.db*` and no
+`sync.db*`. A stale `-wal` or `-shm` left beside a restored file can be replayed
+onto it and corrupt it.
+
+`data/sync.db` is the Secretary's stored copy of calendar events (ADR 0002,
+GYST-270). It is not in the backup and is not restored: it is moved aside with the
+main database and made again, empty, when the app starts. Restore means re-sync:
+the calendar fills again at the next 15-minute sync. A `sync.broken-*.db` file in
+`data/` is a copy the app set aside by itself; it holds no secret and may be
+deleted by hand.
 
 ### B5. Install the backup with the original owner and mode
 
@@ -241,8 +248,9 @@ corrupt it.
 ( set -eu
   : "${BK:?}" "${OWN:?}" "${MODE:?}"
   sudo test -f "$BK" || { echo "STOP: $BK is not a file"; exit 1; }
-  if ! sudo test ! -e data/lifeops.db -a ! -e data/lifeops.db-wal -a ! -e data/lifeops.db-shm; then
-    echo "STOP: a lifeops.db* file is still in data/. Go back to B4."; exit 1
+  if ! sudo test ! -e data/lifeops.db -a ! -e data/lifeops.db-wal -a ! -e data/lifeops.db-shm \
+       -a ! -e data/sync.db -a ! -e data/sync.db-wal -a ! -e data/sync.db-shm; then
+    echo "STOP: a lifeops.db* or sync.db* file is still in data/. Go back to B4."; exit 1
   fi
   sudo install -m "$MODE" -o "${OWN%:*}" -g "${OWN#*:}" "$BK" data/lifeops.db
   sudo stat -c '%u:%g %a' data/lifeops.db
@@ -322,10 +330,10 @@ OLD=      # example: OLD=data/backups/pre-restore-20260101T000000Z
   T=${OLD##*pre-restore-}
   docker compose stop gyst-lifeops
   sudo install -d -m 700 "data/backups/failed-restore-$T"
-  for f in lifeops.db lifeops.db-wal lifeops.db-shm; do
+  for f in lifeops.db lifeops.db-wal lifeops.db-shm sync.db sync.db-wal sync.db-shm; do
     if sudo test -e "data/$f"; then sudo mv "data/$f" "data/backups/failed-restore-$T/"; fi
   done
-  for f in lifeops.db lifeops.db-wal lifeops.db-shm; do
+  for f in lifeops.db lifeops.db-wal lifeops.db-shm sync.db sync.db-wal sync.db-shm; do
     if sudo test -e "$OLD/$f"; then sudo mv "$OLD/$f" "data/$f"; fi
   done
   if ! sudo test -f data/lifeops.db; then

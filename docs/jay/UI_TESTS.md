@@ -1,3 +1,4 @@
+- [ ] GYST-270 · After Calendar connect, ask Secretary "what is on today"; titles match Google · /assistant
 - [ ] GYST-290 · Client card: Saved, last 4 only; light, dark · /settings#integrations
 - [ ] GYST-304 · After release: one real mixed-plate photo, no repeats, all four values per entry · /health/nutrition
 - [ ] GYST-195 · Camera review: type a value near the AI figure, no AI label · after merge

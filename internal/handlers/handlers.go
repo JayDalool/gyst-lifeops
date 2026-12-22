@@ -36,7 +36,10 @@ type Handler struct {
 	Service *services.Service
 	// OAuth is the Google and Zoho connect flow (GYST-291). Nil in tests that
 	// don't use it and when GYST_OAUTH_BASE_URL is unset: Connect is then off.
-	OAuth       *services.OAuthConnector
+	OAuth *services.OAuthConnector
+	// Calendar is the stored copy of the primary Google calendar (GYST-270). Nil
+	// when data/sync.db is not open: the Secretary then says "not connected".
+	Calendar    *services.CalendarSyncer
 	TemplateDir string
 	// AllowPublicFeeds gates the plain .ics feed routes (session required). Off by
 	// default (production-safe); the tokenized /calendar/feed/{token} routes are

@@ -109,6 +109,9 @@
 //     required for a spec with Sources: register refuses one without it.
 //  2. Add the tool's name to allowlist, in offer order, and to the literal in
 //     TestRegistryEqualsAllowlist. This is the reviewed step.
+//     (The calendar is wired this way: StoredCalendar reads the stored copy of the
+//     primary Google calendar and a Syncer with no Sync fills the freshness slot;
+//     the reading itself is the calendar.sync job, never a turn.)
 //  3. Pass the data source in Deps (for example Deps.Calendar, a
 //     CalendarReader, whose Events returns the events and the synced-at of the
 //     copy they came from in one read, so the brief's as_of describes the rows
