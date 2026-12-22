@@ -42,6 +42,21 @@ type integrationRow struct {
 	// Grant is set on the OAuth grants, which also show their client pair.
 	Grant  bool
 	Client clientRow
+	// Accounts and the Connect button (GYST-291). Labels and fixed state words
+	// only: no address, ref, scope or time of a token is ever on the card.
+	Accounts     []accountRow
+	ConnectLabel string // the label the Connect button starts; "" hides it
+	ConnectText  string
+}
+
+type accountRow struct {
+	Label     string
+	State     string // connected, reconnect, unreachable, not_connected
+	StateText string
+}
+
+var accountStateText = map[string]string{
+	"connected": "Connected", "reconnect": "Reconnect needed", "unreachable": "Provider unreachable", "not_connected": "Not connected",
 }
 
 // clientRow is the whole of what the card knows about a client pair: that it is
@@ -116,13 +131,49 @@ func (h *Handler) integrationsCard(r *http.Request, notice, errText string) inte
 					row.Client.SavedOn = pair.SavedAt[:10]
 				}
 			}
+			h.fillAccounts(r, &row, st.Gate == "on")
 		}
 		card.Rows = append(card.Rows, row)
 	}
 	return card
 }
 
+// fillAccounts adds the grant's accounts and its Connect button. C1a offers the
+// grant's first label (main, or company on Zoho); the picker for the others is
+// GYST-291 C1b.
+func (h *Handler) fillAccounts(r *http.Request, row *integrationRow, gateOn bool) {
+	if h.OAuth == nil || h.OAuth.BaseURL == "" {
+		return
+	}
+	for _, a := range h.OAuth.AccountStates(r.Context(), row.Name) {
+		row.Accounts = append(row.Accounts, accountRow{Label: a.Label, State: a.State, StateText: accountText(a)})
+	}
+	p, ok := h.OAuth.Providers[row.Name]
+	if !ok || !gateOn || !row.Client.Saved {
+		return
+	}
+	row.ConnectLabel = p.Labels[0]
+	row.ConnectText = "Connect " + row.ConnectLabel
+	for _, a := range row.Accounts {
+		if a.Label == row.ConnectLabel {
+			row.ConnectText = "Connect " + row.ConnectLabel + " again"
+		}
+	}
+}
+
+// accountText is fixed words only. A Zoho connect whose token answer left the
+// scope field out says so; no provider text is ever shown.
+func accountText(a services.AccountState) string {
+	if a.ScopeUnreported {
+		return "Connected. Zoho did not list the permissions it gave."
+	}
+	return accountStateText[a.State]
+}
+
 func integrationsNotice(marker string) string {
+	if t := connectNotice(marker); t != "" {
+		return t
+	}
 	switch marker {
 	case "revoked":
 		return integMsgRevoked

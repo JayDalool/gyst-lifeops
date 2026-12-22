@@ -203,6 +203,16 @@ func New(cfg Config) (*App, error) {
 		spawn("training", service.RunTrainingSync)
 	}
 	webHandler := handlers.New(service, cfg.TemplateDir)
+	// GYST-291: the registry is validated at every start, with or without a base
+	// URL; without one, Connect is refused and the card shows no button.
+	oauth, oerr := services.NewOAuthConnector(service, cfg.OAuthBaseURL, cfg.ZohoRegion)
+	if oerr != nil {
+		cancelPush()
+		database.Close()
+		return nil, fmt.Errorf("oauth registry: %w", oerr)
+	}
+	oauth.Logger = logger
+	webHandler.OAuth = oauth
 	webHandler.AllowPublicFeeds = cfg.AllowPublicFeeds
 	webHandler.Jobs = jobs // the admin page reads the gate; before Start it says the runner has not started
 	webHandler.HealthSyncToken = cfg.HealthSyncToken

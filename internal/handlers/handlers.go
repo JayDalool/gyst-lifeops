@@ -33,7 +33,10 @@ import (
 )
 
 type Handler struct {
-	Service     *services.Service
+	Service *services.Service
+	// OAuth is the Google and Zoho connect flow (GYST-291). Nil in tests that
+	// don't use it and when GYST_OAUTH_BASE_URL is unset: Connect is then off.
+	OAuth       *services.OAuthConnector
 	TemplateDir string
 	// AllowPublicFeeds gates the plain .ics feed routes (session required). Off by
 	// default (production-safe); the tokenized /calendar/feed/{token} routes are
@@ -436,6 +439,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.today(w, r)
+	case "integrations":
+		// GET /integrations/{google|zoho}/callback: the provider's return
+		// (GYST-291). Behind the session guard like every route but the exempt list.
+		if len(segments) == 3 && segments[2] == "callback" && (segments[1] == "google" || segments[1] == "zoho") {
+			h.oauthCallback(w, r, segments[1])
+			return
+		}
+		notFound(w, r)
 	case "today":
 		h.today(w, r)
 	case "galaxy":
@@ -2500,6 +2511,12 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 	// on again (GYST-201). Each needs the password on that request.
 	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "revoke" || segments[2] == "on") {
 		h.integrationsPost(w, r, segments[2] == "on")
+		return
+	}
+	// POST /settings/integrations/connect and /test: start an account's sign-in at
+	// the provider, and one read-only connection test (GYST-291).
+	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "connect" || segments[2] == "test") {
+		h.integrationsConnectPost(w, r, segments[2] == "test")
 		return
 	}
 	// POST /settings/integrations/client and /client/remove: a grant's OAuth

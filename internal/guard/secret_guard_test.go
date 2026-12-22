@@ -21,6 +21,7 @@ var revealAllowed = map[string]bool{
 	"internal/services/credentials.go":      true,
 	"internal/services/scoped_transport.go": true, // attaches the token to an allowed request, nowhere else
 	"internal/services/ai_key_move.go":      true, // hands the saved AI key to the provider client, as AIEffective always did (K5)
+	"internal/services/oauth_exchange.go":   true, // GYST-291: the refresh credential and client secret go to the token library, nowhere else
 }
 
 func revealCallers(fset *token.FileSet, file *ast.File) []token.Pos {
