@@ -216,7 +216,7 @@
   <h2 class="section-title">Integrations</h2>
   <p class="meta measure mt-8">Switching one off stops its requests at once and keeps it off, even after a restore. The Hevy, GitHub, Jira and Slack tokens stay in the server environment; GYST only stops using them, so remove the variable on the server too. The Google and Zoho client secrets are saved here, sealed on the server, and never shown again.</p>
   {{with .Integrations.Notice}}<p class="meta mt-8" role="status">{{.}}</p>{{end}}
-  {{with .Integrations.Error}}<p class="warn-note mt-8" role="alert">{{.}}</p>{{end}}
+  {{with .Integrations.Error}}<p class="warn-note mt-8" role="alert" data-integrations-error>{{.}}</p><script defer src="/static/js/settings-integrations.js?v=int-err-1"></script>{{end}}
   <ul class="list mt-8">
   {{range .Integrations.Rows}}
     <li data-integration="{{.Name}}" data-integration-state="{{.State}}">

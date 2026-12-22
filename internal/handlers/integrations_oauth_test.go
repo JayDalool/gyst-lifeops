@@ -213,3 +213,44 @@ func TestClientEntryLeaksNothingAndAuditsFixedWords(t *testing.T) {
 		t.Fatal("no audit rows: the scan proves nothing")
 	}
 }
+
+// GYST-312: a failed client save answers with the error inside the Integrations
+// card, and the page brings it into view and lands on #integrations.
+func TestFailedClientSaveShowsItsErrorOnTheCard(t *testing.T) {
+	f := integFixture(t)
+	f.freshLimiter()
+	wrong := clientForm(leakscan.Planted()[10].Value)
+	wrong.Set("password", "not-the-sign-in-"+testPassword)
+	rec := f.integPost("/settings/integrations/client", wrong, oauthPrivateHost)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong sign-in = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	i := strings.Index(body, `id="integrations"`)
+	if i < 0 {
+		t.Fatal("no Integrations card on the error page")
+	}
+	card := body[i : i+strings.Index(body[i:], "</section>")]
+	if !strings.Contains(card, `role="alert" data-integrations-error>`+html.EscapeString(integMsgPassword)) {
+		t.Errorf("the error is not on the card: %.300s", card)
+	}
+	if !strings.Contains(card, "/static/js/settings-integrations.js") {
+		t.Error("the card does not load the script that brings the error into view")
+	}
+	if strings.Contains(body[:i], "data-integrations-error") {
+		t.Error("the error also shows above the card")
+	}
+	js, err := os.ReadFile("../../web/static/js/settings-integrations.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"#integrations", "scrollIntoView", "replaceState"} {
+		if !strings.Contains(string(js), want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	ok := f.do(http.MethodGet, "/settings", nil).Body.String()
+	if strings.Contains(ok, "settings-integrations.js") {
+		t.Error("the script loads with no error to show")
+	}
+}
