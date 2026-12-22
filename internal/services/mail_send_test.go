@@ -598,3 +598,43 @@ func TestMailCardStates(t *testing.T) {
 		t.Fatalf("ask-again card %+v", cs[1])
 	}
 }
+
+// A crash between the attempt stamp and the outcome leaves a stamp and no audit
+// row; the startup sweep writes the one missing unknown row, once, and the row is never sent.
+func TestMailCrashAfterStampGetsOneUnknownAuditRow(t *testing.T) {
+	r := newMailRig(t)
+	ctx := context.Background()
+	id := r.confirmed(okMail)
+	r.advance(services.MailHold + time.Second)
+	// The crash: the stamp is committed, the process dies before the provider call and the audit row.
+	tx, err := r.env.Svc.Repo.BeginTx(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := r.env.Svc.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
+	if ok, err := r.env.Svc.Repo.StampSendAttemptTx(tx, id, now, r.start.UTC().Format("2006-01-02T15:04:05.000000000Z")); err != nil || !ok {
+		t.Fatalf("stamp: %v %v", ok, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if r.sendRows("unknown") != 0 {
+		t.Fatal("an audit row exists before the sweep")
+	}
+	if got := r.env.Svc.SweepUnauditedMailAttempts(ctx); got != 1 {
+		t.Fatalf("swept %d", got)
+	}
+	if got := r.env.Svc.SweepUnauditedMailAttempts(ctx); got != 0 || r.sendRows("unknown") != 1 {
+		t.Fatalf("second sweep %d, unknown rows %d", got, r.sendRows("unknown"))
+	}
+	r.advance(time.Minute)
+	r.env.Svc.SendDueMail(ctx)
+	if r.sender.n() != 0 || r.status(id) != "applying" {
+		t.Fatalf("calls %d status %s", r.sender.n(), r.status(id))
+	}
+	// A finished attempt is not swept again: its own row exists.
+	id2 := r.sendOnce(okMail)
+	if got := r.env.Svc.SweepUnauditedMailAttempts(ctx); got != 0 || r.status(id2) != "applied" || r.sendRows("sent") != 1 {
+		t.Fatalf("sweep %d status %s", got, r.status(id2))
+	}
+}

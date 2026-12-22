@@ -289,3 +289,26 @@ func (r *Repository) CountSendAttempts(ctx context.Context, kind, since string) 
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approval_requests WHERE kind = ? AND attempt_at >= ?`, kind, since).Scan(&n)
 	return n, err
 }
+
+// UnauditedSendAttempts lists the rows of kind that carry an attempt stamp, are
+// still applying and have no audit row of the action: a crash between the stamp
+// and the outcome (GYST-322). target_ref of the audit row is "approval:<id>".
+func (r *Repository) UnauditedSendAttempts(ctx context.Context, kind, action string) ([]ApprovalRequest, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+approvalCols+` FROM approval_requests a
+		WHERE kind = ? AND status = 'applying' AND attempt_at IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.action = ? AND e.target_ref = 'approval:' || a.id)
+		ORDER BY id`, kind, action)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ApprovalRequest
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
