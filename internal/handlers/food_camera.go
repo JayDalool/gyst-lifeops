@@ -182,6 +182,15 @@ type photoReview struct {
 // an AI estimate; with no estimate either, the review asks Jay for the values.
 func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoResult) photoReview {
 	out := photoReview{Items: make([]photoReviewItem, 0, len(res.Items)), Uncertainties: res.Uncertainties, Questions: res.Questions}
+	// GYST-304: the stored estimates below cover every model item, so each kept
+	// row keeps its original Idx; confirm reads the estimate that belongs to it,
+	// never a neighbour's, whichever items the merge leaves out.
+	keep, notes := mergePhotoItems(res.Items)
+	out.Uncertainties = append(append([]string{}, res.Uncertainties...), notes...)
+	kept := make(map[int]bool, len(keep))
+	for _, i := range keep {
+		kept[i] = true
+	}
 	est := make([]*float64, len(res.Items))
 	estNut := make([]*models.Nutrients, len(res.Items))
 	aiFood := make([]bool, len(res.Items))
@@ -195,6 +204,9 @@ func (h *Handler) buildPhotoReview(r *http.Request, res healthcoach.FoodPhotoRes
 		if it.Est != nil {
 			kcal, p, c, f := it.Est.Kcal, it.Est.ProteinG, it.Est.CarbsG, it.Est.FatG
 			estNut[i] = &models.Nutrients{Kcal: &kcal, ProteinG: &p, CarbsG: &c, FatG: &f}
+		}
+		if !kept[i] {
+			continue
 		}
 		out.Items = append(out.Items, photoReviewItem{FoodPhotoItem: it, Idx: i, Match: match, AskGrams: it.Confidence < 0.5 || !it.Visible})
 	}
@@ -439,6 +451,7 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 	meal := services.CameraMeal{IdempotencyKey: in.Nonce, MealSlot: in.Slot, Portion: in.Portion,
 		Decide: in.Script == services.CameraReviewScript}
 	seen := map[int]bool{}
+	seenName := map[string]bool{}
 	for _, it := range in.Items {
 		if it.Idx != nil {
 			if seen[*it.Idx] {
@@ -446,6 +459,16 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 				return
 			}
 			seen[*it.Idx] = true
+			// GYST-304: two photo rows of one food would be saved as two entries.
+			// Only rows from the photo (with idx) are compared: a row Jay added by
+			// hand, or food already in the diary, is his to repeat.
+			if k := photoName(it.Name); k != "" {
+				if seenName[k] {
+					writeJSONError(w, http.StatusBadRequest, "Check the review: "+plainName(it.Name)+" is listed twice. Change the grams of one, or remove one. Nothing was saved.")
+					return
+				}
+				seenName[k] = true
+			}
 			if *it.Idx < 0 || *it.Idx >= len(n.est) {
 				writeJSONError(w, http.StatusBadRequest, "Check the review: unknown photo item.")
 				return

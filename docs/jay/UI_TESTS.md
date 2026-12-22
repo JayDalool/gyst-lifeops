@@ -1,3 +1,4 @@
+- [ ] GYST-304 · After release: one real mixed-plate photo, no repeats, all four values per entry · /health/nutrition
 - [ ] GYST-195 · Camera review: type a value near the AI figure, no AI label · after merge
 - [ ] GYST-293 · /lab/voice with GYST_LAB_VOICE=1: opens by URL only, mic asks, 390 px · /lab/voice
 - [ ] GYST-298 · Secretary in menu; /assistant off says so, links to Settings; 375 and 1280 · /assistant

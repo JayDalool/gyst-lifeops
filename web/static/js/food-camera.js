@@ -386,7 +386,8 @@
       else if (aiAny()) tags.appendChild(tag('Nutrition: AI estimate for ' + aiValueNames(AI_FIELDS.filter(aiField)) + '; other values are yours'));
       else if (aiEst) tags.appendChild(tag('Nutrition: yours'));
       else if (FIELDS.some(function (f) { return nut[f[0]].value !== ''; })) tags.appendChild(tag('Nutrition: yours'));
-      else tags.appendChild(tag('No nutrition yet', true));
+      // GYST-304: say plainly what is missing and what to do, never a blank or 0.
+      else tags.appendChild(tag('Nutrition missing: type it or Swap', true));
     }
     function updateSteppers() {
       var g = gramsNow();

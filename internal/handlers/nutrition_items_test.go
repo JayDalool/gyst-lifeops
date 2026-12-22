@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"lifeops-tracker/internal/healthcoach"
 	"lifeops-tracker/internal/models"
 )
 
@@ -133,13 +135,13 @@ func TestNutritionDiaryValidationRerenders400(t *testing.T) {
 	if diaryCount(t, h) != 0 {
 		t.Fatal("a refused add wrote an item")
 	}
-	// A food with no kcal logs fine and reads "kcal unknown", never 0.
+	// A food with no kcal logs fine and names what is missing, "calories, carbs, fat missing" (GYST-304), never 0.
 	rec := itemsDo(h, "POST", "/health/nutrition/items", url.Values{"food_ref": {foodID}, "key": {key}, "amount": {"1"}, "slot": {"lunch"}}, nil)
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("add: %d", rec.Code)
 	}
 	page := itemsDo(h, "GET", "/health/nutrition", nil, nil).Body.String()
-	if !strings.Contains(page, "kcal unknown") || strings.Contains(page, "partial · ") {
+	if !strings.Contains(page, "calories, carbs, fat missing") || strings.Contains(page, "partial · ") {
 		t.Fatalf("an item with no kcal must read unknown, and a total of nothing is not partial: %s", page)
 	}
 	itemsAddFood(t, h, "Test lentil stew", viewFloat(300))
@@ -244,4 +246,76 @@ func TestNutritionGystDayShowsReferenceNotCounted(t *testing.T) {
 	if page := itemsDo(h, "GET", "/today", nil, nil).Body.String(); strings.Contains(page, "Waiting for sync") {
 		t.Fatal("Today says Waiting for sync on a GYST day")
 	}
+}
+
+// GYST-304 c3/c4: a saved prepared dish shows all four values, or names what is
+// missing; a nil value is never drawn as 0, and an old all-zero AI row keeps
+// its stored values and is not relabelled "Nutrition missing".
+func TestDiaryRowShowsAllFourValuesOrSaysWhichAreMissing(t *testing.T) {
+	row := func(h *Handler, name string) string {
+		body := estGetPage(t, h, "/health/nutrition")
+		return betweenOn(t, "/health/nutrition", body, name+"</span>", "<form")
+	}
+	t.Run("all four", func(t *testing.T) {
+		h := testHandler(t)
+		confirmStew(t, h, analyzeStew(t, h).Nonce, nil)
+		r := row(h, "Test stew")
+		for _, want := range []string{"300 g", "about 600 kcal", "30 g protein", "60 g carbs", "18 g fat", "AI estimate"} {
+			if !strings.Contains(r, want) {
+				t.Errorf("row lacks %q: %s", want, r)
+			}
+		}
+		if strings.Contains(r, "missing") {
+			t.Errorf("a complete row says missing: %s", r)
+		}
+	})
+	t.Run("no grams so no estimate", func(t *testing.T) {
+		h := testHandler(t)
+		rv := cameraAnalyze(t, h, healthcoach.FoodPhotoResult{Items: []healthcoach.FoodPhotoItem{{Name: "test stew", Role: "main", Confidence: 0.9, Visible: true, Est: stewEst()}}, Uncertainties: []string{}, Questions: []string{}})
+		b, _ := json.Marshal(map[string]any{"nonce": rv.Nonce, "slot": "dinner", "items": []map[string]any{{"idx": 0, "name": "Test stew", "grams": 300}}})
+		if w := cameraConfirmDo(h, string(b), nil); w.Code != http.StatusOK {
+			t.Fatalf("confirm %d: %s", w.Code, w.Body.String())
+		}
+		r := row(h, "Test stew")
+		if !strings.Contains(r, "Nutrition missing") || strings.Contains(r, "0 kcal") {
+			t.Errorf("row %s", r)
+		}
+		for _, bad := range []string{" 0 g protein", " 0 g carbs", " 0 g fat", "about 0"} {
+			if strings.Contains(r, bad) {
+				t.Errorf("row shows %q: %s", bad, r)
+			}
+		}
+	})
+	t.Run("only calories", func(t *testing.T) {
+		h := testHandler(t)
+		confirmStew(t, h, analyzeStew(t, h).Nonce, map[string]any{"protein_g": nil, "carbs_g": nil, "fat_g": nil})
+		r := row(h, "Test stew")
+		if !strings.Contains(r, "600 kcal") || !strings.Contains(r, "protein, carbs, fat missing") || strings.Contains(r, " 0 g ") {
+			t.Errorf("row %s", r)
+		}
+	})
+	t.Run("kcal missing is named calories", func(t *testing.T) {
+		h := testHandler(t)
+		confirmStew(t, h, analyzeStew(t, h).Nonce, map[string]any{"kcal": nil})
+		if r := row(h, "Test stew"); !strings.Contains(r, "calories missing") || strings.Contains(r, "kcal unknown") {
+			t.Errorf("row %s", r)
+		}
+	})
+	t.Run("old all-zero AI row is unchanged", func(t *testing.T) {
+		h := testHandler(t)
+		rv := cameraAnalyze(t, h, healthcoach.FoodPhotoResult{Items: []healthcoach.FoodPhotoItem{
+			{Name: "test stew", Role: "main", EstGrams: gramsPtr(300), Confidence: 0.9, Visible: true, Est: &healthcoach.FoodEstimate{}}}, Uncertainties: []string{}, Questions: []string{}})
+		b, _ := json.Marshal(map[string]any{"nonce": rv.Nonce, "slot": "dinner", "items": []map[string]any{
+			{"idx": 0, "name": "Test stew", "grams": 300, "kcal": 0, "protein_g": 0, "carbs_g": 0, "fat_g": 0}}})
+		if w := cameraConfirmDo(h, string(b), nil); w.Code != http.StatusOK {
+			t.Fatalf("confirm %d: %s", w.Code, w.Body.String())
+		}
+		items, _ := h.Service.ListDiaryItems(h.Service.TodayString())
+		if len(items) != 1 || items[0].Kcal == nil || *items[0].Kcal != 0 {
+			t.Fatalf("stored values changed: %+v", items)
+		}
+		if r := row(h, "Test stew"); !strings.Contains(r, "about 0 kcal") || strings.Contains(r, "Nutrition missing") {
+			t.Errorf("row %s", r)
+		}
+	})
 }

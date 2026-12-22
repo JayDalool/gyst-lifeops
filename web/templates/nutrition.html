@@ -72,7 +72,7 @@
   </section>
 </div>
 <script defer src="/static/js/food-camera-math.js?v=cam-11"></script>
-<script defer src="/static/js/food-camera.js?v=cam-13"></script>
+<script defer src="/static/js/food-camera.js?v=cam-14"></script>
 {{/* GYST-243: the nine category tiles, cloned by food-camera.js for each find-list row (it never builds markup or a sprite URL itself). Inert until cloned. */ -}}
 <template id="food-pics">{{range .FoodPics}}{{template "health.foodPicture" .}}{{end}}</template>
 <p class="hv3-foot">Daily totals only from Apple Health. A day counts your GYST diary when it has food, otherwise the Apple Health total; they are never added together.</p>
@@ -95,7 +95,7 @@
     <ul class="hv3-group">
       {{range .Items}}
       <li>
-        <div class="hv3-row">{{template "health.foodPicture" .Picture}}<span class="hv3-row-copy"><span class="hv3-strong">{{.Name}}</span><span class="hv3-s">{{.Amount}} · {{if .Kcal}}{{if .AIKcal}}about {{end}}{{.Kcal}} kcal{{else}}kcal unknown{{end}}{{if .AIAny}} <span class="hv3-chip">{{.AIChip}}</span>{{end}}</span></span>
+        <div class="hv3-row">{{template "health.foodPicture" .Picture}}<span class="hv3-row-copy"><span class="hv3-strong">{{.Name}}</span><span class="hv3-s">{{.Amount}}{{if .Kcal}} · {{if .AIKcal}}about {{end}}{{.Kcal}} kcal{{end}}{{if .Protein}} · {{.Protein}} g protein{{end}}{{if .Carbs}} · {{.Carbs}} g carbs{{end}}{{if .Fat}} · {{.Fat}} g fat{{end}}{{if .Missing}} · {{.Missing}}{{end}}{{if .AIAny}} <span class="hv3-chip">{{.AIChip}}</span>{{end}}</span></span>
           <form method="post" action="/health/nutrition/items/{{.ID}}/archive"><button class="hv3-btn small secondary" type="submit">Remove<span class="hv3-sr"> {{.Name}}</span></button></form></div>
         <details class="hv3-disclose"><summary>Edit amount<span class="hv3-sr"> of {{.Name}}</span></summary>
           <form class="hv3-form" method="post" action="/health/nutrition/items/{{.ID}}">
