@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"lifeops-tracker/internal/services"
 )
 
 // sessionCookieName is the browser's half of a session. Only its SHA-256 hash
@@ -165,6 +167,14 @@ func (h *Handler) denyUnauthenticated(w http.ResponseWriter, r *http.Request, pa
 	}
 
 	target := "/login"
+	// GYST-291: the provider's return carries a one-time code and state in its
+	// query. Neither may ride into a login URL (history, referrers, logs), so an
+	// OAuth callback goes to plain /login with no next. Exact registry paths only;
+	// every other path keeps its next. (A deviation from the plan, noted for GYST-306.)
+	if h.isOAuthCallbackPath(path) {
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
 	if next := safeNextPath(r.URL.RequestURI()); next != "" && next != "/login" {
 		target += "?next=" + url.QueryEscape(next)
 	}
@@ -187,10 +197,12 @@ func safeNextPath(candidate string) string {
 // SVG stop-color, route positions); CSSOM writes from JS are not affected.
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-// cspHeader is Report-Only for the first deploy. Enforcing is a one-line
-// change to "Content-Security-Policy". Report-Only never enforces
+// cspHeader is Report-Only for the first deploy. Report-Only never enforces
 // frame-ancestors, so X-Frame-Options: DENY carries clickjacking protection
-// until then.
+// until it is enforced. Enforcing is NOT a one-line change since GYST-291:
+// Connect answers a form POST with a 303 to the provider's sign-in host, and an
+// enforced form-action 'self' blocks that redirect. Enforcing needs the provider
+// sign-in hosts allowed in form-action, or a change to how Connect redirects.
 const cspHeader = "Content-Security-Policy-Report-Only"
 
 // permissionsPolicy is the global Permissions-Policy: every powerful feature
@@ -237,4 +249,22 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", permissionsPolicy)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isOAuthCallbackPath reports whether path is exactly one of the registry's
+// callback paths (path is already normalised). Without a connector the fixed
+// registry paths are used, so the answer never depends on wiring.
+func (h *Handler) isOAuthCallbackPath(path string) bool {
+	providers := map[string]services.OAuthProvider{}
+	if h.OAuth != nil {
+		providers = h.OAuth.Providers
+	} else if reg, err := services.NewOAuthRegistry("ca"); err == nil {
+		providers = reg
+	}
+	for _, p := range providers {
+		if path == p.CallbackPath {
+			return true
+		}
+	}
+	return false
 }

@@ -75,6 +75,10 @@ func Planted() []Class {
 		// GYST-290: appended last so the positions of the entries above, which
 		// tests index by position, don't move.
 		{Name: "oauth_client_secret", Value: "fictional-client-secret-Tgbnhyujm-0011"},
+		// GYST-291 rule (d): a planted fictional account address. It is never
+		// stored, logged, audited or put in an error text; tests plant it as the
+		// fake provider's identity and scan every sink. Appended last again.
+		{Name: "account_address", Value: "fictional.planted.address.0012@leakscan-only.test"},
 	}
 }
 

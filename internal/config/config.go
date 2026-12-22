@@ -78,6 +78,12 @@ type Config struct {
 	Args []string
 
 	HevyAPIKey string
+	// OAuthBaseURL (GYST_OAUTH_BASE_URL) is the tailnet HTTPS origin the Google
+	// and Zoho callbacks return to (GYST-291, ADR 0017 section 3). Empty means
+	// connect is refused. ZohoRegion (GYST_ZOHO_REGION, default "ca") picks
+	// Zoho's data centre.
+	OAuthBaseURL string
+	ZohoRegion   string
 	// HealthAI selects the Health Coach provider (Issue #64).
 	HealthAI  HealthAI
 	Push      Push
@@ -230,7 +236,17 @@ func Load(args []string, getenv func(string) string, readFile func(string) ([]by
 		SlackToken:  l.trimmedSecret("SLACK_BOT_TOKEN"),
 	}
 
+	// A trailing "/" is accepted and dropped: the callback is base + path, and a
+	// kept slash would give "//integrations/..." that Google refuses (GYST-291).
+	c.OAuthBaseURL = strings.TrimSpace(getenv("GYST_OAUTH_BASE_URL"))
+	c.ZohoRegion = strings.ToLower(strings.TrimSpace(getenv("GYST_ZOHO_REGION")))
+	if c.ZohoRegion == "" {
+		c.ZohoRegion = "ca"
+	}
+
 	l.validate(c)
+	// Validated, so at most one trailing "/": drop it (the callback is base + path).
+	c.OAuthBaseURL = strings.TrimSuffix(c.OAuthBaseURL, "/")
 	if len(l.errs) > 0 {
 		return Config{}, errors.Join(l.errs...)
 	}
@@ -242,6 +258,15 @@ func (l *loader) validate(c Config) {
 	// opens, so an invalid zone can never reach a migration.
 	if _, err := clock.Load(c.Timezone); err != nil {
 		l.errs = append(l.errs, err)
+	}
+	// A bad base URL stops start: a callback built from it would send the
+	// provider's code to the wrong place. The error names the variable, never
+	// its value.
+	if c.OAuthBaseURL != "" && !validOAuthBaseURL(c.OAuthBaseURL) {
+		l.fail("GYST_OAUTH_BASE_URL must be an https URL with a host, no user info, no path, no query")
+	}
+	if c.ZohoRegion != "ca" {
+		l.fail("GYST_ZOHO_REGION must be ca")
 	}
 	l.pair([]string{"VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBSCRIBER"},
 		[]bool{c.Push.PublicKey != "", c.Push.PrivateKey != "", c.Push.Subscriber != ""})
@@ -346,6 +371,7 @@ func (c Config) Summary() []string {
 		"JIRA_BASE_URL: " + state(c.Providers.JiraBaseURL != ""),
 		"JIRA sync: " + c.jiraSyncState(),
 		"SLACK_BOT_TOKEN: " + state(c.Providers.SlackToken != ""),
+		"GYST_OAUTH_BASE_URL: " + state(c.OAuthBaseURL != ""),
 	}
 }
 
@@ -366,4 +392,14 @@ func (c Config) jiraSyncState() string {
 func validJiraBaseURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+}
+
+// validOAuthBaseURL: scheme https, a host (a port is allowed), no user info,
+// no path beyond "/", no query, no fragment (GYST-291; ADR 0017 section 3).
+func validOAuthBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	return (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" && !u.ForceQuery && u.Opaque == ""
 }
