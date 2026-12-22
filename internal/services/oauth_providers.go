@@ -177,6 +177,22 @@ func scopeSet(in []string) []string {
 	return out
 }
 
+// ScopesMissing reports whether any scope the registry asks for is absent from
+// the granted list. Extra scopes are not a problem here: a refresh answer lists
+// what the grant holds, and only a registry scope that is gone stops the reads.
+func (p OAuthProvider) ScopesMissing(granted []string) bool {
+	have := map[string]bool{}
+	for _, s := range granted {
+		have[s] = true
+	}
+	for _, s := range p.Scopes {
+		if !have[s] {
+			return true
+		}
+	}
+	return false
+}
+
 // ScopesEqual reports whether the granted scopes equal the registry's exactly.
 func (p OAuthProvider) ScopesEqual(granted []string) bool {
 	a, b := scopeSet(granted), scopeSet(p.Scopes)

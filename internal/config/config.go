@@ -67,10 +67,13 @@ type Config struct {
 	Addr          string
 	DBPath        string
 	MigrationsDir string
-	SeedPath      string
-	TemplateDir   string
-	StaticDir     string
-	LoadSeed      bool
+	// SyncMigrationsDir holds the migrations of data/sync.db (GYST-270, ADR 0002).
+	// Empty means a "migrations_sync" folder beside MigrationsDir.
+	SyncMigrationsDir string
+	SeedPath          string
+	TemplateDir       string
+	StaticDir         string
+	LoadSeed          bool
 	// GeneratePasswordHash is the legacy -passwordhash flag.
 	GeneratePasswordHash bool
 	// Args holds positional arguments left after the flags. The server
@@ -195,6 +198,7 @@ func Load(args []string, getenv func(string) string, readFile func(string) ([]by
 	fs.BoolVar(&c.GeneratePasswordHash, "passwordhash", false, "generate a bcrypt password hash")
 	fs.StringVar(&c.DBPath, "db", DBPathFromEnv(getenv), "SQLite database path")
 	fs.StringVar(&c.MigrationsDir, "migrations", "migrations", "migrations directory")
+	fs.StringVar(&c.SyncMigrationsDir, "sync-migrations", "migrations_sync", "sync database migrations directory")
 	fs.StringVar(&c.SeedPath, "seed-file", "seeds/example.sql", "example seed data file")
 	fs.StringVar(&c.TemplateDir, "templates", "web/templates", "HTML templates directory")
 	fs.StringVar(&c.StaticDir, "static", "web/static", "static assets directory")

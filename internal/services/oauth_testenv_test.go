@@ -38,29 +38,30 @@ const (
 // fakeIdP answers the token endpoints and the three identity reads. codes maps
 // an authorization code to the identity the account behind it has.
 type fakeIdP struct {
-	mu          sync.Mutex
-	codes       map[string]string
-	refreshOf   map[string]string // refresh token -> identity
-	tokenCalls  int
-	refreshCall int
-	probeCalls  int
-	lastRedir   string
-	lastVerif   string
-	lastForm    url.Values
-	scope       string // "" = the registry's own
-	noRefresh   bool
-	noAccess    bool   // the code answer leaves access_token out
-	omitScope   bool   // the scope key is completely absent from the code answer
-	nullScope   bool   // the scope key is JSON null
-	emptyScope  bool   // the scope key is present and ""
-	probeNoID   bool   // the Zoho accounts read answers 200 with no accountId
-	rotate      bool   // the refresh answer carries a new refresh token
-	tokenStatus int    // 0 = 200
-	tokenErr    string // error code to send with tokenStatus
-	echo        string // text echoed in every error body (a planted address)
-	probeStatus int
-	huge        bool
-	seq         int
+	mu               sync.Mutex
+	codes            map[string]string
+	refreshOf        map[string]string // refresh token -> identity
+	tokenCalls       int
+	refreshCall      int
+	probeCalls       int
+	lastRedir        string
+	lastVerif        string
+	lastForm         url.Values
+	scope            string // "" = the registry's own
+	noRefresh        bool
+	noAccess         bool   // the code answer leaves access_token out
+	omitScope        bool   // the scope key is completely absent from the code answer
+	nullScope        bool   // the scope key is JSON null
+	emptyScope       bool   // the scope key is present and ""
+	probeNoID        bool   // the Zoho accounts read answers 200 with no accountId
+	omitRefreshScope bool   // the refresh answer leaves the scope key out (GYST-270)
+	rotate           bool   // the refresh answer carries a new refresh token
+	tokenStatus      int    // 0 = 200
+	tokenErr         string // error code to send with tokenStatus
+	echo             string // text echoed in every error body (a planted address)
+	probeStatus      int
+	huge             bool
+	seq              int
 }
 
 func newFakeIdP() *fakeIdP {
@@ -89,7 +90,9 @@ func (f *fakeIdP) RoundTrip(req *http.Request) (*http.Response, error) {
 		if scope == "" {
 			if host == "accounts.zohocloud.ca" {
 				scope = strings.Join(scopesZohoMail, " ")
-			} else if form.Get("code") != "" && strings.HasPrefix(form.Get("code"), "cal") {
+			} else if strings.HasPrefix(form.Get("code"), "cal") || (form.Get("grant_type") == "refresh_token" && strings.Contains(form.Get("refresh_token"), "-cal")) {
+				// A refresh answer lists the scopes of the grant it belongs to: a calendar
+				// refresh credential is "<planted>-cal<code>" (GYST-270 checks it).
 				scope = strings.Join(scopesGoogleCalendar, " ")
 			} else {
 				scope = strings.Join(scopesGoogleMail, " ")
@@ -103,6 +106,9 @@ func (f *fakeIdP) RoundTrip(req *http.Request) (*http.Response, error) {
 				return reply(400, fmt.Sprintf(`{"error":"invalid_grant","error_description":%q}`, f.echo))
 			}
 			ans := map[string]any{"access_token": fmt.Sprintf("acc-%d", f.seq), "expires_in": 3600, "token_type": "Bearer", "scope": scope}
+			if f.omitRefreshScope {
+				delete(ans, "scope")
+			}
 			if f.rotate {
 				next := fmt.Sprintf("%s-rot%d", form.Get("refresh_token"), f.seq)
 				f.refreshOf[next] = id

@@ -30,7 +30,10 @@ import (
 type Config = config.Config
 
 type App struct {
-	DB      *sql.DB
+	DB *sql.DB
+	// syncDB is data/sync.db (GYST-270); nil when it could not be opened and the
+	// calendar is off.
+	syncDB  *sql.DB
 	Handler http.Handler
 	cancel  context.CancelFunc
 	service *services.Service
@@ -57,6 +60,9 @@ func (a *App) Close() error {
 	}
 	if a.unlock != nil {
 		a.unlock()
+	}
+	if a.syncDB != nil {
+		a.syncDB.Close()
 	}
 	return a.DB.Close()
 }
@@ -213,6 +219,20 @@ func New(cfg Config) (*App, error) {
 	}
 	oauth.Logger = logger
 	webHandler.OAuth = oauth
+	// GYST-270: the Secretary's calendar copy lives in data/sync.db (ADR 0002). A
+	// file that will not open never stops the start: the calendar stays off.
+	syncDB, calendar := openCalendar(cfg, oauth, logger)
+	if calendar != nil {
+		jobs.calendar = calendar
+		webHandler.Calendar = calendar
+		// Before any request: rows of a revoked grant or of an account that is gone
+		// (a restore, a purge that failed) are removed now, with or without a job
+		// runner, then on every tick.
+		if err := calendar.Sweep(context.Background()); err != nil {
+			logger.Warn("calendar sweep failed", "code", "sweep")
+		}
+		spawn("calendar", calendar.RunTick)
+	}
 	webHandler.AllowPublicFeeds = cfg.AllowPublicFeeds
 	webHandler.Jobs = jobs // the admin page reads the gate; before Start it says the runner has not started
 	webHandler.HealthSyncToken = cfg.HealthSyncToken
@@ -285,7 +305,26 @@ func New(cfg Config) (*App, error) {
 	// favicon are matched above and so stay reachable while signed out.
 	mux.Handle("/", handlers.RequestLog(logger, webHandler.Authenticated()))
 
-	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, unlock: unlock, jobs: jobs}, nil
+	return &App{DB: database, Handler: handlers.SecurityHeaders(handlers.PrivateResponses(panicGuard(logger, mux))), cancel: cancelPush, service: service, background: &background, unlock: unlock, jobs: jobs, syncDB: syncDB}, nil
+}
+
+// openCalendar opens data/sync.db and builds the calendar sync on it, with the
+// hook that purges an account's rows when it disconnects or reconnects. It
+// returns a nil syncer (calendar off) when the file cannot be opened even after
+// the move-aside of a broken one; the one log line holds no path or error text.
+func openCalendar(cfg Config, oauth *services.OAuthConnector, logger *slog.Logger) (*sql.DB, *services.CalendarSyncer) {
+	migrations := cfg.SyncMigrationsDir
+	if migrations == "" {
+		migrations = filepath.Join(filepath.Dir(cfg.MigrationsDir), "migrations_sync")
+	}
+	syncDB, err := db.OpenSync(filepath.Join(filepath.Dir(cfg.DBPath), "sync.db"), migrations)
+	if err != nil {
+		logger.Warn("calendar store unavailable; calendar is off", "event", "calendar.store_unavailable")
+		return nil, nil
+	}
+	calendar := services.NewCalendarSyncer(oauth, repository.NewCalendarStore(syncDB))
+	oauth.SetAccountHook(calendar.OnAccount)
+	return syncDB, calendar
 }
 
 // labStatic serves /static/lab/* from labDir when the lab is on, and is a plain

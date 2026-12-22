@@ -24,6 +24,8 @@ type jobsRuntime struct {
 	// gate is the integration gate (GYST-201 K4): kinds that name an integration
 	// are checked against it, and a revoke ends their jobs through the engine.
 	gate *services.Integrations
+	// calendar is the calendar sync (GYST-270); nil when data/sync.db did not open.
+	calendar *services.CalendarSyncer
 
 	mu     sync.Mutex
 	runner *services.JobRunner
@@ -70,7 +72,19 @@ func (a *App) Start(ctx context.Context) error {
 	e := services.NewJobEngine(j.repo, mark, c.Now, 30*time.Second)
 	if j.gate != nil {
 		e.SetIntegrations(j.gate)
-		j.gate.SetEndJobs(e.EndJobsOfIntegration)
+		end := e.EndJobsOfIntegration
+		if cal := j.calendar; cal != nil {
+			// ADR 0017 :392-394: a revoke deletes the grant's sync.db rows after its
+			// key files and its jobs, and stays pending if that fails. Without a
+			// runner this hook is never set; the start sweep and the tick cover it.
+			end = func(ctx context.Context, integration string) error {
+				if err := e.EndJobsOfIntegration(ctx, integration); err != nil {
+					return err
+				}
+				return cal.PurgeIntegration(ctx, integration)
+			}
+		}
+		j.gate.SetEndJobs(end)
 	}
 	var training services.TrainingSyncer
 	if j.hevy {
@@ -79,6 +93,12 @@ func (a *App) Start(ctx context.Context) error {
 	if err := services.RegisterReconcileKinds(e, training, j.loc); err != nil {
 		lk.Close()
 		return err
+	}
+	if j.calendar != nil {
+		if err := services.RegisterCalendarKind(e, j.calendar); err != nil {
+			lk.Close()
+			return err
+		}
 	}
 	gate, err := services.StartCheck(ctx, j.repo, mark, c.Now(), j.fresh)
 	if err != nil {

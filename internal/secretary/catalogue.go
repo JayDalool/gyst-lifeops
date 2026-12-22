@@ -24,13 +24,15 @@ var allowlist = []string{
 	"get_health_today", "get_health_plan", "get_weight_trend", "get_training_summary", "get_recent_workouts",
 	"get_exercise_progress", "get_hevy_routines", "get_food_products", "get_daily_checklist",
 	"get_day_brief", "list_tasks", "list_projects", "get_prayer_times", "get_courses",
+	// Labels and one state word per connected account, nothing else (GYST-270).
+	"get_connected_accounts",
 	// The only two tools that can lead to a write, and only after Jay taps
 	// Confirm (GYST-269). Offered only when Deps.Proposer is set.
 	"propose_task", "propose_project",
 }
 
 // builders produce the specs. A later chunk adds its builder here (see doc.go).
-var builders = []func(*Catalogue) []ToolSpec{healthBuilder, coreBuilder, proposeBuilder}
+var builders = []func(*Catalogue) []ToolSpec{healthBuilder, coreBuilder, accountsBuilder, proposeBuilder}
 
 // hevyBacked are the Health tools that read the Hevy copy. On the Secretary's
 // path (and only there) they declare SourceHevy, so a direct workout question
@@ -195,8 +197,12 @@ type Deps struct {
 	Service *services.Service
 	// Health is required: the Health tools and the brief's health section read it.
 	Health HealthReader
-	// Calendar is filled by the calendar chunks; nil means connected:false.
+	// Calendar reads the stored copy of the primary calendar (StoredCalendar); nil
+	// means connected:false.
 	Calendar CalendarReader
+	// Accounts lists the connected accounts for get_connected_accounts. Nil means
+	// every service is listed with no accounts and available:false.
+	Accounts AccountLister
 	// Syncers fills the freshness slots for sources beyond Hevy ("calendar",
 	// "mail"). Empty slots report connected:false and never sync.
 	Syncers map[string]Syncer

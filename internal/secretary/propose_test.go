@@ -55,7 +55,7 @@ func TestProposeToolsOnlyWithAProposer(t *testing.T) {
 		t.Fatalf("propose tools offered without a Proposer: %s", names)
 	}
 	names := proposeCatalogue(t, e, &fakeProposer{}, nil).Names()
-	if n := len(names); n != 16 || names[n-2] != "propose_task" || names[n-1] != "propose_project" {
+	if n := len(names); n != 17 || names[n-2] != "propose_task" || names[n-1] != "propose_project" {
 		t.Fatalf("names %v", names)
 	}
 }

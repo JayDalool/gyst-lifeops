@@ -31,6 +31,7 @@ COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifi
 COPY web /app/web
 COPY --from=vosk /out/vosk.js /out/vosk-model-small-en-us-0.15.tar.gz /app/web/lab_static/vosk/
 COPY migrations /app/migrations
+COPY migrations_sync /app/migrations_sync
 COPY seeds /app/seeds
 
 RUN mkdir -p /app/data
