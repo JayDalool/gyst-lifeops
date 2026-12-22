@@ -241,7 +241,7 @@ func (z *zohoSendEnv) mode(t *testing.T) string {
 	return a.WriteMode
 }
 
-var zohoMsg = MailMessage{To: []string{"pat@example.com", "lee@example.com"}, Cc: []string{"sam@example.com"}, Subject: "Example meeting time", Body: "Hello, can we meet at 10:00?"}
+var zohoMsg = MailMessage{To: []string{"pat@example.com"}, Subject: "Example meeting time", Body: "Hello, can we meet at 10:00?"}
 
 // c2: the request shape, the host, TLS verification with the test CA, and the
 // existing sign-in (the access value came from refreshing the stored row).
@@ -266,7 +266,7 @@ func TestZohoSendRequestShapeOverVerifiedTLS(t *testing.T) {
 	if err := json.Unmarshal(z.mail.last("POST").body, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"fromAddress": zohoTestFrom, "toAddress": "pat@example.com,lee@example.com", "ccAddress": "sam@example.com",
+	want := map[string]string{"fromAddress": zohoTestFrom, "toAddress": "pat@example.com",
 		"subject": zohoMsg.Subject, "content": zohoMsg.Body, "mailFormat": "plaintext"}
 	if len(m) != len(want) {
 		t.Fatalf("body %v", m)
@@ -366,7 +366,7 @@ func TestZohoSendOutcomeMapping(t *testing.T) {
 		body   string
 		want   string // "sent", "refused" or "unknown"
 	}{
-		{200, "", "sent"},
+		{200, "", "sent"}, {201, "{}", "sent"}, {202, "{}", "unknown"},
 		{400, "{}", "refused"}, {401, "{}", "refused"}, {403, "{}", "refused"}, {404, "{}", "refused"}, {429, "{}", "refused"},
 		{500, "{}", "unknown"}, {302, "", "unknown"}, {200, "not json", "unknown"},
 	} {
@@ -391,6 +391,25 @@ func TestZohoSendOutcomeMapping(t *testing.T) {
 	defer cancel()
 	if err := z.sender.Send(ctx, zohoMsg); err == nil || errors.Is(err, ErrMailRefused) || z.mail.count("POST") != 1 {
 		t.Fatalf("timeout: %v, %d POSTs", err, z.mail.count("POST"))
+	}
+}
+
+// One recipient per send: a list is refused with a clear error, before any request.
+func TestZohoSendRefusesSeveralRecipientsWithNoRequest(t *testing.T) {
+	z := newZohoSendEnv(t)
+	for name, m := range map[string]MailMessage{
+		"two to": {To: []string{"a@example.com", "b@example.com"}, Subject: "s", Body: "b"},
+		"cc":     {To: []string{"a@example.com"}, Cc: []string{"b@example.com"}, Subject: "s", Body: "b"},
+		"bcc":    {To: []string{"a@example.com"}, Bcc: []string{"b@example.com"}, Subject: "s", Body: "b"},
+		"none":   {Subject: "s", Body: "b"},
+	} {
+		err := z.sender.Send(context.Background(), m)
+		if !errors.Is(err, ErrMailRefused) || !errors.Is(err, ErrMailOneRecipient) || !strings.Contains(err.Error(), "one recipient per send in this version") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(z.mail.reqs) != 0 {
+		t.Fatalf("%d requests", len(z.mail.reqs))
 	}
 }
 

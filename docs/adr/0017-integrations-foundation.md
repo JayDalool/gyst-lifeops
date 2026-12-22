@@ -456,8 +456,8 @@ proposal system.
   scope `ZohoMail.messages.CREATE` (already in the registry), plain text, from
   the company mailbox only (account-id HMAC check against the stored
   `external_ref`). The 2xx body and the multi-recipient separator are not
-  documented by Zoho: success is any readable 2xx JSON, and recipients are
-  comma-joined. The row's `target_ref` stays `mail:sent`, because the call
+  documented by Zoho: success is 200 or 201 with a readable JSON object, and
+  this version sends to exactly one recipient (no list is ever written). The row's `target_ref` stays `mail:sent`, because the call
   returns no id the engine uses.
 - **Schema:** GYST-269 merged without a `held` status, so lane D adds the
   nullable columns `send_after` and `attempt_at` to `approval_requests`

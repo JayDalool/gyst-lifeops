@@ -96,7 +96,7 @@ func TestAccountRefusesAnyOtherShape(t *testing.T) {
 func TestSendPostsOnePlainTextMessageFromTheAccountAddress(t *testing.T) {
 	c, got := fake(t, 200, `{"status":{"code":200,"description":"success"},"data":{}}`)
 	a := Account{ID: "1234567890", Address: "company.box@example.com"}
-	err := c.Send(context.Background(), a, Message{To: []string{"a@example.com", "b@example.com"}, Cc: []string{"c@example.com"}, Subject: "Example subject", Body: "Line one\nLine two"})
+	err := c.Send(context.Background(), a, Message{To: []string{"a@example.com"}, Subject: "Example subject", Body: "Line one\nLine two"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestSendPostsOnePlainTextMessageFromTheAccountAddress(t *testing.T) {
 	if err := json.Unmarshal(r.body, &m); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"fromAddress": "company.box@example.com", "toAddress": "a@example.com,b@example.com", "ccAddress": "c@example.com",
+	want := map[string]any{"fromAddress": "company.box@example.com", "toAddress": "a@example.com",
 		"subject": "Example subject", "content": "Line one\nLine two", "mailFormat": "plaintext"}
 	if len(m) != len(want) {
 		t.Fatalf("fields %v", m)
@@ -131,7 +131,7 @@ func TestSendOutcomeMapping(t *testing.T) {
 		answer string
 		want   error
 	}{
-		{200, `{"data":{}}`, nil}, {202, `{}`, nil},
+		{200, `{"data":{}}`, nil}, {201, `{}`, nil}, {202, `{}`, ErrUnknown}, {204, ``, ErrUnknown},
 		{400, `{}`, ErrRefused}, {401, `{}`, ErrRefused}, {403, `{}`, ErrRefused}, {404, `{}`, ErrRefused}, {429, `{}`, ErrRefused},
 		{500, `{}`, ErrUnknown}, {503, `{}`, ErrUnknown}, {302, ``, ErrUnknown}, {200, `not json`, ErrUnknown}, {200, ``, ErrUnknown},
 		{409, `{}`, ErrUnknown},
@@ -144,6 +144,23 @@ func TestSendOutcomeMapping(t *testing.T) {
 		if len(*got) != 1 {
 			t.Errorf("%d: %d POSTs", tc.status, len(*got))
 		}
+	}
+}
+
+func TestSendRefusesAListBeforeAnyRequest(t *testing.T) {
+	c, got := fake(t, 200, `{}`)
+	a := Account{ID: "1", Address: "a@example.com"}
+	for name, m := range map[string]Message{
+		"two to": {To: []string{"x@example.com", "y@example.com"}}, "cc": {To: []string{"x@example.com"}, Cc: []string{"y@example.com"}},
+		"bcc": {To: []string{"x@example.com"}, Bcc: []string{"y@example.com"}},
+	} {
+		err := c.Send(context.Background(), a, m)
+		if !errors.Is(err, ErrOneRecipient) || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "one recipient per send in this version") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(*got) != 0 {
+		t.Fatalf("%d requests", len(*got))
 	}
 }
 

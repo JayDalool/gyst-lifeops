@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -29,6 +30,9 @@ var (
 	// ErrRefused: Zoho definitely did not send the message (or the request was
 	// not made). Nothing left.
 	ErrRefused = errors.New("zoho refused the message")
+	// ErrOneRecipient: this version sends to exactly one address. Zoho's page does
+	// not say how several are written, so none is ever sent; nothing was requested.
+	ErrOneRecipient = fmt.Errorf("%w: one recipient per send in this version", ErrRefused)
 	// ErrUnknown: the POST may have been made and the outcome is not known.
 	// The caller must never send again on its own.
 	ErrUnknown = errors.New("zoho send outcome unknown")
@@ -123,23 +127,24 @@ func parseAccount(body []byte) (Account, error) {
 type sendBody struct {
 	From    string `json:"fromAddress"`
 	To      string `json:"toAddress"`
-	Cc      string `json:"ccAddress,omitempty"`
-	Bcc     string `json:"bccAddress,omitempty"`
 	Subject string `json:"subject"`
 	Content string `json:"content"`
 	Format  string `json:"mailFormat"`
 }
 
-// Send makes exactly one POST and never retries. A failure before the request
+// Send makes exactly one POST, to exactly one recipient, and never retries. A failure before the request
 // is built is ErrRefused; 400, 401, 403, 404 and 429 are ErrRefused (Zoho said
-// no); anything else that is not a readable 2xx is ErrUnknown. The caller may
+// no); anything else that is not a readable 200 or 201 is ErrUnknown. The caller may
 // downgrade ErrUnknown when it knows the request never left.
 func (c *Client) Send(ctx context.Context, a Account, m Message) error {
-	if !idPattern.MatchString(a.ID) || !addrPattern.MatchString(a.Address) || len(m.To) == 0 {
+	if len(m.To) != 1 || len(m.Cc) != 0 || len(m.Bcc) != 0 {
+		return ErrOneRecipient
+	}
+	if !idPattern.MatchString(a.ID) || !addrPattern.MatchString(a.Address) {
 		return ErrRefused
 	}
 	payload, err := json.Marshal(sendBody{
-		From: a.Address, To: strings.Join(m.To, ","), Cc: strings.Join(m.Cc, ","), Bcc: strings.Join(m.Bcc, ","),
+		From: a.Address, To: m.To[0],
 		Subject: m.Subject, Content: m.Body, Format: "plaintext",
 	})
 	if err != nil {
@@ -160,7 +165,9 @@ func (c *Client) Send(ctx context.Context, a Account, m Message) error {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
 		return ErrRefused
 	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+	// Zoho's page lists 200 and 201 as success codes and does not say which this
+	// endpoint returns, nor show a success body (GYST-325 live check).
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return ErrUnknown
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, answerLimit+1))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -30,6 +31,10 @@ type ZohoMailSender struct{ conn *OAuthConnector }
 // NewZohoMailSender builds the sender on the OAuth connector, which owns the
 // refresh of the saved sign-in and the (test-only) Next transport.
 func NewZohoMailSender(conn *OAuthConnector) *ZohoMailSender { return &ZohoMailSender{conn: conn} }
+
+// ErrMailOneRecipient is a definite refusal (it wraps ErrMailRefused): this
+// version sends to exactly one address.
+var ErrMailOneRecipient = fmt.Errorf("%w: one recipient per send in this version", ErrMailRefused)
 
 var errMailUnknown = errors.New("mail send outcome unknown")
 
@@ -81,6 +86,9 @@ func (z *ZohoMailSender) Allowed(ctx context.Context) bool {
 
 // Send implements MailSender.
 func (z *ZohoMailSender) Send(ctx context.Context, m MailMessage) error {
+	if len(m.To) != 1 || len(m.Cc) != 0 || len(m.Bcc) != 0 {
+		return ErrMailOneRecipient // before any request: Zoho's separator for several is not documented
+	}
 	ref, stored, _, _, ok := z.companyAccount(ctx)
 	if !ok || stored == "" {
 		return ErrMailRefused
