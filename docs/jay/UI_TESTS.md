@@ -8,6 +8,8 @@
 - [ ] GYST-201 · Settings > Integrations: revoke GitHub, see Switched off, turn on again (private address) · /settings#integrations
 - [ ] GYST-200 · Settings > Data > Background jobs; open the list; 390 and 1280, light and dark
 - [ ] GYST-214 · Prayer save: no console error; scroll kept; note cache name lifeops-shell-v107-chart-labels-form-shadow-device-alerts, 19:00 boundary, page open past midnight · https://github.com/JayDalool/gyst-lifeops/issues/3
+- [ ] GYST-247 · Nutrition tiles, diary chip, My foods: AI label per value, all-typed food none
+- [ ] GYST-209 · Live midnight rollover: Today, checklist and quick capture after 00:00
 - [ ] GYST-269 · Chat adds a task or project only after Confirm; typed yes does nothing
 - [ ] GYST-210 · Today near midnight in June: Isha next, "after midnight" label, tick lands on last evening
 - [ ] GYST-185 · iPhone PWA: Alerts Off, other device still alerts
