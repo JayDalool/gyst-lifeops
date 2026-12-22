@@ -18,13 +18,13 @@
 #
 # The model repack (tar.gz) is byte-reproducible only with the tooling of the
 # image named below, so the script refuses to build it anywhere else:
-#   docker run --rm -v "$PWD":/app -w /app golang:1.27.4-bookworm scripts/vosk/vendor.sh --check
+#   docker run --rm -v "$PWD":/app -w /app golang:1.27.5-bookworm scripts/vosk/vendor.sh --check
 set -euo pipefail
 
 # The one place the repacked tar.gz pin is produced (same image as the
 # Dockerfile builder, so no new base image). GNU tar and gzip versions below
 # are what that image ships; security vet GYST-293 condition (c).
-TOOLING_IMAGE="golang:1.27.4-bookworm"
+TOOLING_IMAGE="golang:1.27.5-bookworm"
 TOOLING_TAR="tar (GNU tar) 1.34"
 TOOLING_GZIP="gzip 1.12"
 

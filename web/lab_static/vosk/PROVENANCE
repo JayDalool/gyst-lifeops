@@ -15,7 +15,7 @@ model=vosk-model-small-en-us-0.15
 model_source=https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
 model_zip_sha256=30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498
 model_licence=Apache-2.0
-repack_tooling=golang:1.27.4-bookworm (tar (GNU tar) 1.34, gzip 1.12); no other tooling produces the tar.gz pin in SHA256SUMS
+repack_tooling=golang:1.27.5-bookworm (tar (GNU tar) 1.34, gzip 1.12); no other tooling produces the tar.gz pin in SHA256SUMS
 repack=tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu, then gzip -n -9; one top-level folder because vosk strips the first path component
 # Per-member sha256 of the repacked model, in C-locale path order.
 member_sha256 c0cf286e4f7783306c5f6469b37db69228fb16803b03cae661edb2d7bba64ebb vosk-model-small-en-us-0.15/README
