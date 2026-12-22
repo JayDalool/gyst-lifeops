@@ -19,6 +19,11 @@ func Run() {
 	// The subcommand is checked before any flag is defined: `lifeops backup`,
 	// `lifeops config` and `lifeops passwordhash` take their own flag sets, and the server's
 	// flags are not valid for them.
+	// help and version come first: no config, data directory or boot code may run (GYST-318).
+	if cmd := infoCommand(os.Args); cmd != "" {
+		runInfo(os.Stdout, cmd)
+		return
+	}
 	if backupRequested(os.Args) {
 		runBackupAndExit()
 		return
