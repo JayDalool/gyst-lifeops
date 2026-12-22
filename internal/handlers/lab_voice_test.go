@@ -328,7 +328,7 @@ func TestVoskPinsAgreeAndDownloadsAreStrict(t *testing.T) {
 	const (
 		zipSum  = "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
 		jsSum   = "29504515526e974f4cb053cf08811c4de5fb2a74007c0a5a957db50eaa8d5d0c"
-		image   = "golang:1.27.4-bookworm"
+		image   = "golang:1.27.5-bookworm"
 		npmSum  = "75ff4cb82862ad418ac4fffee24f2d055ea124e89cf0845d257bfae3e113d147b909d74eccb6483621ce58291aefae600731c958db502a06986a44b415764824"
 		commit  = "9408929cf175"
 		vendor  = "../../scripts/vosk/vendor.sh"
