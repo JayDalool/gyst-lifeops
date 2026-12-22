@@ -20,6 +20,12 @@ const (
 	StateDismissed = "dismissed"
 	StateRefused   = "refused"
 	StateOther     = "other"
+	// Deferred sends (GYST-322).
+	StateHolding  = "holding"  // confirmed, waiting out the hold; Cancel works
+	StateSending  = "sending"  // hold over, the worker has not stamped it yet
+	StateUnknown  = "unknown"  // attempted, outcome not known: check Sent
+	StateFailed   = "failed"   // refused before or by the provider; nothing sent
+	StateAskAgain = "askagain" // confirmed before a restart; confirm again
 )
 
 // Card is the view-model of one proposal for the chat page. Every field comes
@@ -37,6 +43,11 @@ type Card struct {
 	Hash       string
 	ConfirmURL string
 	DismissURL string
+	// NeedsPassword is true for a kind that needs the GYST password at Confirm;
+	// CancelURL and HoldSeconds belong to a held send (GYST-322).
+	NeedsPassword bool
+	CancelURL     string
+	HoldSeconds   int
 	// AppliedURL and AppliedText link to the created item once confirmed.
 	AppliedURL  string
 	AppliedText string
@@ -60,7 +71,8 @@ func (s *Service) Cards(ctx context.Context, questionIDs []int64) ([]Card, error
 			continue
 		}
 		lines := act.Card([]byte(r.Payload))
-		c := Card{ID: r.ID, QuestionID: r.QuestionID, Kind: r.Kind, Heading: lines.Heading, Lines: lines.Lines, Tainted: r.Tainted, Hash: r.PayloadHash}
+		c := Card{ID: r.ID, QuestionID: r.QuestionID, Kind: r.Kind, Heading: lines.Heading, Lines: lines.Lines, Tainted: r.Tainted, Hash: r.PayloadHash,
+			NeedsPassword: act.StepUp() == StepUpReauth}
 		if r.Tainted {
 			c.Label = TaintedLabel
 		}
@@ -76,6 +88,27 @@ func (s *Service) Cards(ctx context.Context, questionIDs []int64) ([]Card, error
 			c.State = StateDismissed
 		case "refused":
 			c.State = StateRefused
+		case "failed":
+			c.State = StateFailed
+		case "applying":
+			c.State = StateSending
+			switch {
+			case r.AttemptAt != "":
+				c.State = StateUnknown
+			case s.restarted(r):
+				c.State = StateAskAgain
+				if r.ExpiresAt <= now {
+					c.State = StateExpired
+				} else {
+					c.ConfirmURL = "/approvals/" + strconv.FormatInt(r.ID, 10) + "/confirm"
+				}
+			case r.SendAfter > now:
+				c.State = StateHolding
+				c.CancelURL = "/approvals/" + strconv.FormatInt(r.ID, 10) + "/cancel"
+				if t, err := clock.ParseInstant(r.SendAfter); err == nil {
+					c.HoldSeconds = int(t.Sub(s.Now()).Seconds()) + 1
+				}
+			}
 		default:
 			c.State = StateOther
 		}

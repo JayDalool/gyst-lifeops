@@ -26,16 +26,21 @@ type ApprovalRequest struct {
 	CreatedAt   string
 	ExpiresAt   string
 	DecidedAt   string
+	// SendAfter and AttemptAt are set only for a deferred send (GYST-322):
+	// the hold's end and the stamp of the one provider attempt. "" when unset.
+	SendAfter string
+	AttemptAt string
 }
 
 const approvalCols = `id, agent, kind, origin, COALESCE(question_id, 0), payload, payload_hash, idem_key,
-	tainted, status, COALESCE(target_ref, ''), created_at, expires_at, COALESCE(decided_at, '')`
+	tainted, status, COALESCE(target_ref, ''), created_at, expires_at, COALESCE(decided_at, ''),
+	COALESCE(send_after, ''), COALESCE(attempt_at, '')`
 
 func scanApproval(sc scanner) (ApprovalRequest, error) {
 	var a ApprovalRequest
 	var tainted int
 	err := sc.Scan(&a.ID, &a.Agent, &a.Kind, &a.Origin, &a.QuestionID, &a.Payload, &a.PayloadHash, &a.IdemKey,
-		&tainted, &a.Status, &a.TargetRef, &a.CreatedAt, &a.ExpiresAt, &a.DecidedAt)
+		&tainted, &a.Status, &a.TargetRef, &a.CreatedAt, &a.ExpiresAt, &a.DecidedAt, &a.SendAfter, &a.AttemptAt)
 	a.Tainted = tainted == 1
 	return a, err
 }
@@ -181,4 +186,129 @@ func (r *Repository) MarkApprovalRefused(ctx context.Context, id int64, now stri
 	}
 	n, _ := res.RowsAffected()
 	return n == 1, nil
+}
+
+// ---- deferred sends (GYST-322) ------------------------------------------------
+
+// ClaimApprovalForSendTx moves a row to 'applying' with its hold, for exactly
+// this row, agent and hash. It takes a pending row that has not expired, and
+// also an applying row that was confirmed before this process started and was
+// never attempted (the restart rule: it asks again, and the new Confirm starts
+// a new hold). A row that has an attempt stamp is never claimed again.
+func (r *Repository) ClaimApprovalForSendTx(tx *sql.Tx, id int64, hash, agent, now, sendAfter, processStart string) error {
+	res, err := tx.Exec(`UPDATE approval_requests SET status = 'applying', decided_at = ?, send_after = ?
+		WHERE id = ? AND agent = ? AND expires_at > ? AND payload_hash = ? AND attempt_at IS NULL
+		AND (status = 'pending' OR (status = 'applying' AND ? <> '' AND decided_at < ?))`,
+		now, sendAfter, id, agent, now, hash, processStart, processStart)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrApprovalNotClaimed
+	}
+	return nil
+}
+
+// CancelApprovalSendTx closes a held, not yet attempted send: applying ->
+// dismissed, only while the hold has not ended. It reports whether it did.
+func (r *Repository) CancelApprovalSendTx(tx *sql.Tx, id int64, agent, now string) (bool, error) {
+	res, err := tx.Exec(`UPDATE approval_requests SET status = 'dismissed', decided_at = ?
+		WHERE id = ? AND status = 'applying' AND agent = ? AND attempt_at IS NULL AND send_after > ?`, now, id, agent, now)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// DueSends lists the rows of kind whose hold has ended, that were confirmed by
+// this process run and have not been attempted. Oldest first.
+func (r *Repository) DueSends(ctx context.Context, kind, now, processStart string) ([]ApprovalRequest, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+approvalCols+` FROM approval_requests
+		WHERE kind = ? AND status = 'applying' AND attempt_at IS NULL AND send_after <= ? AND decided_at >= ?
+		ORDER BY id`, kind, now, processStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ApprovalRequest
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// StampSendAttemptTx is the one guarded UPDATE that lets a provider call
+// happen: it sets attempt_at on a due, never attempted row confirmed by this
+// process run. The caller commits it and calls the provider only when it
+// returns true (RowsAffected 1); a Cancel or a second worker that lost the race
+// gets false.
+func (r *Repository) StampSendAttemptTx(tx *sql.Tx, id int64, now, processStart string) (bool, error) {
+	res, err := tx.Exec(`UPDATE approval_requests SET attempt_at = ?
+		WHERE id = ? AND status = 'applying' AND attempt_at IS NULL AND send_after <= ? AND decided_at >= ?`,
+		now, id, now, processStart)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// FinishSendTx records the outcome of the one attempt: status 'applied' or
+// 'failed' (a definite answer). Unknown outcomes are not written: the row stays
+// applying with its stamp.
+func (r *Repository) FinishSendTx(tx *sql.Tx, id int64, status, targetRef string) (bool, error) {
+	res, err := tx.Exec(`UPDATE approval_requests SET status = ?, target_ref = NULLIF(?, '')
+		WHERE id = ? AND status = 'applying' AND attempt_at IS NOT NULL`, status, targetRef, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// CloseUnsentTx closes a due row that is refused before any provider call
+// (changed payload, gate off, cap): applying -> failed, no attempt stamp.
+func (r *Repository) CloseUnsentTx(tx *sql.Tx, id int64) (bool, error) {
+	res, err := tx.Exec(`UPDATE approval_requests SET status = 'failed'
+		WHERE id = ? AND status = 'applying' AND attempt_at IS NULL`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// CountSendAttempts counts the attempts of kind stamped at or after since.
+func (r *Repository) CountSendAttempts(ctx context.Context, kind, since string) (int, error) {
+	var n int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approval_requests WHERE kind = ? AND attempt_at >= ?`, kind, since).Scan(&n)
+	return n, err
+}
+
+// UnauditedSendAttempts lists the rows of kind that carry an attempt stamp, are
+// still applying and have no audit row of the action: a crash between the stamp
+// and the outcome (GYST-322). target_ref of the audit row is "approval:<id>".
+func (r *Repository) UnauditedSendAttempts(ctx context.Context, kind, action string) ([]ApprovalRequest, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+approvalCols+` FROM approval_requests a
+		WHERE kind = ? AND status = 'applying' AND attempt_at IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM audit_events e WHERE e.action = ? AND e.target_ref = 'approval:' || a.id)
+		ORDER BY id`, kind, action)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ApprovalRequest
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }

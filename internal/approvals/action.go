@@ -19,6 +19,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // StepUpLevel is how much extra proof a kind needs before Confirm. Calendar
@@ -29,7 +30,9 @@ type StepUpLevel int
 // StepUpNone is a Confirm tap by a signed-in session and nothing more.
 const StepUpNone StepUpLevel = 0
 
-// StepUpReauth is reserved for the later step-up ticket.
+// StepUpReauth needs the GYST password checked in the same request as the
+// Confirm tap (GYST-322). The handler sets Actor.PasswordChecked only after a
+// throttled password check; the Service never sees the password itself.
 const StepUpReauth StepUpLevel = 1
 
 // Ref names what a confirmed proposal created.
@@ -47,6 +50,9 @@ type Actor struct {
 	SessionRef string
 	Ingress    string
 	RequestID  string
+	// PasswordChecked is true only when the handler verified the GYST password
+	// in this very request (GYST-322). A step-up kind is refused without it.
+	PasswordChecked bool
 }
 
 // Proposal is what Apply receives: the stored canonical payload, never a
@@ -88,6 +94,13 @@ type Action interface {
 	Apply(ctx context.Context, tx *sql.Tx, p Proposal) (Ref, error)
 }
 
+// Deferred is an optional Action interface for a kind whose effect leaves the
+// process (GYST-322, a mail send). Confirm does not call Apply for it: it moves
+// the row pending -> applying with send_after = now + Hold, and a separate
+// worker does the work after the hold unless Jay cancels first. Apply is never
+// called for a Deferred kind.
+type Deferred interface{ Hold() time.Duration }
+
 // Linker is an optional Action interface: where a created item lives in GYST.
 type Linker interface{ RefURL(id int64) string }
 
@@ -102,7 +115,7 @@ var (
 	ErrCap           = errors.New("Too many suggestions are waiting. Confirm or dismiss some first.")
 	ErrTainted       = errors.New("That kind of suggestion is not allowed after reading outside text.")
 	ErrNoSession     = errors.New("Sign in again to confirm.")
-	ErrStepUp        = errors.New("This suggestion needs an extra check that is not available yet.")
+	ErrStepUp        = errors.New("Enter your password to confirm this one.")
 	ErrUnknown       = errors.New("That suggestion was not found.")
 	ErrInvalid       = errors.New("That suggestion was not valid, so nothing was saved.")
 	ErrUnavailable   = errors.New("Suggestions are unavailable right now.")

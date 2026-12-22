@@ -209,7 +209,16 @@ func New(cfg Config) (*App, error) {
 		service.Training = &services.TrainingSync{Provider: hevy.NewScoped(hevyHTTP)}
 		spawn("training", service.RunTrainingSync)
 	}
+	// The send engine (GYST-322): the process start and the key file for the
+	// new-address cap are set before handlers.New builds the approvals engine. No
+	// MailSender is wired yet (the transport is a later PR), so no mail kind is
+	// registered and no worker starts.
+	service.MailProcessStart = service.Now()
+	service.MailMACKeyPath = filepath.Join(filepath.Dir(cfg.DBPath), "mail_send_mac.key")
 	webHandler := handlers.New(service, cfg.TemplateDir)
+	if service.MailSender != nil {
+		spawn("mail-send", service.RunMailWorker)
+	}
 	// GYST-291: the registry is validated at every start, with or without a base
 	// URL; without one, Connect is refused and the card shows no button.
 	oauth, oerr := services.NewOAuthConnector(service, cfg.OAuthBaseURL, cfg.ZohoRegion)
