@@ -106,6 +106,9 @@ func addEstimated(q interface {
 		if e.ProteinG {
 			t.Estimated.ProteinG = addTo(t.Estimated.ProteinG, *saved.ProteinG)
 		}
+		if e.ProteinG || e.CarbsG || e.FatG {
+			t.Estimated.Macros = true
+		}
 		out[date] = t
 	}
 	return rows.Err()

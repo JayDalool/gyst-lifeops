@@ -32,6 +32,9 @@ func TestDayIntakeEstimatedCountsOnlyLiveAIEstimateItems(t *testing.T) {
 	if in.Estimated.Items != 3 || *in.Estimated.Kcal != 320 || *in.Estimated.ProteinG != 24 {
 		t.Fatalf("estimated %+v", in.Estimated)
 	}
+	if !in.Estimated.Macros {
+		t.Fatalf("Macros flag false with live AI protein, carbs and fat: %+v", in.Estimated)
+	}
 	if *in.Counted.Kcal != 520 { // Estimated is a subset of the counted total, never added to it
 		t.Fatalf("counted %v", *in.Counted.Kcal)
 	}
@@ -58,13 +61,13 @@ func TestDayIntakeEstimatedNilWhenNoneAndForAppleHealthDays(t *testing.T) {
 	s, _ := diaryService(t)
 	cameraSave(t, s, nil, CameraItem{Name: "Test plain", Grams: 100, Nutrients: *nut(50, 1, 1, 1)})
 	in, _ := s.DayIntake(s.TodayString())
-	if in.Estimated.Items != 0 || in.Estimated.Kcal != nil || in.Estimated.ProteinG != nil {
+	if in.Estimated.Items != 0 || in.Estimated.Kcal != nil || in.Estimated.ProteinG != nil || in.Estimated.Macros {
 		t.Fatalf("estimated %+v", in.Estimated)
 	}
 	snap := models.DailyHealthSnapshot{Date: "2026-11-20"}
 	snap.DietaryCalories = cp(1800)
 	apple := ResolveDayIntake("2026-11-20", nil, &snap)
-	if apple.Estimated.Items != 0 || apple.Source != models.IntakeSourceAppleHealth {
+	if apple.Estimated.Items != 0 || apple.Estimated.Macros || apple.Source != models.IntakeSourceAppleHealth {
 		t.Fatalf("apple %+v", apple)
 	}
 }
