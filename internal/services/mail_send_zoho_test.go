@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -549,14 +550,22 @@ func TestZohoSendProfileScope(t *testing.T) {
 		p.Ops[1].Path != "/api/accounts/{accountId}/messages" || p.Ops[0].Host != "mail.zohocloud.ca" || p.Ops[1].Host != "mail.zohocloud.ca" {
 		t.Fatalf("profile %+v", p.Ops)
 	}
-	for _, op := range append(p.Ops, ZohoMailProfile().Ops...) {
+	for _, op := range p.Ops {
 		if len(op.Query) != 0 {
-			t.Errorf("query names on %s %s", op.Method, op.Path)
+			t.Errorf("query names on send profile %s %s", op.Method, op.Path)
 		}
 	}
+	// The read profile (GYST-308) allows exactly four query names, and only on messages/view.
 	for _, op := range ZohoMailProfile().Ops {
 		if op.Method != http.MethodGet {
 			t.Errorf("the read-only profile has %s", op.Method)
+		}
+		want := []string(nil)
+		if op.Path == "/api/accounts/{accountId}/messages/view" {
+			want = []string{"folderId", "start", "limit", "status"}
+		}
+		if !reflect.DeepEqual(op.Query, want) {
+			t.Errorf("read profile query names on %s = %v, want %v", op.Path, op.Query, want)
 		}
 	}
 	env := newOAuthEnv(t)
