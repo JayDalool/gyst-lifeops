@@ -10,7 +10,8 @@ import (
 // photo AI estimated. Every screen that shows that total, and the Coach and
 // the Secretary, take their wording from DayIntake.Estimated through the
 // helpers in this file, so no surface counts provenance or phrases the label
-// on its own and none can forget it. Numbers use formatThousands, the same
+// on its own and none can forget it. Each surface shows its note only when its
+// own value is estimated (GYST-332), so a protein-only AI food never labels calories. Numbers use formatThousands, the same
 // whole-number rounding as the totals they sit beside.
 
 // HealthEstimateView is the label for one day's AI-estimated share.
@@ -19,6 +20,9 @@ type HealthEstimateView struct {
 	Items    int
 	Kcal     HealthMetricView // nil sum: not Present
 	ProteinG HealthMetricView
+	// Macros: some protein, carbs or fat is still an AI estimate. Gates the
+	// macros notes, as Kcal gates the calorie ones.
+	Macros bool
 	// Note is "Includes AI estimates: 2 items, about 410 kcal".
 	Note string
 	// ProteinNote labels a protein figure (the checklist row): "Includes AI
@@ -51,7 +55,7 @@ func buildEstimateView(e models.EstimatedIntake) HealthEstimateView {
 		return HealthEstimateView{}
 	}
 	v := HealthEstimateView{Present: true, Items: e.Items, Kcal: metricFromFloat(e.Kcal, "kcal"),
-		ProteinG: metricFromFloat(e.ProteinG, "g"), Note: estimateNote(e)}
+		ProteinG: metricFromFloat(e.ProteinG, "g"), Macros: e.Macros, Note: estimateNote(e)}
 	if e.ProteinG != nil {
 		v.ProteinNote = "Includes AI estimates: about " + formatThousands(*e.ProteinG) + " g protein"
 	}

@@ -227,7 +227,14 @@ func buildNutritionData(today HealthTodayView) nutritionData {
 	if tail, ok := strings.CutPrefix(note, "Includes AI estimates:"); ok {
 		note = "Today's food includes AI estimates:" + tail
 	}
-	data := nutritionData{Page: "health", FoodPics: allFoodPictures(), Today: today, CalorieEstimateNote: note, ProteinGapEstimateNote: note}
+	data := nutritionData{Page: "health", FoodPics: allFoodPictures(), Today: today}
+	// Each card's note shows only when its own value is estimated (GYST-332).
+	if today.Estimated.Kcal.Present {
+		data.CalorieEstimateNote = note
+	}
+	if today.Estimated.ProteinG.Present {
+		data.ProteinGapEstimateNote = note
+	}
 	for _, macro := range today.Macros {
 		data.HasNutrition = data.HasNutrition || macro.Consumed.Present
 	}
