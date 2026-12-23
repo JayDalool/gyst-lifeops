@@ -13,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/leakscan"
+	"lifeops-tracker/internal/sealbox"
 	"lifeops-tracker/internal/services"
 )
 
@@ -428,5 +430,53 @@ func TestConnectIgnoresForwardedHostsForTheCallbackAddress(t *testing.T) {
 	}
 	if f.accountRows() != 1 {
 		t.Errorf("%d account rows", f.accountRows())
+	}
+}
+
+// headerOf returns the status words of one integration's header line.
+func headerOf(t *testing.T, body, label string) string {
+	t.Helper()
+	open := "<b>" + label + "</b> <span class=\"meta\">· "
+	i := strings.Index(body, open)
+	if i < 0 {
+		t.Fatalf("no header for %q", label)
+	}
+	rest := body[i+len(open):]
+	return rest[:strings.Index(rest, "</span>")]
+}
+
+// GYST-336: the grant's header followed only the server-set keys, so it said
+// "Not set" beside a connected main account.
+func TestIntegrationsHeaderSaysConnectedWhenMainAccountIs(t *testing.T) {
+	f := connectFixture(t)
+	ctx := t.Context()
+	svc := f.env.Svc
+	if got := headerOf(t, f.settingsBody(), "Google Calendar"); got != "Not set" {
+		t.Fatalf("before any account the header says %q", got)
+	}
+	ref, _ := services.NewAccountRef()
+	if err := svc.Repo.InsertAccount(ctx, services.IntegrationGoogleCalendar, ref, services.LabelMain, clock.FormatInstant(svc.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Gate.Store.Store(ctx, services.StoreInput{Integration: services.IntegrationGoogleCalendar, Kind: services.CredentialKindOAuthRefresh,
+		Account: ref, ScopeProfile: f.h.OAuth.Providers[services.IntegrationGoogleCalendar].ScopeProfile, Secret: sealbox.NewSecret([]byte("fictional-refresh-credential-0001"))}); err != nil {
+		t.Fatal(err)
+	}
+	body := f.settingsBody()
+	if got := headerOf(t, body, "Google Calendar"); got != "Connected" {
+		t.Errorf("header says %q, want Connected", got)
+	}
+	if !strings.Contains(body, `data-account="main" data-account-state="connected"`) {
+		t.Error("the main account line is not Connected")
+	}
+	if got := headerOf(t, body, "Google Mail"); got != "Not set" {
+		t.Errorf("Google Mail header says %q", got)
+	}
+	f.freshLimiter()
+	if rec := f.integPost("/settings/integrations/revoke", url.Values{"integration": {services.IntegrationGoogleCalendar}, "password": {testPassword}}, ""); rec.Code != http.StatusSeeOther {
+		t.Fatalf("revoke = %d", rec.Code)
+	}
+	if got := headerOf(t, f.settingsBody(), "Google Calendar"); got != "Switched off" {
+		t.Errorf("after revoke the header says %q", got)
 	}
 }
