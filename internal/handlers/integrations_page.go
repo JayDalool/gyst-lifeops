@@ -139,6 +139,16 @@ func (h *Handler) integrationsCard(r *http.Request, notice, errText string) inte
 				}
 			}
 			h.fillAccounts(r, &row, st.Gate == "on")
+			// The header follows the main account when no server key sets it;
+			// switched-off and unfinished states keep priority (GYST-336).
+			if row.State == "unset" {
+				for _, a := range row.Accounts {
+					if a.State == "connected" {
+						row.State, row.StateText = "connected", "Connected"
+						break
+					}
+				}
+			}
 		}
 		card.Rows = append(card.Rows, row)
 	}
