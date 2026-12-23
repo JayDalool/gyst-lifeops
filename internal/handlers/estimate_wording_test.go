@@ -31,60 +31,132 @@ func estimateWordingFixture(t *testing.T, mask string, logFood bool) *Handler {
 	return h
 }
 
+// Each note shows only when its own value includes an AI amount (GYST-332).
 func TestTodayFoodRemainingEstimateWording(t *testing.T) {
-	for _, mask := range []string{zAllMask, "ai:protein_g", ""} {
-		h := estimateWordingFixture(t, mask, true)
+	for _, tc := range []struct {
+		mask string
+		ai   bool
+	}{{zAllMask, true}, {"ai:kcal", true}, {"ai:protein_g", false}, {"", false}} {
+		h := estimateWordingFixture(t, tc.mask, true)
 		want := "Food target minus consumed"
-		if mask != "" {
+		if tc.ai {
 			want += " · AI estimates included"
 		}
 		page := estGetPage(t, h, "/today")
 		if !strings.Contains(page, ">"+want+"</") {
-			t.Errorf("mask %q: missing exact Today detail %q", mask, want)
+			t.Errorf("mask %q: missing exact Today detail %q", tc.mask, want)
+		}
+		if !tc.ai && strings.Contains(page, "AI estimates included") {
+			t.Errorf("mask %q: /today has AI wording on a value with no AI amount", tc.mask)
 		}
 	}
 }
 
 func TestHealthBalanceEstimateCaptionWording(t *testing.T) {
-	for _, mask := range []string{zAllMask, "ai:protein_g", ""} {
-		h := estimateWordingFixture(t, mask, true)
+	for _, tc := range []struct {
+		mask string
+		ai   bool
+	}{{zAllMask, true}, {"ai:kcal", true}, {"ai:protein_g", false}, {"", false}} {
+		h := estimateWordingFixture(t, tc.mask, true)
 		want := "Observed, not final"
-		if mask != "" {
+		if tc.ai {
 			want += " · AI estimates included"
 		}
-		panel := betweenOn(t, "/health", estGetPage(t, h, "/health"), `<div class="bal">`, "</dl>")
+		page := estGetPage(t, h, "/health")
+		panel := betweenOn(t, "/health", page, `<div class="bal">`, "</dl>")
 		if !strings.Contains(panel, "<p>"+want+"</p>") {
-			t.Errorf("mask %q: missing balance caption %q", mask, want)
+			t.Errorf("mask %q: missing balance caption %q", tc.mask, want)
+		}
+		eaten := betweenOn(t, "/health", page, `<div class="eaten">`, "</div>")
+		if got := strings.Contains(eaten, "Includes AI estimates"); got != tc.ai {
+			t.Errorf("mask %q: Eaten note present = %v, want %v", tc.mask, got, tc.ai)
+		}
+	}
+}
+
+// The macros notes follow the macro values, not the calories.
+func TestMacroEstimateNoteFollowsMacroValues(t *testing.T) {
+	for _, tc := range []struct {
+		mask   string
+		macros bool
+		kcal   bool
+	}{{zAllMask, true, true}, {"ai:protein_g", true, false}, {"ai:kcal", false, true}, {"", false, false}} {
+		h := estimateWordingFixture(t, tc.mask, true)
+		nut := estGetPage(t, h, "/health/nutrition")
+		if got := strings.Contains(nut, `id="macro-estimate"`); got != tc.macros {
+			t.Errorf("mask %q: Nutrition macro-estimate = %v, want %v", tc.mask, got, tc.macros)
+		}
+		if got := strings.Contains(nut, `id="kcal-estimate"`); got != tc.kcal {
+			t.Errorf("mask %q: Nutrition kcal-estimate = %v, want %v", tc.mask, got, tc.kcal)
+		}
+		hp := estGetPage(t, h, "/health")
+		section := betweenOn(t, "/health", hp, `aria-labelledby="macros-title"`, "</section>")
+		if got := strings.Contains(section, "Includes AI estimates"); got != tc.macros {
+			t.Errorf("mask %q: Health Macros note = %v, want %v", tc.mask, got, tc.macros)
 		}
 	}
 }
 
 func TestNutritionCalorieCardEstimateNoteWording(t *testing.T) {
-	checkNutritionCardEstimateNote(t, "kcal-estimate", "about 200 kcal")
+	checkNutritionCardEstimateNote(t, "kcal-estimate", func(mask string) (bool, string) {
+		return mask == zAllMask, "Today's food includes AI estimates: 1 item, about 200 kcal"
+	})
 }
 
 func TestNutritionProteinGapCardEstimateNoteWording(t *testing.T) {
-	checkNutritionCardEstimateNote(t, "gap-estimate", "about 200 kcal")
+	checkNutritionCardEstimateNote(t, "gap-estimate", func(mask string) (bool, string) {
+		if mask == zAllMask {
+			return true, "Today's food includes AI estimates: 1 item, about 200 kcal"
+		}
+		return mask == "ai:protein_g", "Today's food includes AI estimates: 1 item"
+	})
 }
 
-func checkNutritionCardEstimateNote(t *testing.T, id, kcal string) {
+func checkNutritionCardEstimateNote(t *testing.T, id string, want func(mask string) (bool, string)) {
 	t.Helper()
 	for _, mask := range []string{zAllMask, "ai:protein_g", ""} {
 		h := estimateWordingFixture(t, mask, true)
 		page := estGetPage(t, h, "/health/nutrition")
 		marker := `id="` + id + `"`
-		if mask == "" {
+		shown, text := want(mask)
+		if !shown {
 			if strings.Contains(page, marker) {
-				t.Errorf("owner food unexpectedly has %s", id)
+				t.Errorf("mask %q: unexpected %s", mask, id)
 			}
 			continue
 		}
-		want := "Today's food includes AI estimates: 1 item"
-		if mask == zAllMask {
-			want += ", " + kcal
+		if got := betweenOn(t, "/health/nutrition", page, marker, "</p>"); !strings.HasSuffix(html.UnescapeString(got), text) {
+			t.Errorf("mask %q: %s text %q does not end with %q", mask, id, got, text)
 		}
-		if got := betweenOn(t, "/health/nutrition", page, marker, "</p>"); !strings.HasSuffix(html.UnescapeString(got), want) {
-			t.Errorf("mask %q: %s text %q does not end with %q", mask, id, got, want)
+	}
+}
+
+// GYST-332 c2: the day brief carries AI amounts per value for all three foods.
+func TestDayBriefEstimateFieldsPerFood(t *testing.T) {
+	for _, tc := range []struct {
+		mask          string
+		items         int
+		kcal, protein string
+	}{{zAllMask, 1, "200", "10"}, {"ai:protein_g", 1, "", "10"}, {"", 0, "", ""}} {
+		h := estimateWordingFixture(t, tc.mask, true)
+		b, err := briefOf(t, h).BriefHealth()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.items == 0 {
+			if b.FoodAIEstimatedItems != nil || b.FoodAIEstimatedKcal != nil || b.FoodAIEstimatedProteinG != nil {
+				t.Errorf("mask %q: owner food has AI fields %v %v %v", tc.mask, b.FoodAIEstimatedItems, b.FoodAIEstimatedKcal, b.FoodAIEstimatedProteinG)
+			}
+			continue
+		}
+		if b.FoodAIEstimatedItems == nil || *b.FoodAIEstimatedItems != tc.items {
+			t.Errorf("mask %q: items %v", tc.mask, b.FoodAIEstimatedItems)
+		}
+		if (tc.kcal == "") != (b.FoodAIEstimatedKcal == nil) || (tc.kcal != "" && *b.FoodAIEstimatedKcal != tc.kcal) {
+			t.Errorf("mask %q: kcal %v, want %q", tc.mask, b.FoodAIEstimatedKcal, tc.kcal)
+		}
+		if b.FoodAIEstimatedProteinG == nil || *b.FoodAIEstimatedProteinG != tc.protein {
+			t.Errorf("mask %q: protein %v, want %q", tc.mask, b.FoodAIEstimatedProteinG, tc.protein)
 		}
 	}
 }
