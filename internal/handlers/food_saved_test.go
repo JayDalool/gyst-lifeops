@@ -146,10 +146,10 @@ func TestSavedFoodLabelledOnEverySurface(t *testing.T) {
 			}
 			todayPage := estGetPage(t, h, "/today")
 			const todayLabel = ">Food target minus consumed · AI estimates included</p>"
-			if labelled && !strings.Contains(todayPage, todayLabel) {
-				t.Errorf("/today: want the AI tile wording, not found")
+			if got := strings.Contains(todayPage, todayLabel); got != want.Kcal {
+				t.Errorf("/today: AI tile wording = %v, want %v", got, want.Kcal)
 			}
-			if !labelled {
+			if !want.Kcal {
 				lower := strings.ToLower(todayPage)
 				if strings.Contains(lower, "includes ai estimate") || strings.Contains(lower, "ai estimates included") {
 					t.Errorf("/today: AI wording on an unlabelled food")
