@@ -64,6 +64,9 @@ type EstimatedIntake struct {
 	Items    int      `json:"items"`
 	Kcal     *float64 `json:"kcal"`
 	ProteinG *float64 `json:"protein_g"`
+	// Macros is true when at least one counted item still has an AI protein,
+	// carbs or fat value. Read-side flag for the macros notes (GYST-332).
+	Macros bool `json:"macros"`
 }
 
 // DayIntake is the one counted intake of a local day. Source says where
