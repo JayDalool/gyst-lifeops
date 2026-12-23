@@ -33,7 +33,7 @@ async function run(responseFor) {
     fetch: async url => responseFor(typeof url === 'string' ? url : url.url),
   };
   ctx.self.clients = ctx.self.clients;
-  vm.runInNewContext(source + '\nthis.__CACHE = CACHE; this.__SHELL = SHELL;', Object.assign(ctx, {addEventListener: ctx.self.addEventListener, clients: ctx.self.clients}));
+  vm.runInNewContext(source + '\nthis.__CACHE = CACHE; this.__SHELL = SHELL; this.__keepable = keepable;', Object.assign(ctx, {addEventListener: ctx.self.addEventListener, clients: ctx.self.clients}));
   return {ctx, listeners, stores};
 }
 
@@ -62,6 +62,15 @@ async function run(responseFor) {
     await handle('https://example.test/today', 'navigate');
     const keys = [...(stores.get(ctx.__CACHE) || new Map()).keys()];
     assert.deepEqual(keys, ['https://example.test/static/css/ui-nav.css?v=nav-8']);
+  }
+  // keepable: no-store is refused even beside immutable, and so is anything that is not a pinned /static file
+  {
+    const {ctx} = await run(() => answer(null));
+    const immutable = 'private, max-age=31536000, immutable';
+    assert.equal(ctx.__keepable(answer(immutable), '/static/css/ui-nav.css?v=nav-8'), true, 'immutable /static is kept');
+    assert.equal(ctx.__keepable(answer('no-store, immutable'), '/static/css/ui-nav.css?v=nav-8'), false, 'no-store is refused');
+    assert.equal(ctx.__keepable(answer(immutable), '/today'), false, 'a private page is refused');
+    assert.equal(ctx.__keepable(answer(immutable), 'https://example.test/api/me'), false, 'an API answer is refused');
   }
   // activate: an older shell cache is purged
   {

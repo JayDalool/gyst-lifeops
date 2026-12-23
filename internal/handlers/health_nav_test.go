@@ -541,7 +541,7 @@ func TestHealthNavAssets(t *testing.T) {
 		}
 	}
 	swSum := sha256.Sum256([]byte(strings.Join(rest, "\n")))
-	if got := hex.EncodeToString(swSum[:]); got != "8e60a4b6e542968d3a5e1dabe1831c8808377b49860a0a41bcd5da9b9fe3326d" {
+	if got := hex.EncodeToString(swSum[:]); got != "8bcf7168f0b7e9ebb76b5b283323ec60f14723b0e4d5ab5d9c1c8b575dc07b9e" {
 		t.Errorf("service-worker.js changed outside CACHE, SHELL and OFFLINE (sha256 %s)", got)
 	}
 }
