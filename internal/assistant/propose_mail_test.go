@@ -218,3 +218,52 @@ func TestLegacyReplyWithNoFlagStillTaints(t *testing.T) {
 		t.Fatal("a reply with no taint flag was treated as clean")
 	}
 }
+
+// GYST-337: a notice is a stored reply too. It keeps the taint flag of its turn,
+// and question rows never get one (NULL).
+func TestNoticeKeepsTaintFlagAndQuestionRowsStayNull(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tainted bool
+		want    int
+	}{{"clean history", false, 0}, {"tainted history", true, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, msg("tool_use", `[`+toolUse("tu_1", "get_health_today")+`]`), text("never sent"))
+			r.on()
+			r.hlth = leakyHealth{}
+			r.seedPairTainted("A fictional earlier question", "A fictional earlier reply", tc.tainted)
+			res, err := r.ask("how is my day")
+			if err != nil || !res.Notice {
+				t.Fatalf("res %+v err %v", res, err)
+			}
+			if got := r.lastReplyTainted(); got != tc.want {
+				t.Fatalf("notice tainted = %d, want %d", got, tc.want)
+			}
+			if n := r.count(`SELECT COUNT(*) FROM assistant_turns WHERE role = 'user' AND tainted IS NOT NULL`); n != 0 {
+				t.Fatalf("%d question rows carry a flag, want none", n)
+			}
+		})
+	}
+}
+
+// GYST-337: Clear removes the tainted rows, so the next mail draft is clean.
+func TestMailDraftAfterClearIsClean(t *testing.T) {
+	cal := secretarytest.FakeCalendar{N: 1, Title: func(int) string { return "Fictional standup with Sam" }}
+	r, cat := mailRigWith(t, cal,
+		msg("tool_use", `[`+toolUse("tu_1", "get_day_brief")+`]`), text("You have one meeting."),
+		mailUse("tu_2"), text("Waiting for your Confirm."))
+	r.askMail(cat, "What is on today?")
+	if r.lastReplyTainted() != 1 {
+		t.Fatal("the calendar read was stored as clean")
+	}
+	if err := r.svc.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	r.askMail(r.mailCatalogue(cal), "Email Pat at pat@example.com")
+	if r.pendingMail() != 1 || r.taintRefusals() != 0 {
+		t.Fatal("a mail draft after Clear was refused as tainted")
+	}
+	if r.lastReplyTainted() != 0 {
+		t.Fatal("the draft's reply was stored as tainted after Clear")
+	}
+}
