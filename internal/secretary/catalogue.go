@@ -326,8 +326,8 @@ func (c *Catalogue) Tainted() bool {
 }
 
 // MarkTainted records that this turn read outside text. The assistant also
-// calls it when the history already holds a model answer, which cannot be shown
-// to be clean (fail closed).
+// calls it when the history holds a reply whose own turn was tainted, or one with
+// no stored flag (fail closed, GYST-337).
 func (c *Catalogue) MarkTainted() {
 	c.skippedMu.Lock()
 	c.tainted = true

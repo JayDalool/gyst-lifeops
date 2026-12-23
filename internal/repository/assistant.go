@@ -21,20 +21,26 @@ type AssistantTurn struct {
 	LookedAt   []string
 	LeftOut    int
 	CreatedAt  string
+	// Tainted: the reply's turn read outside text. A missing flag reads as true.
+	Tainted bool
 }
 
 // ErrQuestionGone means the question a reply answers no longer exists (Clear or
 // the prune ran): the reply is not saved.
 var ErrQuestionGone = errors.New("the question is gone")
 
-const assistantCols = `id, role, text, COALESCE(question_id, 0), kind, looked_at, left_out, created_at`
+// GYST-337: COALESCE(tainted, 1) fails a row with no flag (written before the
+// column existed) closed to tainted, in SQL, before Go sees it.
+const assistantCols = `id, role, text, COALESCE(question_id, 0), kind, looked_at, left_out, created_at, COALESCE(tainted, 1)`
 
 func scanAssistant(sc scanner) (AssistantTurn, error) {
 	var t AssistantTurn
 	var looked string
-	if err := sc.Scan(&t.ID, &t.Role, &t.Text, &t.QuestionID, &t.Kind, &looked, &t.LeftOut, &t.CreatedAt); err != nil {
+	var tainted int
+	if err := sc.Scan(&t.ID, &t.Role, &t.Text, &t.QuestionID, &t.Kind, &looked, &t.LeftOut, &t.CreatedAt, &tainted); err != nil {
 		return t, err
 	}
+	t.Tainted = tainted != 0
 	if looked != "" {
 		t.LookedAt = strings.Split(looked, ",")
 	}
@@ -79,10 +85,14 @@ func (r *Repository) AssistantQuestionExists(id int64) (bool, error) {
 
 // AddAssistantReply stores a reply only if its question row still exists, in
 // one statement: after Clear nothing can be written for an old question.
-func (r *Repository) AddAssistantReply(questionID int64, text, kind string, looked []string, leftOut int, at time.Time) error {
-	res, err := r.db.Exec(`INSERT INTO assistant_turns (role, text, question_id, kind, looked_at, left_out, created_at)
-		SELECT 'assistant', ?, id, ?, ?, ?, ? FROM assistant_turns WHERE id = ? AND role = 'user'`,
-		text, kind, strings.Join(looked, ","), leftOut, clock.FormatInstant(at), questionID)
+func (r *Repository) AddAssistantReply(questionID int64, text, kind string, looked []string, leftOut int, tainted bool, at time.Time) error {
+	flag := 0
+	if tainted {
+		flag = 1
+	}
+	res, err := r.db.Exec(`INSERT INTO assistant_turns (role, text, question_id, kind, looked_at, left_out, tainted, created_at)
+		SELECT 'assistant', ?, id, ?, ?, ?, ?, ? FROM assistant_turns WHERE id = ? AND role = 'user'`,
+		text, kind, strings.Join(looked, ","), leftOut, flag, clock.FormatInstant(at), questionID)
 	if err != nil {
 		return err
 	}

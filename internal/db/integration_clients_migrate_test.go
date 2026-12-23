@@ -586,6 +586,9 @@ var laterMigrations = map[string]struct {
 		newObjects: []string{"table mail_send_addresses", "index mail_send_addresses_first"},
 		newColumns: map[string][]string{"approval_requests": {"send_after", "attempt_at"}},
 	},
+	"20261226100000_assistant_turn_tainted.sql": {
+		newColumns: map[string][]string{"assistant_turns": {"tainted"}},
+	},
 }
 
 type colInfo struct {
