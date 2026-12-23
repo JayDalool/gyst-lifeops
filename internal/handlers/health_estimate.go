@@ -75,6 +75,19 @@ func estimateDaysNote(withEstimates, of int, suffix string) string {
 	return n
 }
 
+// estimateValueDaysNote names one value for the plan comparison (GYST-333):
+// "Calories include AI estimates on 2 of 6 days counted".
+func estimateValueDaysNote(name string, withEstimates, of int) string {
+	if withEstimates <= 0 {
+		return ""
+	}
+	verb := "includes"
+	if name == "Calories" {
+		verb = "include"
+	}
+	return name + " " + verb + " AI estimates on " + strconv.Itoa(withEstimates) + " of " + strconv.Itoa(of) + " days counted"
+}
+
 // aiEstimated is the Coach's and the brief's aggregate: counts and totals of
 // values already inside the day's totals, never names, photos, ids or dates.
 // It is nil (key absent) when the day has no estimated item.

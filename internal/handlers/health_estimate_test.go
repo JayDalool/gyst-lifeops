@@ -251,26 +251,57 @@ func sortedWith(base []string, k string) []string {
 }
 
 func TestEstimateWeekAndPlanComparisonCountDays(t *testing.T) {
-	gyst := func(date string, items int) models.DayIntake {
-		return services.ResolveDayIntake(date, &models.NutritionDayTotals{Date: date, Items: 2, Sum: models.Nutrients{Kcal: estCP(1800)},
-			Estimated: models.EstimatedIntake{Items: items, Kcal: estCP(400)}}, nil)
+	// kind: "ai" kcal and protein AI; "protein" protein-only AI; "carbs" carbs-only AI; "" owner-typed.
+	gyst := func(date, kind string) models.DayIntake {
+		est := models.EstimatedIntake{}
+		switch kind {
+		case "ai":
+			est = models.EstimatedIntake{Items: 1, Kcal: estCP(400), ProteinG: estCP(20)}
+		case "protein":
+			est = models.EstimatedIntake{Items: 1, ProteinG: estCP(20)}
+		case "carbs":
+			est = models.EstimatedIntake{Items: 1}
+		}
+		return services.ResolveDayIntake(date, &models.NutritionDayTotals{Date: date, Items: 2,
+			Sum: models.Nutrients{Kcal: estCP(1800), ProteinG: estCP(100)}, Estimated: est}, nil)
 	}
-	days := []models.DayIntake{gyst("2026-11-18", 1), gyst("2026-11-19", 0), gyst("2026-11-20", 2), gyst("2026-11-21", 0), gyst("2026-11-22", 0), gyst("2026-11-23", 0), gyst("2026-11-24", 1)}
+	days := []models.DayIntake{gyst("2026-11-18", "ai"), gyst("2026-11-19", ""), gyst("2026-11-20", "protein"), gyst("2026-11-21", "carbs"), gyst("2026-11-22", ""), gyst("2026-11-23", "ai"), gyst("2026-11-24", "ai")}
 	var data nutritionData
 	buildNutritionWeekDays(&data, days, "2026-11-24", 2000, time.UTC)
+	// Only days whose calories include AI count: the chart shows calories only.
 	if data.WeekEstimateNote != "Includes AI estimates on 3 of 7 days" {
 		t.Fatalf("week note %q", data.WeekEstimateNote)
 	}
-	var none nutritionData
-	buildNutritionWeekDays(&none, days[1:2], "2026-11-24", 2000, time.UTC)
-	if none.WeekEstimateNote != "" {
-		t.Fatalf("week note without estimates %q", none.WeekEstimateNote)
+	for _, only := range []string{"protein", "carbs", ""} {
+		var d nutritionData
+		buildNutritionWeekDays(&d, []models.DayIntake{gyst("2026-11-23", only)}, "2026-11-24", 2000, time.UTC)
+		if d.WeekEstimateNote != "" {
+			t.Fatalf("week note for %q-only day %q", only, d.WeekEstimateNote)
+		}
 	}
 	cmp := buildCycleComparison(models.HealthCycle{ID: 1, Title: "Test", StartDate: "2026-11-18", EndDate: "2026-12-30", DailyCalorieTarget: 2000}, days, nil, "2026-11-24", time.UTC)
-	// Today (11-24) and days that are not complete are not counted: 6 complete
-	// days, 2 of which include estimates.
-	if cmp.EstimateNote != "Includes AI estimates on 2 of 6 days counted" {
-		t.Fatalf("plan note %q (days used %d)", cmp.EstimateNote, cmp.DaysUsed)
+	// Today (11-24) is not counted: 6 days used; calories AI on 2 (ai, ai),
+	// protein AI on 3 (ai, protein, ai) of the 6 days that enter the average.
+	if cmp.KcalEstimateNote != "Calories include AI estimates on 2 of 6 days counted" {
+		t.Fatalf("kcal note %q (days used %d)", cmp.KcalEstimateNote, cmp.DaysUsed)
+	}
+	if cmp.ProteinEstimateNote != "Protein includes AI estimates on 3 of 6 days counted" {
+		t.Fatalf("protein note %q", cmp.ProteinEstimateNote)
+	}
+	// The averages and day counts are the same as before the wording change.
+	if cmp.DaysUsed != 6 || cmp.DaysText != "6 complete days counted" || cmp.AvgKcal != "1,800 kcal" || cmp.AvgProtein != "100 g" {
+		t.Fatalf("plan figures changed: %d %q %q %q", cmp.DaysUsed, cmp.DaysText, cmp.AvgKcal, cmp.AvgProtein)
+	}
+	owner := buildCycleComparison(models.HealthCycle{ID: 1, Title: "Test", StartDate: "2026-11-18", EndDate: "2026-12-30"}, []models.DayIntake{gyst("2026-11-19", "")}, nil, "2026-11-24", time.UTC)
+	if owner.KcalEstimateNote != "" || owner.ProteinEstimateNote != "" {
+		t.Fatalf("owner-typed notes %q %q", owner.KcalEstimateNote, owner.ProteinEstimateNote)
+	}
+}
+
+func TestEstimateValueDaysNote(t *testing.T) {
+	if estimateValueDaysNote("Calories", 0, 6) != "" || estimateValueDaysNote("Calories", 2, 6) != "Calories include AI estimates on 2 of 6 days counted" ||
+		estimateValueDaysNote("Protein", 1, 5) != "Protein includes AI estimates on 1 of 5 days counted" {
+		t.Fatal("per-value wording")
 	}
 }
 
