@@ -66,7 +66,10 @@ func goFiles(t *testing.T, root string, dirs ...string) []string {
 func TestOnlyTaggedFilesImportTheScriptedPackage(t *testing.T) {
 	root := filepath.Join("..", "..")
 	found := 0
-	for _, p := range goFiles(t, root, "cmd", "internal", "scripts") {
+	// The root package (main.go and siblings) is scanned too, so an untagged
+	// import there is refused by this test as well as by the compiler.
+	rootFiles, _ := filepath.Glob(filepath.Join(root, "*.go"))
+	for _, p := range append(goFiles(t, root, "cmd", "internal", "scripts"), rootFiles...) {
 		if strings.Contains(filepath.ToSlash(p), "internal/devscripted/") {
 			continue
 		}

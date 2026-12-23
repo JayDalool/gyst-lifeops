@@ -231,6 +231,12 @@ production Docker build never uses that tag.
 - What it cannot show: a real model's answer quality, tool choices, prompt
   adherence, real API errors, latency or cost. A live-model check stays separate.
 
+Hard rule: a tagged devscripted build is run only on a fresh synthetic database
+created for that run. Never run it on a copy of live data, and never on any
+database that has a Zoho or other mail sign-in. Reason: a tagged build can still
+send real mail if its database has a mail sign-in and someone taps Confirm, so
+this rule keeps real mail out of the run.
+
 Run recipe for a user check, on a fresh synthetic database (never a real one):
 
     go build -tags devscripted -o lifeops-dev .
