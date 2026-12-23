@@ -58,9 +58,10 @@ func buildTodayHealthSnapshot(view HealthTodayView, err error) TodayHealthSnapsh
 }
 
 // foodRemainingDetail adds the AI-estimate label to the tile that is computed
-// from the day's food total (GYST-180).
+// from the day's kcal total, and only when some of that kcal is estimated
+// (GYST-180, GYST-332).
 func foodRemainingDetail(view HealthTodayView) string {
-	if view.Estimated.Present {
+	if view.Estimated.Kcal.Present {
 		return "Food target minus consumed · AI estimates included"
 	}
 	return "Food target minus consumed"

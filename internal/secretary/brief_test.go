@@ -586,6 +586,42 @@ func TestDayBriefFoodAIEstimatedKeys(t *testing.T) {
 	}
 }
 
+// proteinOnlyHealth is a day whose only AI amount is protein (GYST-332): the
+// kcal figure is absent, not zero. Fictional numbers.
+type proteinOnlyHealth struct{ secretarytest.FakeHealth }
+
+func (f proteinOnlyHealth) BriefHealth() (secretary.HealthBrief, error) {
+	b, err := f.FakeHealth.BriefHealth()
+	items, protein := 1, "10"
+	b.FoodAIEstimatedItems, b.FoodAIEstimatedProteinG = &items, &protein
+	return b, err
+}
+
+// GYST-332 c2: protein-only keeps kcal as JSON null; an owner-typed day has no
+// ai_estimated entry at all.
+func TestDayBriefFoodAIEstimatedProteinOnly(t *testing.T) {
+	e := secretarytest.New(t)
+	est, err := secretary.New(secretary.Deps{Service: e.Svc, Health: proteinOnlyHealth{}, Budget: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(est.Wait)
+	_, m := build(t, est, "today")
+	ai, ok := m["health"].(map[string]any)["food"].(map[string]any)["ai_estimated"].(map[string]any)
+	if !ok {
+		t.Fatal("no ai_estimated for a protein-only day")
+	}
+	kcal, has := ai["kcal"]
+	if !has || kcal != nil || ai["items"] != float64(1) || ai["protein_g"] != "10" {
+		t.Fatalf("ai_estimated: %v", ai)
+	}
+	plain := briefCatalogue(t, e, secretarytest.FakeHealth{}, nil)
+	_, m = build(t, plain, "today")
+	if _, ok := m["health"].(map[string]any)["food"].(map[string]any)["ai_estimated"]; ok {
+		t.Fatal("owner-typed day has ai_estimated")
+	}
+}
+
 // GYST-180 IN-1/IN-2: the brief's note names every food figure the estimates
 // reach (eaten, left, over_by, protein, balance) and says "AI estimate".
 func TestDayBriefAIEstimatedNoteNamesTheFigures(t *testing.T) {
