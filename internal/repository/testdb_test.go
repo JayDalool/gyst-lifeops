@@ -158,6 +158,16 @@ func migratedDBAt(t *testing.T, path string) *sql.DB {
 	return database
 }
 
+// rerunMigrate runs Migrate again on an already migrated database, as a
+// restarting binary does. It must be a no-op; the caller checks nothing was
+// rewritten. It lives here because only this file may call db.Migrate.
+func rerunMigrate(t *testing.T, database *sql.DB, migrationsDir string) {
+	t.Helper()
+	if err := db.Migrate(database, migrationsDir); err != nil {
+		t.Fatalf("second Migrate: %v", err)
+	}
+}
+
 // openTemplateCopy writes a template's bytes to path, opens it and checks it
 // holds every migration. db.Migrate isn't run on the copy: on a template
 // missing migrations it would quietly apply them in every test, hiding the
