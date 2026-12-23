@@ -39,7 +39,10 @@ type Handler struct {
 	OAuth *services.OAuthConnector
 	// Calendar is the stored copy of the primary Google calendar (GYST-270). Nil
 	// when data/sync.db is not open: the Secretary then says "not connected".
-	Calendar    *services.CalendarSyncer
+	Calendar *services.CalendarSyncer
+	// Mail is the stored unread count of the company Zoho mailbox (GYST-308). Nil
+	// when data/sync.db is not open: the brief then says mail is not connected.
+	Mail        *services.ZohoMailSyncer
 	TemplateDir string
 	// AllowPublicFeeds gates the plain .ics feed routes (session required). Off by
 	// default (production-safe); the tokenized /calendar/feed/{token} routes are

@@ -390,6 +390,10 @@ func TestOAuthProfilesAllowOnlyTheConnectionTest(t *testing.T) {
 			"https://gmail.googleapis.com/gmail/v1/users/me/messages"}},
 		{ZohoMailProfile(), "https://mail.zohocloud.ca/api/accounts", []string{
 			"https://mail.zohocloud.ca/api/accounts/1/messages",
+			"https://mail.zohocloud.ca/api/accounts/1/messages/view/content",
+			"https://mail.zohocloud.ca/api/accounts/1/folders/2/messages/3/content",
+			"https://mail.zohocloud.ca/api/accounts/1/messages/view?folderId=2&x=1",
+			"https://mail.zohocloud.ca/api/accounts/1/messages/view?folderId=2&folderId=3",
 			"https://example.test/api/accounts"}},
 	} {
 		if err := tc.p.Validate(); err != nil {

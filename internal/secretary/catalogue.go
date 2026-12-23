@@ -203,6 +203,9 @@ type Deps struct {
 	// Calendar reads the stored copy of the primary calendar (StoredCalendar); nil
 	// means connected:false.
 	Calendar CalendarReader
+	// Mail reads the stored unread count of the company mailbox (GYST-308); nil
+	// means the brief says unread: null.
+	Mail MailSource
 	// Accounts lists the connected accounts for get_connected_accounts. Nil means
 	// every service is listed with no accounts and available:false.
 	Accounts AccountLister

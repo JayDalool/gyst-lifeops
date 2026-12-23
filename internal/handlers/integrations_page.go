@@ -174,6 +174,9 @@ func (h *Handler) fillAccounts(r *http.Request, row *integrationRow, gateOn bool
 // accountText is fixed words only. A Zoho connect whose token answer left the
 // scope field out says so; no provider text is ever shown.
 func accountText(a services.AccountState) string {
+	if a.ScopeMissing {
+		return "A permission is missing. Connect again and allow all of them."
+	}
 	if a.ScopeUnreported {
 		return "Connected. Zoho did not list the permissions it gave."
 	}

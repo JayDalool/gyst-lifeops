@@ -54,6 +54,16 @@ var knownTokenErrors = map[string]bool{
 	"access_denied": true,
 }
 
+// zohoThrottleCode is the exact error Zoho documents for too many token requests.
+const zohoThrottleCode = "Access Denied"
+
+// isZohoThrottle is true only for a RetrieveError whose code is exactly Zoho's
+// throttle word (case and spacing included, so the RFC access_denied is not it).
+func isZohoThrottle(err error) bool {
+	var re *oauth2.RetrieveError
+	return errors.As(err, &re) && re.ErrorCode == zohoThrottleCode
+}
+
 // tokenErrorCode maps an error from a token call to a fixed code and whether
 // the provider answered with a 5xx or not at all.
 func tokenErrorCode(err error) (code string, unreachable bool) {
@@ -274,6 +284,13 @@ func (o *OAuthConnector) accessFor(ctx context.Context, grant, ref string) (seal
 	tok, err := cfg.TokenSource(o.tokenContext(ctx, p), &oauth2.Token{RefreshToken: oldRefresh}).Token()
 	if err != nil {
 		code, unreachable := tokenErrorCode(err)
+		// GYST-308: Zoho answers a token throttle (10 refreshes in 10 minutes) with
+		// the one non-RFC error "Access Denied". It passes by itself, so it is
+		// unreachable and the next tick retries; any other non-RFC answer, and the
+		// same words from another provider, still mean Connect again.
+		if grant == IntegrationZohoMail && isZohoThrottle(err) {
+			unreachable = true
+		}
 		label := ""
 		if acct != nil {
 			label = acct.Label
