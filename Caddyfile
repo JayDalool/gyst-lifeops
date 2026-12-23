@@ -6,7 +6,11 @@ https://{$GYST_TLS_HOSTNAME} {
 	}
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy gyst-lifeops:8080
+	# GYST-171: the marker only says "Go chose the long header"; browsers never see it.
+	header -X-Gyst-Asset
+	reverse_proxy gyst-lifeops:8080 {
+		header_up -X-Gyst-Asset
+	}
 }
 
 # Cloudflare terminates public HTTPS; this origin is Docker-network-only.
@@ -19,7 +23,18 @@ http://gyst.zaylolabs.com:8081 {
 		Strict-Transport-Security "max-age=31536000"
 		Cache-Control "no-store"
 	}
+	# GYST-171: a versioned /static answer carries the marker; this one block
+	# replaces both Cache-Control lines with the literal Go sends and drops the
+	# marker. Deferred, so it runs on the finished response. Do not add a sibling
+	# "header -X-Gyst-Asset" on this site: it would run first and the match would never fire.
+	header {
+		defer
+		match header X-Gyst-Asset immutable
+		Cache-Control "private, max-age=31536000, immutable"
+		-X-Gyst-Asset
+	}
 	reverse_proxy gyst-lifeops:8080 {
 		header_up X-Forwarded-Proto https
+		header_up -X-Gyst-Asset
 	}
 }

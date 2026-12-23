@@ -299,7 +299,15 @@ func New(cfg Config) (*App, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir(cfg.StaticDir))))
+	// GYST-171: a file whose ?v= is the pin its pages link may be kept by a
+	// browser; every other /static answer is unchanged (static_cache.go).
+	pins, perr := loadAssetPins(cfg.StaticDir)
+	if perr != nil {
+		// An unreadable ledger only costs the long header: every file keeps today's.
+		slog.Warn("asset pins did not load", slog.String("code", "asset_pins"))
+		pins = &assetPins{linked: map[string]string{}}
+	}
+	mux.Handle("/static/", pins.wrap(http.StripPrefix("/static/", http.FileServer(http.Dir(cfg.StaticDir)))))
 	// The VX-1 lab's files (GYST-293) live outside the /static/ file root
 	// (web/lab_static), so no spelling of a /static/ path can reach them. Only
 	// this handler serves them: 404 unless GYST_LAB_VOICE=1, then no-store so the
