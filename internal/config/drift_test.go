@@ -49,6 +49,22 @@ func composeApp(t *testing.T) map[string]string {
 	return out
 }
 
+// devOnly are names Load reads only so a scripted dev build can refuse them
+// (GYST-339). They must NOT be forwarded by Compose or listed in .env.example:
+// a production container can then never receive them. The list names every
+// such variable, including the browser-check one, because CI runs this test
+// with -tags devscripted as well.
+var devOnly = []string{"GYST_DEV_SCRIPTED_SECRETARY", "GYST_BROWSERCHECK_ANTHROPIC_URL"}
+
+func isDevOnly(name string) bool {
+	for _, n := range devOnly {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Compose and .env.example must not drift from what config.Load reads. A
 // variable Load reads is either forwarded as ${NAME:-}, fixed on purpose, or
 // (the NAME_FILE forms) explicitly not forwarded and said so in .env.example.
@@ -64,6 +80,15 @@ func TestComposeAndExampleMatchTheVariablesLoadReads(t *testing.T) {
 	read := map[string]bool{}
 	for _, name := range readsNames(t) {
 		read[name] = true
+		if isDevOnly(name) {
+			if _, ok := compose[name]; ok {
+				t.Errorf("%s is forwarded by Compose; a dev-only variable must never reach the container", name)
+			}
+			if strings.Contains("\n"+exampleText, "\n"+name+"=") || strings.Contains("\n"+exampleText, "\n# "+name+"=") {
+				t.Errorf(".env.example lists the dev-only %s", name)
+			}
+			continue
+		}
 		if strings.HasSuffix(name, "_FILE") {
 			if _, ok := compose[name]; ok {
 				t.Errorf("%s is forwarded by Compose; the NAME_FILE forms need a mount, so decide that in its own change and update this test", name)
@@ -92,5 +117,19 @@ func TestComposeAndExampleMatchTheVariablesLoadReads(t *testing.T) {
 	}
 	if !strings.Contains(exampleText, "NAME_FILE") || !strings.Contains(exampleText, "NOT forward") {
 		t.Error(".env.example must say plainly that Compose does not forward NAME_FILE variables")
+	}
+}
+
+// Every dev-only name is something Load really reads; otherwise the list above
+// would quietly guard nothing.
+func TestDevOnlyNamesAreReadByLoad(t *testing.T) {
+	read := map[string]bool{}
+	for _, n := range readsNames(t) {
+		read[n] = true
+	}
+	for _, n := range devOnly {
+		if !read[n] {
+			t.Errorf("%s is in devOnly but Load never reads it", n)
+		}
 	}
 }

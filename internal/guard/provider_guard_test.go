@@ -80,7 +80,14 @@ var webpushAllowed = map[string]bool{
 var constructorSites = map[string]map[string]bool{
 	"NewAnthropic": {"internal/app/app.go": true, "internal/handlers/ai_settings.go": true},
 	"NewOpenAI":    {"internal/app/app.go": true, "internal/handlers/ai_settings.go": true},
-	"Meter":        {"internal/app/app.go": true},
+	"Meter": {
+		"internal/app/app.go": true,
+		// GYST-339: the dev-only scripted Secretary builds its own meter on the
+		// real ledger and gate, with the in-process transport as its only send.
+		// The plain file only names the type in a signature and builds nothing.
+		"internal/app/devscripted_on.go":  true,
+		"internal/app/devscripted_off.go": true,
+	},
 }
 
 // The essential-alert code: it must work with AI broken, so it may not import
