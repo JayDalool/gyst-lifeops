@@ -283,12 +283,34 @@ func (h *Handler) wireConnected(r *http.Request, deps *secretary.Deps) {
 	if h.OAuth != nil && h.Service != nil && h.Service.Gate != nil {
 		deps.Accounts = connectedAccounts{h: h}
 	}
+	if h.Mail != nil && h.Mail.Connected(r.Context()) {
+		// GYST-308: the count only. The slot has no Sync, so a turn reads the stored
+		// number and never asks Zoho.
+		src := storedMail{svc: h.Mail}
+		deps.Mail = src
+		deps.Syncers = map[string]secretary.Syncer{}
+		deps.Syncers[secretary.SourceMail] = secretary.StoredMailSyncer(src, func() bool { return h.Mail.Connected(r.Context()) })
+	}
 	if h.Calendar == nil || !h.Calendar.Connected(r.Context()) {
 		return
 	}
 	src := storedCalendar{svc: h.Calendar}
 	deps.Calendar = secretary.StoredCalendar(src, h.Service.Location())
-	deps.Syncers = map[string]secretary.Syncer{secretary.SourceCalendar: secretary.StoredCalendarSyncer(src, func() bool { return h.Calendar.Connected(r.Context()) })}
+	if deps.Syncers == nil {
+		deps.Syncers = map[string]secretary.Syncer{}
+	}
+	deps.Syncers[secretary.SourceCalendar] = secretary.StoredCalendarSyncer(src, func() bool { return h.Calendar.Connected(r.Context()) })
+}
+
+// storedMail adapts the Zoho mail sync to secretary.MailSource.
+type storedMail struct{ svc *services.ZohoMailSyncer }
+
+func (s storedMail) Unread(ctx context.Context) (secretary.MailUnread, error) {
+	c, ok, err := s.svc.Stored(ctx)
+	if err != nil {
+		return secretary.MailUnread{}, err
+	}
+	return secretary.MailUnread{Count: c.Unread, More: c.More, At: c.At, Synced: ok}, nil
 }
 
 // storedCalendar adapts the calendar sync to secretary.CalendarSource.

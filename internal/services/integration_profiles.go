@@ -89,12 +89,31 @@ func GoogleMailProfile() Profile {
 	}}
 }
 
-// ZohoMailProfile is the Zoho accounts read used as the connection test. The
-// host is the Canadian data centre of ADR 0017 section 3; the region table
-// moves it when another region is configured.
+// ZohoMailProfile is the Zoho accounts read used as the connection test, plus the
+// two reads of GYST-308: the folder list and the message list. Reads only: no
+// send, move, delete or mark-read, and not the content endpoint. The host is the
+// Canadian data centre of ADR 0017 section 3; the region table moves it when
+// another region is configured.
 func ZohoMailProfile() Profile {
+	h := HeaderPlace{Name: "Authorization", Prefix: "Zoho-oauthtoken "}
 	return Profile{Integration: IntegrationZohoMail, Ops: []Operation{
-		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts",
-			Header: HeaderPlace{Name: "Authorization", Prefix: "Zoho-oauthtoken "}},
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts", Header: h},
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts/{accountId}/folders", Header: h},
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts/{accountId}/messages/view",
+			Query: []string{"folderId", "start", "limit", "status"}, Header: h},
+	}}
+}
+
+// ZohoMailSendProfile is the two requests the send engine makes (GYST-325): one
+// read of the accounts list, to learn the company mailbox's own id and address,
+// and one POST of a message to that account. It is a separate profile from
+// ZohoMailProfile on purpose: that one, and the reader that builds on it, stay
+// read-only. No query name is allowed, so nothing can ask for a schedule or a
+// folder through the URL. Both operations use the host of ZohoMailProfile.
+func ZohoMailSendProfile() Profile {
+	h := HeaderPlace{Name: "Authorization", Prefix: "Zoho-oauthtoken "}
+	return Profile{Integration: IntegrationZohoMail, Ops: []Operation{
+		{Method: http.MethodGet, Host: "mail.zohocloud.ca", Path: "/api/accounts", Header: h},
+		{Method: http.MethodPost, Host: "mail.zohocloud.ca", Path: "/api/accounts/{accountId}/messages", Header: h},
 	}}
 }

@@ -248,6 +248,17 @@
         </form>
         {{end}}
         {{range .Accounts}}<p data-account="{{.Label}}" data-account-state="{{.State}}"><b>{{.Label}}</b> <span class="meta">· {{.StateText}}</span></p>{{end}}
+        {{if .SendShown}}
+        <form class="form-stack" method="post" action="/settings/integrations/write" autocomplete="off" data-send-mode="{{if .SendAsk}}ask{{else}}off{{end}}">
+          <input type="hidden" name="integration" value="{{.Name}}">
+          <input type="hidden" name="label" value="company">
+          <label class="field"><span>Sending from the company mailbox</span>
+            <select name="mode"><option value="off"{{if not .SendAsk}} selected{{end}}>Off</option><option value="ask"{{if .SendAsk}} selected{{end}}>Ask every time</option></select>
+            <small>Every message still needs your approval before it goes. Ask every time can only be set on the private address.</small></label>
+          <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required></label>
+          <div class="form-row"><button class="btn" type="submit">Save sending</button></div>
+        </form>
+        {{end}}
         {{if .ConnectLabel}}
         <form class="form-stack" method="post" action="/settings/integrations/connect" autocomplete="off">
           <input type="hidden" name="integration" value="{{.Name}}">

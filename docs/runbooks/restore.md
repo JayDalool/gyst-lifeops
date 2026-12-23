@@ -236,9 +236,11 @@ All six files must leave `data/`: `sudo ls data` must show no `lifeops.db*` and 
 onto it and corrupt it.
 
 `data/sync.db` is the Secretary's stored copy of calendar events (ADR 0002,
-GYST-270). It is not in the backup and is not restored: it is moved aside with the
+GYST-270) and of the unread mail count (GYST-308: a number and a time, no mail
+text). It is not in the backup and is not restored: it is moved aside with the
 main database and made again, empty, when the app starts. Restore means re-sync:
-the calendar fills again at the next 15-minute sync. A `sync.broken-*.db` file in
+the calendar fills again at the next 15-minute sync and the mail count at the
+next 3-minute sync. A `sync.broken-*.db` file in
 `data/` is a copy the app set aside by itself; it holds no secret and may be
 deleted by hand.
 
