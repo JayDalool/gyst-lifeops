@@ -341,9 +341,12 @@ func briefHealth(h HealthBrief, ok, today bool, asOf func(time.Time) any) json.R
 		source = h.StepsSource
 	}
 	food := map[string]any{"eaten": h.FoodEatenKcal, "target": h.FoodTargetKcal, "left": h.FoodBudgetLeftKcal, "over_by": h.FoodOverBudgetByKcal}
-	if h.FoodAIEstimatedItems != nil && *h.FoodAIEstimatedItems > 0 {
+	// GYST-334: the note names only the figures that include an AI estimate.
+	// Carbs or fat alone reach no figure in the brief, so nothing is labelled.
+	if note := briefAINote(h.FoodAIEstimatedKcal != nil, h.FoodAIEstimatedProteinG != nil); note != "" &&
+		h.FoodAIEstimatedItems != nil && *h.FoodAIEstimatedItems > 0 {
 		food["ai_estimated"] = map[string]any{"items": *h.FoodAIEstimatedItems, "kcal": h.FoodAIEstimatedKcal, "protein_g": h.FoodAIEstimatedProteinG,
-			"note": "eaten, left, over_by, protein and balance include AI photo estimates; call them an AI estimate, approximate"}
+			"note": note}
 	}
 	return mustJSON(map[string]any{
 		"as_of": asOf(h.AsOf), "stale": h.Stale || h.AsOf.IsZero(), "available": true,
@@ -417,4 +420,19 @@ func (c *Catalogue) getDayBrief(_ context.Context, input json.RawMessage) (any, 
 		return nil, errUnavailable
 	}
 	return json.RawMessage(raw), nil
+}
+
+// briefAINote words the brief's AI-estimate note for the figures it reaches:
+// eaten, left, over_by and balance follow kcal; protein follows protein. Both
+// keeps the earlier sentence word for word.
+func briefAINote(kcal, protein bool) string {
+	switch {
+	case kcal && protein:
+		return "eaten, left, over_by, protein and balance include AI photo estimates; call them an AI estimate, approximate"
+	case kcal:
+		return "eaten, left, over_by and balance include AI photo estimates; call them an AI estimate, approximate"
+	case protein:
+		return "protein includes AI photo estimates; call it an AI estimate, approximate"
+	}
+	return ""
 }
