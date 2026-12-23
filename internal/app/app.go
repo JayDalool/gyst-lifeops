@@ -209,18 +209,11 @@ func New(cfg Config) (*App, error) {
 		service.Training = &services.TrainingSync{Provider: hevy.NewScoped(hevyHTTP)}
 		spawn("training", service.RunTrainingSync)
 	}
-	// The send engine (GYST-322): the process start and the key file for the
-	// new-address cap are set before handlers.New builds the approvals engine. No
-	// MailSender is wired yet (the transport is a later PR), so no mail kind is
-	// registered and no worker starts.
-	service.MailProcessStart = service.Now()
-	service.MailMACKeyPath = filepath.Join(filepath.Dir(cfg.DBPath), "mail_send_mac.key")
-	webHandler := handlers.New(service, cfg.TemplateDir)
-	if service.MailSender != nil {
-		spawn("mail-send", service.RunMailWorker)
-	}
 	// GYST-291: the registry is validated at every start, with or without a base
-	// URL; without one, Connect is refused and the card shows no button.
+	// URL; without one, Connect is refused and the card shows no button. The
+	// connector is built before handlers.New (GYST-325): the Zoho send transport
+	// sits on it, and the approvals engine registers the mail kind only if
+	// MailSender is set by then.
 	oauth, oerr := services.NewOAuthConnector(service, cfg.OAuthBaseURL, cfg.ZohoRegion)
 	if oerr != nil {
 		cancelPush()
@@ -228,6 +221,19 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("oauth registry: %w", oerr)
 	}
 	oauth.Logger = logger
+	// The send engine (GYST-322, GYST-325): the process start and the key file for
+	// the new-address cap are set before handlers.New builds the approvals engine.
+	// The transport is the Zoho Mail API on the company mailbox's saved sign-in
+	// (Next stays nil: Go's verified TLS with the system roots). The gate stays
+	// closed until Settings sets "Ask every time" on the company account.
+	service.MailProcessStart = service.Now()
+	service.MailMACKeyPath = filepath.Join(filepath.Dir(cfg.DBPath), "mail_send_mac.key")
+	zohoSend := services.NewZohoMailSender(oauth)
+	service.MailSender, service.MailGate = zohoSend, zohoSend.Allowed
+	webHandler := handlers.New(service, cfg.TemplateDir)
+	if service.MailSender != nil {
+		spawn("mail-send", service.RunMailWorker)
+	}
 	webHandler.OAuth = oauth
 	// GYST-270: the Secretary's calendar copy lives in data/sync.db (ADR 0002). A
 	// file that will not open never stops the start: the calendar stays off.

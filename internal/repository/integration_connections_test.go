@@ -72,3 +72,67 @@ func TestConnectionGrantTouchesOnlyTheGrantRow(t *testing.T) {
 		t.Fatal("a client ID with a space was accepted")
 	}
 }
+
+// GYST-325: the send permission is per account row, takes only off or ask, never
+// lands on the grant row, and goes back to off when a connect swaps the account
+// behind the label (a different external_ref) but not when it is the same one.
+func TestAccountWriteModeAndTheReconnectReset(t *testing.T) {
+	r := newTestRepo(t)
+	ctx := context.Background()
+	const t0, t1 = "2026-12-01T00:00:00.000000000Z", "2026-12-01T00:01:00.000000000Z"
+	ref := strings.Repeat("a", 32)
+	for _, s := range []string{
+		`INSERT INTO integration_gates(integration,state,epoch,changed_at) VALUES('zoho_mail','on',1,'` + t0 + `')`,
+		`INSERT INTO integration_connections(integration,account_ref,updated_at) VALUES('zoho_mail','',` + `'` + t0 + `')`,
+	} {
+		if _, err := r.db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.InsertAccount(ctx, "zoho_mail", ref, "company", t0); err != nil {
+		t.Fatal(err)
+	}
+	mode := func() string {
+		a, err := r.GetAccountByLabel(ctx, "zoho_mail", "company")
+		if err != nil || a == nil {
+			t.Fatalf("account: %v", err)
+		}
+		return a.WriteMode
+	}
+	if mode() != "off" {
+		t.Fatal("a new row is not off")
+	}
+	for _, bad := range []string{"on", "", "ASK"} {
+		if _, err := r.SetAccountWriteMode(ctx, "zoho_mail", ref, bad, t1); err == nil {
+			t.Errorf("mode %q accepted", bad)
+		}
+	}
+	if _, err := r.SetAccountWriteMode(ctx, "zoho_mail", "", "ask", t1); err == nil {
+		t.Error("the grant row accepted a mode")
+	}
+	if ok, err := r.SetAccountWriteMode(ctx, "zoho_mail", strings.Repeat("b", 32), "ask", t1); err != nil || ok {
+		t.Errorf("a row that does not exist: %v %v", ok, err)
+	}
+	if ok, err := r.SetAccountWriteMode(ctx, "zoho_mail", ref, "ask", t1); err != nil || !ok || mode() != "ask" {
+		t.Fatalf("set ask: %v %v %s", ok, err, mode())
+	}
+	if err := r.SetAccountConnected(ctx, "zoho_mail", ref, "h1:aaaa", "", t1); err != nil || mode() != "off" {
+		t.Fatalf("the first ref did not reset (it stands for a new account): %v %s", err, mode())
+	}
+	if _, err := r.SetAccountWriteMode(ctx, "zoho_mail", ref, "ask", t1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetAccountConnected(ctx, "zoho_mail", ref, "h1:aaaa", "", t1); err != nil || mode() != "ask" {
+		t.Fatalf("the same account reset the mode: %v %s", err, mode())
+	}
+	if err := r.SetAccountConnected(ctx, "zoho_mail", ref, "", "", t1); err != nil || mode() != "ask" {
+		t.Fatalf("an empty ref (keep) reset the mode: %v %s", err, mode())
+	}
+	if err := r.SetAccountConnected(ctx, "zoho_mail", ref, "h1:bbbb", "", t1); err != nil || mode() != "off" {
+		t.Fatalf("another account kept the mode: %v %s", err, mode())
+	}
+	var g string
+	if err := r.db.QueryRow(`SELECT write_mode FROM integration_connections WHERE integration='zoho_mail' AND account_ref=''`).Scan(&g); err != nil || g != "off" {
+		t.Fatalf("grant row %q %v", g, err)
+	}
+}

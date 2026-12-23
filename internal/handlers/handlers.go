@@ -2519,6 +2519,11 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.integrationsPost(w, r, segments[2] == "on")
 		return
 	}
+	// POST /settings/integrations/write: the company mailbox's send permission (GYST-325).
+	if len(segments) == 3 && segments[1] == "integrations" && segments[2] == "write" {
+		h.integrationsWritePost(w, r)
+		return
+	}
 	// POST /settings/integrations/connect and /test: start an account's sign-in at
 	// the provider, and one read-only connection test (GYST-291).
 	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "connect" || segments[2] == "test") {
