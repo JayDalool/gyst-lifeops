@@ -22,6 +22,10 @@ const (
 	integMsgKeysLeft   = "It can't be switched on yet: a key file is still on disk. Nothing was changed."
 	integMsgPublic     = "Switching on is only allowed on the private address."
 	integMsgUnknown    = "Unknown integration."
+	integMsgSendPublic = "Allowing sends is only possible on the private address."
+	integMsgSendNo     = "Connect the company mailbox first. Nothing was changed."
+	integMsgSendAsk    = "Sending from the company mailbox is set to ask every time."
+	integMsgSendOff    = "Sending from the company mailbox is off."
 )
 
 var integrationLabels = map[string]string{
@@ -47,6 +51,9 @@ type integrationRow struct {
 	Accounts     []accountRow
 	ConnectLabel string // the label the Connect button starts; "" hides it
 	ConnectText  string
+	// SendShown puts the company mailbox's send permission on the card (Zoho
+	// only, while the company account is connected); SendAsk is its state.
+	SendShown, SendAsk bool
 }
 
 type accountRow struct {
@@ -147,6 +154,9 @@ func (h *Handler) fillAccounts(r *http.Request, row *integrationRow, gateOn bool
 	}
 	for _, a := range h.OAuth.AccountStates(r.Context(), row.Name) {
 		row.Accounts = append(row.Accounts, accountRow{Label: a.Label, State: a.State, StateText: accountText(a)})
+		if row.Name == services.IntegrationZohoMail && a.Label == services.LabelCompany && a.State == "connected" {
+			row.SendShown, row.SendAsk = true, a.WriteMode == "ask"
+		}
 	}
 	p, ok := h.OAuth.Providers[row.Name]
 	if !ok || !gateOn || !row.Client.Saved {
@@ -164,6 +174,9 @@ func (h *Handler) fillAccounts(r *http.Request, row *integrationRow, gateOn bool
 // accountText is fixed words only. A Zoho connect whose token answer left the
 // scope field out says so; no provider text is ever shown.
 func accountText(a services.AccountState) string {
+	if a.ScopeMissing {
+		return "A permission is missing. Connect again and allow all of them."
+	}
 	if a.ScopeUnreported {
 		return "Connected. Zoho did not list the permissions it gave."
 	}
@@ -185,6 +198,10 @@ func integrationsNotice(marker string) string {
 		return integMsgClientSaved
 	case "client_removed":
 		return integMsgClientRemoved
+	case "send_ask":
+		return integMsgSendAsk
+	case "send_off":
+		return integMsgSendOff
 	}
 	return ""
 }
@@ -293,4 +310,73 @@ func (h *Handler) clearAICaches() {
 	h.secretaryMu.Lock()
 	h.secretaryKey, h.secretaryBuilt = "", nil
 	h.secretaryMu.Unlock()
+}
+
+// integrationsWritePost is POST /settings/integrations/write (GYST-325): the
+// company mailbox's send permission, "off" or "ask every time". Only the Zoho
+// company account has one. It has Revoke's guards (same origin, throttle, the
+// GYST password on that request) and, like Turn on, "ask" is refused on the
+// public address (10A D-S1). "off" works everywhere. One audit row with fixed
+// words; the grant row is never touched.
+func (h *Handler) integrationsWritePost(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		methodNotAllowed(w)
+		return
+	}
+	if requireSameOrigin(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, aiBodyLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	if h.Service == nil || h.Service.Gate == nil || h.OAuth == nil {
+		notFound(w, r)
+		return
+	}
+	mode := r.PostForm.Get("mode")
+	if r.PostForm.Get("integration") != services.IntegrationZohoMail || r.PostForm.Get("label") != services.LabelCompany ||
+		(mode != "off" && mode != "ask") {
+		h.renderSettings(w, r, http.StatusBadRequest, aiForm{IntegrationsError: integMsgUnknown})
+		return
+	}
+	ingress, key, client := loginClient(r)
+	if mode == "ask" && ingress == bucketPublic {
+		h.renderSettings(w, r, http.StatusForbidden, aiForm{IntegrationsError: integMsgSendPublic})
+		return
+	}
+	attempt := h.admitLogin(ingress, key, client)
+	if attempt == nil {
+		h.renderSettings(w, r, http.StatusTooManyRequests, aiForm{IntegrationsError: throttledMessage})
+		return
+	}
+	defer attempt.Release()
+	if err := h.Auth.VerifyPassword(r.PostForm.Get("password")); err != nil {
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			serverError(w, err)
+			return
+		}
+		attempt.Fail()
+		h.integrationsAudit(r, services.AuditActionReauthFailed, services.AuditOutcomeFailed)
+		h.renderSettings(w, r, http.StatusUnauthorized, aiForm{IntegrationsError: integMsgPassword})
+		return
+	}
+	attempt.Succeed()
+	actor := repository.AuditEvent{
+		ActorType: services.AuditActorHuman, ActorRef: services.SessionActorRef(sessionToken(r)),
+		Ingress: ingress, RequestID: requestIDFrom(r.Context()),
+	}
+	changed, err := h.Service.SetCompanySendMode(r.Context(), h.OAuth, mode, actor)
+	switch {
+	case errors.Is(err, services.ErrSendModeNoAccount):
+		h.renderSettings(w, r, http.StatusConflict, aiForm{IntegrationsError: integMsgSendNo})
+		return
+	case err != nil || !changed:
+		h.renderSettings(w, r, http.StatusInternalServerError, aiForm{IntegrationsError: integMsgUnfinished})
+		return
+	}
+	http.Redirect(w, r, "/settings?integrations=send_"+mode+"#integrations", http.StatusSeeOther)
 }

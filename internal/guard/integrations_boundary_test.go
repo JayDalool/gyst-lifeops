@@ -21,7 +21,7 @@ import (
 var boundaryPackages = []string{"internal/secretary", "internal/assistant", "internal/approvals"}
 
 var boundaryImports = []string{
-	"lifeops-tracker/internal/sealbox", "golang.org/x/oauth2", "lifeops-tracker/internal/providers/google", "lifeops-tracker/internal/providers/zoho",
+	"lifeops-tracker/internal/sealbox", "golang.org/x/oauth2", "lifeops-tracker/internal/providers/google", "lifeops-tracker/internal/providers/zoho", "lifeops-tracker/internal/providers/zohosend",
 }
 
 var boundaryNames = map[string]bool{

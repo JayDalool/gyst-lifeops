@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -26,6 +27,8 @@ type jobsRuntime struct {
 	gate *services.Integrations
 	// calendar is the calendar sync (GYST-270); nil when data/sync.db did not open.
 	calendar *services.CalendarSyncer
+	// mail is the Zoho mail sync (GYST-308); nil when data/sync.db did not open.
+	mail *services.ZohoMailSyncer
 
 	mu     sync.Mutex
 	runner *services.JobRunner
@@ -73,15 +76,23 @@ func (a *App) Start(ctx context.Context) error {
 	if j.gate != nil {
 		e.SetIntegrations(j.gate)
 		end := e.EndJobsOfIntegration
-		if cal := j.calendar; cal != nil {
+		if cal, mail := j.calendar, j.mail; cal != nil || mail != nil {
 			// ADR 0017 :392-394: a revoke deletes the grant's sync.db rows after its
 			// key files and its jobs, and stays pending if that fails. Without a
 			// runner this hook is never set; the start sweep and the tick cover it.
+			// Calendar and mail each remove only their own integration's rows.
 			end = func(ctx context.Context, integration string) error {
 				if err := e.EndJobsOfIntegration(ctx, integration); err != nil {
 					return err
 				}
-				return cal.PurgeIntegration(ctx, integration)
+				var err error
+				if cal != nil {
+					err = cal.PurgeIntegration(ctx, integration)
+				}
+				if mail != nil {
+					err = errors.Join(err, mail.PurgeIntegration(ctx, integration))
+				}
+				return err
 			}
 		}
 		j.gate.SetEndJobs(end)
@@ -96,6 +107,12 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	if j.calendar != nil {
 		if err := services.RegisterCalendarKind(e, j.calendar); err != nil {
+			lk.Close()
+			return err
+		}
+	}
+	if j.mail != nil {
+		if err := services.RegisterMailKind(e, j.mail); err != nil {
 			lk.Close()
 			return err
 		}
