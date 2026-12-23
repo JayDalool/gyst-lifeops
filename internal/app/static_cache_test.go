@@ -87,6 +87,7 @@ func TestIneligibleStaticAnswersKeepTodaysHeaders(t *testing.T) {
 		{"repeated v", "GET", "/static/" + css + "?v=" + pin + "&v=" + pin, nil, 200},
 		{"encoded v", "GET", "/static/" + css + "?%76=" + pin, nil, 200},
 		{"empty v", "GET", "/static/" + css + "?v=", nil, 200},
+		{"escaped slash", "GET", "/static/css%2Fui-nav.css?v=" + pin, nil, 200},
 		{"POST", "POST", "/static/" + css + "?v=" + pin, nil, 200},
 		{"range 206", "GET", "/static/" + css + "?v=" + pin, map[string]string{"Range": "bytes=0-9"}, 206},
 		{"404", "GET", "/static/css/nope.css?v=x", nil, 404},

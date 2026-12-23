@@ -81,6 +81,11 @@ func (p *assetPins) eligible(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
+	// A percent-escaped spelling (css%2Fui-nav.css) decodes to the pinned path but
+	// is a different URL; it must not carry the long header (GYST-171 security LOW).
+	if r.URL.RawPath != "" {
+		return false
+	}
 	if r.Header.Get("Range") != "" || len(r.URL.Path) <= len(staticPrefix) || r.URL.Path[:len(staticPrefix)] != staticPrefix {
 		return false
 	}
