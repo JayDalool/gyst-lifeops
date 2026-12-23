@@ -68,15 +68,16 @@ type ConnectionAccount struct {
 	LastTestAt      string
 	LastTestOutcome string
 	LastErrorCode   string
+	WriteMode       string // "off" or "ask" (GYST-325); "off" on every new row
 	UpdatedAt       string
 }
 
-const accountColumns = `integration, account_ref, account_label, external_ref, last_test_at, last_test_outcome, last_error_code, updated_at`
+const accountColumns = `integration, account_ref, account_label, external_ref, last_test_at, last_test_outcome, last_error_code, write_mode, updated_at`
 
 func scanAccount(sc interface{ Scan(...any) error }) (ConnectionAccount, error) {
 	var a ConnectionAccount
 	var ext, at, out, code sql.NullString
-	err := sc.Scan(&a.Integration, &a.AccountRef, &a.Label, &ext, &at, &out, &code, &a.UpdatedAt)
+	err := sc.Scan(&a.Integration, &a.AccountRef, &a.Label, &ext, &at, &out, &code, &a.WriteMode, &a.UpdatedAt)
 	a.ExternalRef, a.LastTestAt, a.LastTestOutcome, a.LastErrorCode = ext.String, at.String, out.String, code.String
 	return a, err
 }
@@ -130,10 +131,14 @@ func (r *Repository) InsertAccount(ctx context.Context, integration, ref, label,
 // here so the connected state and the note are one write.
 func (r *Repository) SetAccountConnected(ctx context.Context, integration, ref, externalRef, errorCode, at string) error {
 	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		// A connect that swaps the account behind a label (a different external_ref)
+		// puts the send permission back to 'off': what Jay allowed was for the
+		// old mailbox. The same account again keeps it. Both CASEs read the old row.
 		_, err := conn.ExecContext(ctx, `UPDATE integration_connections
-			SET external_ref = CASE WHEN ? = '' THEN external_ref ELSE ? END,
+			SET write_mode = CASE WHEN ? <> '' AND COALESCE(external_ref, '') <> ? THEN 'off' ELSE write_mode END,
+			    external_ref = CASE WHEN ? = '' THEN external_ref ELSE ? END,
 			    last_test_at = ?, last_test_outcome = 'ok', last_error_code = NULLIF(?, ''), updated_at = ?
-			WHERE integration = ? AND account_ref = ?`, externalRef, externalRef, at, errorCode, at, integration, ref)
+			WHERE integration = ? AND account_ref = ?`, externalRef, externalRef, externalRef, externalRef, at, errorCode, at, integration, ref)
 		return err
 	})
 }
@@ -157,4 +162,26 @@ func (r *Repository) DeleteAccount(ctx context.Context, integration, ref string)
 			WHERE integration = ? AND account_ref = ? AND account_ref <> ''`, integration, ref)
 		return err
 	})
+}
+
+// SetAccountWriteMode sets the send permission of one account row to 'off' or
+// 'ask'. The grant row (the one with no account ref) is never touched: its mode stays 'off'
+// (the table's CHECK) because the permission is per account. It reports whether
+// a row changed.
+func (r *Repository) SetAccountWriteMode(ctx context.Context, integration, ref, mode, at string) (bool, error) {
+	if (mode != "off" && mode != "ask") || ref == "" {
+		return false, errors.New("write mode invalid")
+	}
+	changed := false
+	err := r.immediateTx(ctx, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(ctx, `UPDATE integration_connections SET write_mode = ?, updated_at = ?
+			WHERE integration = ? AND account_ref = ?`, mode, at, integration, ref)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		changed = n == 1
+		return err
+	})
+	return changed, err
 }

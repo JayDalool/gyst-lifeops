@@ -200,11 +200,7 @@ func (t *ScopedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	out := req.Clone(ctx)
 	out.Header.Set(op.Header.Name, op.Header.Prefix+string(tok.Reveal()))
 	tok.Wipe()
-	next := t.Next
-	if next == nil {
-		next = http.DefaultTransport
-	}
-	resp, err := next.RoundTrip(out)
+	resp, err := transportOrDefault(t.Next).RoundTrip(out)
 	if err != nil {
 		release()
 		return nil, scrub(err)
@@ -212,6 +208,16 @@ func (t *ScopedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Tracking ends at body close, not at the headers (C8).
 	resp.Body = &trackedBody{ReadCloser: resp.Body, release: release}
 	return resp, nil
+}
+
+// transportOrDefault is the network transport when none was injected. It is the
+// one place that names http.DefaultTransport (the spend guard allows this file),
+// so a wrapper that needs "the real transport" asks here (GYST-325).
+func transportOrDefault(next http.RoundTripper) http.RoundTripper {
+	if next == nil {
+		return http.DefaultTransport
+	}
+	return next
 }
 
 func closeBody(req *http.Request) {

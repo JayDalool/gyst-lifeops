@@ -39,7 +39,10 @@ type Handler struct {
 	OAuth *services.OAuthConnector
 	// Calendar is the stored copy of the primary Google calendar (GYST-270). Nil
 	// when data/sync.db is not open: the Secretary then says "not connected".
-	Calendar    *services.CalendarSyncer
+	Calendar *services.CalendarSyncer
+	// Mail is the stored unread count of the company Zoho mailbox (GYST-308). Nil
+	// when data/sync.db is not open: the brief then says mail is not connected.
+	Mail        *services.ZohoMailSyncer
 	TemplateDir string
 	// AllowPublicFeeds gates the plain .ics feed routes (session required). Off by
 	// default (production-safe); the tokenized /calendar/feed/{token} routes are
@@ -2514,6 +2517,11 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 	// on again (GYST-201). Each needs the password on that request.
 	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "revoke" || segments[2] == "on") {
 		h.integrationsPost(w, r, segments[2] == "on")
+		return
+	}
+	// POST /settings/integrations/write: the company mailbox's send permission (GYST-325).
+	if len(segments) == 3 && segments[1] == "integrations" && segments[2] == "write" {
+		h.integrationsWritePost(w, r)
 		return
 	}
 	// POST /settings/integrations/connect and /test: start an account's sign-in at

@@ -451,6 +451,14 @@ proposal system.
      again" makes a new approval (new key) and needs a new Confirm.
   4. After a restart, an `applying` row with no `attempt_at` is never sent on
      its own: GYST asks again (M22).
+- **Transport (GYST-325):** the send is `POST /api/accounts/{accountId}/messages`
+  on the Canadian mail host (checked against Zoho's "Send an Email" page),
+  scope `ZohoMail.messages.CREATE` (already in the registry), plain text, from
+  the company mailbox only (account-id HMAC check against the stored
+  `external_ref`). The 2xx body and the multi-recipient separator are not
+  documented by Zoho: success is 200 or 201 with a readable JSON object, and
+  this version sends to exactly one recipient (no list is ever written). The row's `target_ref` stays `mail:sent`, because the call
+  returns no id the engine uses.
 - **Schema:** GYST-269 merged without a `held` status, so lane D adds the
   nullable columns `send_after` and `attempt_at` to `approval_requests`
   (additive `ADD COLUMN`) and keeps the hold in them.
@@ -668,6 +676,9 @@ from stale data (ADR 0016).
 ## Open
 
 - Zoho Canada endpoints and PKCE support: verify against Zoho's documentation
-  before lane D merges.
+  before lane D merges. GYST-325 checked the mail API paths and field names
+  (accounts list: `accountId`, `primaryEmailAddress`); the multi-recipient
+  separator and the success body are still undocumented, so the first real send
+  stays Jay's own check (docs/jay/MY_ACTIONS.md).
 - Migration name and exact trigger text for `integration_client_secrets`:
   fixed in the GYST-277 plan and its `jay-dev:db` review.

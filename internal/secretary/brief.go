@@ -135,7 +135,7 @@ func (c *Catalogue) BuildDayBrief(day Day) ([]byte, error) {
 	b.Health = briefHealth(health, healthOK, day.Offset == 0, asOf)
 	var trainedAt time.Time
 	b.Training, trainedAt = c.briefTraining(asOf)
-	b.Mail = mustJSON(map[string]any{"as_of": asOf(mail.AsOf), "stale": mail.Stale, "connected": mail.Connected, "unread": nil})
+	b.Mail = mustJSON(map[string]any{"as_of": asOf(mail.AsOf), "stale": mail.Stale, "connected": mail.Connected, "unread": c.briefUnread(mail.Connected)})
 	b.Sync = mustJSON(map[string]any{"hevy": asOf(trainedAt), "calendar": asOf(calendarAt), "mail": asOf(mail.AsOf), "health": asOf(health.AsOf), "as_of": asOf(now), "stale": false})
 	caps := map[string]int{"now": capNow, "prayer": capPrayer, "tasks": capTasks, "calendar": capCalendar, "health": capHealth, "training": capTraining, "mail": capMail, "sync": capSync}
 	return finalize(b, caps, BriefBudget)

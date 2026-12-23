@@ -479,6 +479,11 @@ type AccountState struct {
 	State string
 	// ScopeUnreported: Zoho's token answer did not list the permissions.
 	ScopeUnreported bool
+	// WriteMode is the account's send permission, "off" or "ask" (GYST-325).
+	WriteMode string
+	// ScopeMissing: a permission is missing (the token answer or a read said so).
+	// State is reconnect then, so the card and the Secretary say Connect again.
+	ScopeMissing bool
 }
 
 // ErrCodeScopeUnreported is the fixed last_error_code of such an account.
@@ -492,11 +497,15 @@ func (o *OAuthConnector) AccountStates(ctx context.Context, grant string) []Acco
 	}
 	var out []AccountState
 	for _, r := range rows {
-		st := AccountState{Label: r.Label, State: "not_connected"}
+		st := AccountState{Label: r.Label, State: "not_connected", WriteMode: r.WriteMode}
 		if c, err := o.Svc.Repo.GetActiveCredential(ctx, grant, CredentialKindOAuthRefresh, r.AccountRef); err == nil && c != nil {
 			switch {
 			case r.LastTestOutcome == "reconnect":
 				st.State = "reconnect"
+			case r.LastTestOutcome == testScope:
+				// GYST-308: scope_missing used to read as connected, so a mailbox
+				// that Zoho refused looked fine and empty.
+				st.State, st.ScopeMissing = "reconnect", true
 			case r.LastErrorCode == "provider_unreachable":
 				st.State = "unreachable"
 			default:

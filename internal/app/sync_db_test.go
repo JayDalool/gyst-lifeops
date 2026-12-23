@@ -79,7 +79,7 @@ func TestSyncDBIsSeparateAndPrivate(t *testing.T) {
 		t.Fatalf("sync.db: %v %v", fi, err)
 	}
 	var n int
-	if err := a.syncDB.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 1 {
+	if err := a.syncDB.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 2 {
 		t.Errorf("sync.db schema_migrations: %d %v", n, err)
 	}
 	if err := a.DB.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name LIKE 'calendar_%'`).Scan(&n); err != nil || n != 0 {
@@ -248,5 +248,174 @@ func TestCalendarSyncJobNamesItsIntegration(t *testing.T) {
 	}
 	if s, _ := state(); s != "held" {
 		t.Errorf("job state after a revoke: %q", s)
+	}
+}
+
+// GYST-308: the Zoho mail count lives in the same sync.db. A revoke of zoho_mail
+// removes its rows after its jobs (the same revoke hook as the calendar's), a
+// revoke of google_calendar leaves them, and a revoke of zoho_mail leaves the
+// calendar rows.
+func TestRevokePurgesMailRowsAndOnlyThoseOfItsGrant(t *testing.T) {
+	ctx := context.Background()
+	a := syncApp(t, filepath.Join(t.TempDir(), "lifeops.db"), nil)
+	defer a.Close()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a.jobs.mail == nil {
+		t.Fatal("the mail sync is off")
+	}
+	addAccount(t, a, liveRef)
+	plant(t, a, liveRef)
+	store := repository.NewMailStore(a.syncDB)
+	at := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	if err := store.ReplaceCount(ctx, services.IntegrationZohoMail, liveRef, 7, false, at); err != nil {
+		t.Fatal(err)
+	}
+	mailRows := func() int {
+		var n int
+		if err := a.syncDB.QueryRow(`SELECT count(*) FROM mail_sync`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	gate := a.service.Gate
+	if _, err := gate.Revoke(ctx, services.IntegrationGoogleMail); err != nil {
+		t.Fatal(err)
+	}
+	if mailRows() != 1 {
+		t.Fatal("revoking google_mail removed the Zoho count")
+	}
+	// The calendar's revoke runs the same hook and leaves the mail count.
+	if _, err := gate.Revoke(ctx, services.IntegrationGoogleCalendar); err != nil {
+		t.Fatal(err)
+	}
+	if mailRows() != 1 {
+		t.Fatal("revoking google_calendar removed the Zoho count")
+	}
+	if _, err := gate.Revoke(ctx, services.IntegrationZohoMail); err != nil {
+		t.Fatal(err)
+	}
+	if mailRows() != 0 {
+		t.Errorf("%d mail rows after revoking zoho_mail", mailRows())
+	}
+}
+
+func TestMailRowsOfAnotherGrantSurviveARevokeOfZohoMail(t *testing.T) {
+	ctx := context.Background()
+	a := syncApp(t, filepath.Join(t.TempDir(), "lifeops.db"), nil)
+	defer a.Close()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	addAccount(t, a, liveRef)
+	plant(t, a, liveRef)
+	if _, err := a.service.Gate.Revoke(ctx, services.IntegrationZohoMail); err != nil {
+		t.Fatal(err)
+	}
+	if n := syncRows(t, a); n == 0 {
+		t.Error("revoking zoho_mail removed calendar rows")
+	}
+}
+
+// The start sweep removes a count whose account is gone and a revoked grant's
+// count, with no job runner.
+func TestStartSweepRemovesOrphanMailCounts(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lifeops.db")
+	a := syncApp(t, path, nil)
+	at := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	if err := repository.NewMailStore(a.syncDB).ReplaceCount(ctx, services.IntegrationZohoMail, "ref-orphan", 4, false, at); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	a = syncApp(t, path, nil)
+	defer a.Close()
+	var n int
+	if err := a.syncDB.QueryRow(`SELECT count(*) FROM mail_sync`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d mail rows after the start sweep (%v)", n, err)
+	}
+}
+
+// zoho_mail.sync names its integration: its open jobs end 'held' on a revoke.
+func TestMailSyncJobNamesItsIntegration(t *testing.T) {
+	ctx := context.Background()
+	a := syncApp(t, filepath.Join(t.TempDir(), "lifeops.db"), nil)
+	defer a.Close()
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := services.EnqueueMailSync(ctx, a.service.Repo, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	state := func() string {
+		var s string
+		a.DB.QueryRow(`SELECT state FROM jobs WHERE kind = 'zoho_mail.sync' LIMIT 1`).Scan(&s)
+		return s
+	}
+	if s := state(); s == "" || s == "held" {
+		t.Fatalf("before the revoke: %q", s)
+	}
+	if _, err := a.service.Gate.Revoke(ctx, services.IntegrationZohoMail); err != nil {
+		t.Fatal(err)
+	}
+	if s := state(); s != "held" {
+		t.Errorf("job state after a revoke: %q", s)
+	}
+}
+
+// The one account hook fans out: a Zoho Disconnect purges the Zoho count and
+// leaves calendar rows; a calendar Disconnect purges calendar rows and leaves the
+// Zoho count.
+func TestAccountHookFansOutToCalendarAndMail(t *testing.T) {
+	ctx := context.Background()
+	a := syncApp(t, filepath.Join(t.TempDir(), "lifeops.db"), nil)
+	defer a.Close()
+	oc, err := services.NewOAuthConnector(a.service, "https://box.tail1234.ts.net:3443", "ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Rewire the hook the way New does, on the same sync.db.
+	cal := services.NewCalendarSyncer(oc, repository.NewCalendarStore(a.syncDB))
+	mail := services.NewZohoMailSyncer(oc, repository.NewMailStore(a.syncDB))
+	oc.SetAccountHook(func(ctx context.Context, grant, ref, event string) error {
+		return errors.Join(cal.OnAccount(ctx, grant, ref, event), mail.OnAccount(ctx, grant, ref, event))
+	})
+	repo := a.service.Repo
+	at := clock.FormatInstant(a.service.Now())
+	if err := repo.InsertAccount(ctx, services.IntegrationGoogleCalendar, liveRef, services.LabelMain, at); err != nil {
+		t.Fatal(err)
+	}
+	zref := "fedcba9876543210fedcba9876543210"
+	if err := repo.InsertAccount(ctx, services.IntegrationZohoMail, zref, services.LabelCompany, at); err != nil {
+		t.Fatal(err)
+	}
+	plant(t, a, liveRef)
+	store := repository.NewMailStore(a.syncDB)
+	if err := store.ReplaceCount(ctx, services.IntegrationZohoMail, zref, 5, false, a.service.Now()); err != nil {
+		t.Fatal(err)
+	}
+	mailRows := func() int {
+		var n int
+		a.syncDB.QueryRow(`SELECT count(*) FROM mail_sync`).Scan(&n)
+		return n
+	}
+	actor := repository.AuditEvent{ActorType: services.AuditActorHuman, ActorRef: "session:abcd1234", Ingress: services.AuditIngressTailnet, RequestID: "0a1b2c3d4e5f6071"}
+
+	if err := oc.Disconnect(ctx, services.IntegrationZohoMail, services.LabelCompany, actor); err != nil {
+		t.Fatal(err)
+	}
+	if mailRows() != 0 || syncRows(t, a) == 0 {
+		t.Fatalf("after a Zoho Disconnect: %d mail rows, %d calendar rows", mailRows(), syncRows(t, a))
+	}
+	if err := store.ReplaceCount(ctx, services.IntegrationZohoMail, zref, 5, false, a.service.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := oc.Disconnect(ctx, services.IntegrationGoogleCalendar, services.LabelMain, actor); err != nil {
+		t.Fatal(err)
+	}
+	if syncRows(t, a) != 0 || mailRows() != 1 {
+		t.Errorf("after a calendar Disconnect: %d calendar rows, %d mail rows", syncRows(t, a), mailRows())
 	}
 }
