@@ -189,6 +189,9 @@ func New(cfg Config) (*App, error) {
 	}
 	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger, gate: gate}
 	spawn := func(name string, run func(context.Context)) {
+		if onSpawn != nil {
+			onSpawn(name)
+		}
 		startLoop(pushContext, &background, logger, name, run)
 	}
 	spawn("push", service.RunPushScheduler)
@@ -395,6 +398,11 @@ func labStatic(on bool, labDir string) http.Handler {
 // panicGuard is the outer panic guard of every route (GYST-218). It is a variable only so the tests can
 // build the same chain without it and compare the bytes of normal answers.
 var panicGuard = handlers.PanicGuard
+
+// onSpawn is a test seam (GYST-323): it records each background loop New starts,
+// so a test can prove a plain build still starts the real mail sync loop and a
+// scripted one does not. Nil in production.
+var onSpawn func(name string)
 
 // HealthAIConfig is the Health Coach part of Config.
 type HealthAIConfig = config.HealthAI
