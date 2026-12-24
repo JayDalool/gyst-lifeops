@@ -465,39 +465,58 @@ func TestStatePageTabBarMatchesShell(t *testing.T) {
 	}
 }
 
+// signedOutBody renders the GYST-189 signed-out page with no Handler, from a proven same-origin form post.
+func signedOutBody(t *testing.T) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "/tasks/new", nil)
+	r.Header.Set("Accept", pageAccept)
+	for k, v := range soHeaders(nil) {
+		r.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	if !writeSignedOutPage(rec, r, "/tasks/new") || !isSignedOut(rec) {
+		t.Fatal("the signed-out page did not render with no Handler")
+	}
+	return rec.Body.String()
+}
+
 // Binding limit: the helpers cannot reach the database. state_pages.go imports the standard library only,
 // uses no template function, and renders with no Handler.
 func TestStatePageHelpersAreDBFree(t *testing.T) {
-	src, err := os.ReadFile("state_pages.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := parser.ParseFile(token.NewFileSet(), "state_pages.go", src, parser.ImportsOnly)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, imp := range f.Imports {
-		path := strings.Trim(imp.Path.Value, `"`)
-		if strings.Contains(strings.Split(path, "/")[0], ".") || strings.HasPrefix(path, "lifeops-tracker") {
-			t.Errorf("state_pages.go imports %s: standard library only", path)
+	for _, file := range []string{"state_pages.go", "signed_out_page.go"} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if strings.Contains(string(src), ".Funcs(") {
-		t.Error("the state page template must have no template functions")
-	}
-	full, err := parser.ParseFile(token.NewFileSet(), "state_pages.go", src, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ast.Inspect(full, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok {
-			switch id.Name {
-			case "Handler", "Service", "Repo", "Repository", "DB", "sql":
-				t.Errorf("state_pages.go names %s: it must not reach a Handler, Service or database", id.Name)
+		f, err := parser.ParseFile(token.NewFileSet(), file, src, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range f.Imports {
+			path := strings.Trim(imp.Path.Value, `"`)
+			if strings.Contains(strings.Split(path, "/")[0], ".") || strings.HasPrefix(path, "lifeops-tracker") {
+				t.Errorf("%s imports %s: standard library only", file, path)
 			}
 		}
-		return true
-	})
+		if strings.Contains(string(src), ".Funcs(") {
+			t.Errorf("%s: the page template must have no template functions", file)
+		}
+		full, err := parser.ParseFile(token.NewFileSet(), file, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(full, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				switch id.Name {
+				case "Handler", "Service", "Repo", "Repository", "DB", "sql":
+					t.Errorf("%s names %s: it must not reach a Handler, Service or database", file, id.Name)
+				}
+			}
+			return true
+		})
+	}
+	// GYST-189: the signed-out page renders with no Handler too.
+	signedOutBody(t)
 	// No database: the page renders from the recorder alone.
 	under := httptest.NewRecorder()
 	rw := &respRecorder{ResponseWriter: under, page: &pageView{}}
@@ -561,7 +580,7 @@ func TestSignInAndStatePageAssetVersions(t *testing.T) {
 	_, assets := shellAssets(t)
 	sources := map[string]string{
 		"layout.html": readTemplate(t, "layout.html"), "login.html": readTemplate(t, "login.html"),
-		"state page": state, "ui_icons.html": readTemplate(t, "ui_icons.html"), "SHELL": strings.Join(assets, " "),
+		"state page": state, "signed-out page": signedOutBody(t), "ui_icons.html": readTemplate(t, "ui_icons.html"), "SHELL": strings.Join(assets, " "),
 	}
 	seen := map[string]string{}
 	for name, text := range sources {
@@ -590,6 +609,17 @@ func TestSignInAndStatePageAssetVersions(t *testing.T) {
 			t.Errorf("the state page does not load %s", want)
 		}
 	}
+	// signed_out_page.go hard-codes these eight; each must be named, so a bump elsewhere cannot leave one stale.
+	signedOut := signedOutBody(t)
+	for _, want := range []string{
+		"/static/js/theme.js?v=appearance-2", "/static/fonts/Geist-Variable.woff2?v=1.3.0", "/static/css/ui-tokens.css?v=aurora-2",
+		"/static/css/ui-accents.css?v=aurora-1", "/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1",
+		"/static/css/ui-nav.css?v=nav-8", "/static/css/ui-signin.css?v=signin-2", "/static/icons.svg?v=r7-7#i-out",
+	} {
+		if !strings.Contains(signedOut, want) {
+			t.Errorf("the signed-out page does not load %s", want)
+		}
+	}
 }
 
 // Every symbol the state page names exists in the sprite, and the sign-in page's too (check-icons.cjs checks
@@ -612,5 +642,20 @@ func TestStatePageIconsExistInTheSprite(t *testing.T) {
 				t.Errorf("the state page names i-%s, which the sprite lacks", m[1])
 			}
 		}
+	}
+}
+
+// GYST-189: the signed-out page's one icon (#i-out) exists in the sprite.
+func TestSignedOutPageIconExistsInTheSprite(t *testing.T) {
+	have := map[string]bool{}
+	for _, id := range spriteIDs(t) {
+		have[id] = true
+	}
+	found := regexp.MustCompile(`icons\.svg\?v=r7-7#i-([a-z0-9-]+)`).FindAllStringSubmatch(signedOutBody(t), -1)
+	if len(found) != 1 || found[0][1] != "out" {
+		t.Fatalf("sprite references %v, want exactly #i-out", found)
+	}
+	if !have["out"] {
+		t.Error("the signed-out page names i-out, which the sprite lacks")
 	}
 }

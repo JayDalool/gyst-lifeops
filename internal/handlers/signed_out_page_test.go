@@ -89,7 +89,7 @@ func TestSignedOutPageForADocumentPost(t *testing.T) {
 		t.Errorf("expired: %d %q", rec.Code, rec.Body.String())
 	}
 	rig.h.Service.Clock.Now = func() time.Time { return now }
-	// The write never ran for any of them, and a valid session still saves.
+	// The write never ran for any of them, and a valid session is not shown the signed-out page.
 	if got := countTasks(t, rig); got != before {
 		t.Errorf("tasks %d -> %d", before, got)
 	}
@@ -241,6 +241,7 @@ func TestSignedOutCrossSiteKeepsText(t *testing.T) {
 		"sibling host": {"Origin": "http://app.example.com"},
 		"origin junk":  {"Origin": "ftp://example.com"},
 		"origin path":  {"Origin": "http://user@example.com"},
+		"origin case":  {"Origin": "http://EXAMPLE.com"}, // Host compare is exact, like the same-origin guard
 	} {
 		rec := rig.page(http.MethodPost, "/tasks/new", nil, soHeaders(over))
 		if rec.Code != 401 || rec.Body.String() != "session expired\n" || rec.Header().Get("Cache-Control") != "no-store" ||

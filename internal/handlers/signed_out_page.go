@@ -66,7 +66,7 @@ func signedOutEligible(r *http.Request, path string) bool {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	return u.Host == r.Host
 }
 
 // signedOutNext is the Sign in link's target: the page the form was on, path only. The Referer's origin must equal
