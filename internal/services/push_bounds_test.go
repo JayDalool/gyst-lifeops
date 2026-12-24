@@ -374,3 +374,65 @@ func TestNormalSendIsUnchanged(t *testing.T) {
 		t.Fatalf("delivery rows = %v, want exactly [Isha]", names)
 	}
 }
+
+// c2/c7 (GYST-216): stopping the app while a device waits between its first
+// attempt and its one repeat must end the wait and send no repeat. The test sets
+// a one-hour wait, so only the shutdown branch of that wait can end it in time.
+func TestShutdownBetweenAttemptsSendsNoRepeat(t *testing.T) {
+	s, database := testServiceDB(t)
+	s.pushRepeatAfter = time.Hour
+	d := addBoundDevice(t, s, "between", status(500))
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() {
+		s.sendDuePrayerPushes(ctx, boundConfig(t), isha(t))
+		close(finished)
+	}()
+	for d.posts.Load() == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // let the first attempt end and the wait begin
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the wait before the repeat did not stop when the app was stopped")
+	}
+	// A restart inside the window must not make up for the repeat that never
+	// started with a second first attempt either.
+	s.sendDuePrayerPushes(context.Background(), boundConfig(t), isha(t).Add(30*time.Second))
+	if d.posts.Load() != 1 {
+		t.Fatalf("attempts = %d, want 1 (no repeat after shutdown)", d.posts.Load())
+	}
+	if got := claimRows(t, database); got != 1 {
+		t.Fatalf("claim rows = %d, want 1 (the repeat was never claimed)", got)
+	}
+}
+
+// c2 (GYST-216): overlapping ticks racing for the same device and occurrence
+// admit one first attempt and at most one repeat in total, never one each.
+func TestConcurrentTicksAdmitAtMostOneRepeat(t *testing.T) {
+	s, database := testServiceDB(t)
+	s.pushRepeatAfter = 20 * time.Millisecond
+	d := addBoundDevice(t, s, "racing", status(500))
+	cfg := boundConfig(t)
+	const ticks = 8
+	var start, wg sync.WaitGroup
+	start.Add(1)
+	for i := 0; i < ticks; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start.Wait()
+			s.sendDuePrayerPushes(context.Background(), cfg, isha(t))
+		}()
+	}
+	start.Done()
+	wg.Wait()
+	if d.posts.Load() != 2 {
+		t.Fatalf("attempts = %d across %d overlapping ticks, want exactly 2", d.posts.Load(), ticks)
+	}
+	if got := claimRows(t, database); got != 2 {
+		t.Fatalf("claim rows = %d, want 2", got)
+	}
+}
