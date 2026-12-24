@@ -641,6 +641,61 @@ func TestDayBriefAIEstimatedNoteNamesTheFigures(t *testing.T) {
 	}
 }
 
+// carbsFatOnlyHealth: items set, kcal and protein absent (only carbs or fat is
+// estimated); the brief has no such figure.
+type carbsFatOnlyHealth struct{ secretarytest.FakeHealth }
+
+func (f carbsFatOnlyHealth) BriefHealth() (secretary.HealthBrief, error) {
+	b, err := f.FakeHealth.BriefHealth()
+	items := 1
+	b.FoodAIEstimatedItems = &items
+	return b, err
+}
+
+type kcalOnlyHealth struct{ secretarytest.FakeHealth }
+
+func (f kcalOnlyHealth) BriefHealth() (secretary.HealthBrief, error) {
+	b, err := f.FakeHealth.BriefHealth()
+	items, kcal := 1, "200"
+	b.FoodAIEstimatedItems, b.FoodAIEstimatedKcal = &items, &kcal
+	return b, err
+}
+
+// GYST-334: the brief note names only the figures that include an AI amount.
+func TestDayBriefAIEstimatedNotePerValue(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		health secretary.HealthReader
+		want   string // "" means no ai_estimated
+	}{
+		{"fully AI", estimatedHealth{}, "eaten, left, over_by, protein and balance include AI photo estimates; call them an AI estimate, approximate"},
+		{"protein only", proteinOnlyHealth{}, "protein includes AI photo estimates; call it an AI estimate, approximate"},
+		{"kcal only", kcalOnlyHealth{}, "eaten, left, over_by and balance include AI photo estimates; call them an AI estimate, approximate"},
+		{"carbs or fat only", carbsFatOnlyHealth{}, ""},
+		{"owner typed", secretarytest.FakeHealth{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := secretarytest.New(t)
+			est, err := secretary.New(secretary.Deps{Service: e.Svc, Health: tc.health, Budget: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(est.Wait)
+			_, m := build(t, est, "today")
+			ai, ok := m["health"].(map[string]any)["food"].(map[string]any)["ai_estimated"].(map[string]any)
+			if tc.want == "" {
+				if ok {
+					t.Fatalf("ai_estimated present: %v", ai)
+				}
+				return
+			}
+			if !ok || ai["note"] != tc.want {
+				t.Fatalf("note %v, want %q", ai["note"], tc.want)
+			}
+		})
+	}
+}
+
 func TestSecretaryHealthToolTextsSayAIEstimate(t *testing.T) {
 	n := 0
 	for _, tool := range secretary.HealthTools(secretarytest.FakeHealth{}) {
