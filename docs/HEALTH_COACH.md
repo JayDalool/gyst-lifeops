@@ -209,3 +209,38 @@ screen shows the result; saving a reviewed meal is described in
   only) when its measured protein row still includes AI estimates, and omits it
   otherwise.
 - Failures log a fixed category only, never the image, prompt or output.
+
+## Dev-only scripted Secretary (GYST-339)
+
+For checking the Secretary's screens with no AI account. It is a build option, not
+a setting: the code exists only in a binary built with `-tags devscripted`, and the
+production Docker build never uses that tag.
+
+- Off unless the build has the tag and `GYST_DEV_SCRIPTED_SECRETARY` is exactly `1`.
+  A normal build that finds the variable set, to any value, refuses to start. The
+  variable is not in `docker-compose.yml` or `.env.example`, and tests keep it out.
+- It answers in the app: no network, no model, and nothing leaves the app. The reply
+  goes through the real Secretary adapter, spend meter, content check, send
+  boundary, taint rule and Confirm cards, so those protections are really exercised.
+  Every other AI send (Coach, meal photos) is refused while it is on.
+- It refuses to start next to any real AI provider setting (Anthropic or OpenAI
+  credentials, their `_FILE` forms, `HEALTH_AI_PROVIDER`, the browser-check URL).
+- Every reply starts with `Scripted reply (dev build):`. It answers the four starter
+  prompts, `scripted: suggest a task`, `scripted: draft a mail to <address>`,
+  `scripted: brief then mail to <address>` (shows the taint refusal) and
+  `scripted: withheld` (shows the content check). Anything else gets a help line.
+- What it cannot show: a real model's answer quality, tool choices, prompt
+  adherence, real API errors, latency or cost. A live-model check stays separate.
+
+Hard rule: a tagged devscripted build is run only on a fresh synthetic database
+created for that run. Never run it on a copy of live data, and never on any
+database that has a Zoho or other mail sign-in. Reason: a tagged build can still
+send real mail if its database has a mail sign-in and someone taps Confirm, so
+this rule keeps real mail out of the run.
+
+Run recipe for a user check, on a fresh synthetic database (never a real one):
+
+    go build -tags devscripted -o lifeops-dev .
+    GYST_DEV_SCRIPTED_SECRETARY=1 ./lifeops-dev -db /tmp/gyst-dev/dev.db
+
+Then switch the Secretary on in Settings and open `/assistant`.
