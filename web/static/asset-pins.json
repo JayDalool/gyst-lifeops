@@ -29,6 +29,7 @@
   "js/history-guard.js?v=history-1": "664dca9e6f63f9591f3d8c79ab111794af4430f9dd8731271a302d8d68e674a2",
   "js/launcher.js?v=launcher-6": "61889667d3c5aca71130baf055db9a74c31b69679af51d13b7494a00a2e063d6",
   "js/nav.js?v=nav-4": "569fcc07d3a2f7a3935a0391925e61bc1e4c3327969493c851e52da43bed91f9",
+  "js/settings-integrations.js?v=int-err-1": "de3b2cca189d87ae32053b7274b463041dc467c011b18bf443f701665bbf6c60",
   "js/signin.js?v=signin-2": "b37b0a70c41eb7c1ae68bb377a3c2011ea86b714a5fa065ca06eb152080e23e0",
   "js/theme.js?v=appearance-2": "b775851f08b50b18c1870ee314a5e783ef445dcf41de7175cc2a587c54177a0f",
   "js/ui-overlay.js?v=now-1": "5e8cb52fe43cbe2c7dba0245f6dc401ebb3bfc211f80f29f3e9f2566ea4d1347"
@@ -63,6 +64,7 @@
   "js/history-guard.js": "history-1",
   "js/launcher.js": "launcher-6",
   "js/nav.js": "nav-4",
+  "js/settings-integrations.js": "int-err-1",
   "js/signin.js": "signin-2",
   "js/theme.js": "appearance-2",
   "js/ui-overlay.js": "now-1"
