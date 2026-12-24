@@ -383,3 +383,15 @@ func TestPushPayloadGolden(t *testing.T) {
 		t.Fatalf("payload changed:\n got %s\nwant %s", got, want)
 	}
 }
+
+// GYST-311: the adapter shares the one-mailto rule of today's push; the
+// configured "mailto:" must not be doubled in the VAPID sub claim.
+func TestPushAdapterVapidSubjectHasOneMailto(t *testing.T) {
+	f := newJobPushFixture(t)
+	sub := f.device(t, f.S.srv.URL+"/s/201")
+	f.job(t, sub, 0)
+	f.runCritical(t, 1)
+	if got := vapidSub(t, f.S.headers.Get("Authorization")); got != "mailto:test@example.invalid" {
+		t.Fatalf("sub = %q, want mailto:test@example.invalid", got)
+	}
+}
