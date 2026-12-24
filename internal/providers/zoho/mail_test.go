@@ -3,6 +3,7 @@ package zoho
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -153,6 +154,62 @@ func TestCountOfAnEmptyPage(t *testing.T) {
 		m := reader(func(r *http.Request) (*http.Response, error) { return answer(r, 200, body) })
 		if n, err := m.Count(context.Background(), "1", "2", "unread", 1, 200); err != nil || n != 0 {
 			t.Errorf("body %q: %d %v", body, n, err)
+		}
+	}
+}
+
+// GYST-323: Headers decodes exactly sender, subject, received time and read state.
+// The synthetic page also carries a summary, recipients, a message id and an
+// attachment flag, each with a marker; none may appear in any returned value.
+func TestHeadersDecodeOnlyTheFourFields(t *testing.T) {
+	var got string
+	m := reader(func(r *http.Request) (*http.Response, error) {
+		got = r.Method + " " + r.URL.String()
+		return answer(r, 200, `{"status":{"code":200},"data":[
+		 {"messageId":"MARK-MSGID-1","summary":"MARK-BODY snippet","toAddress":"MARK-TO@example.com","ccAddress":"MARK-CC@example.com",
+		  "hasAttachment":"1","threadId":"MARK-THREAD","sender":"Pat","fromAddress":"pat@example.com","subject":"Synthetic\u202e   invoice\n42","receivedTime":"1766400000000","status":"0"},
+		 {"messageId":"MARK-MSGID-2","sender":"","fromAddress":"lee@example.com","subject":"Synthetic lunch","receivedTime":1766396400000,"status":"1"},
+		 {"subject":"no time","fromAddress":"x@example.com"}
+		]}`)
+	})
+	rows, err := m.Headers(context.Background(), "1000000000001", "22", 50)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows %v %v", rows, err)
+	}
+	if rows[0].Sender != "Pat <pat@example.com>" || rows[0].Subject != "Synthetic invoice 42" || !rows[0].Unread || rows[0].Received.Sub(epoch).Milliseconds() != 1766400000000 {
+		t.Errorf("row 0 %+v", rows[0])
+	}
+	if rows[1].Sender != "lee@example.com" || rows[1].Unread || rows[1].Received.Sub(epoch).Milliseconds() != 1766396400000 {
+		t.Errorf("row 1 %+v", rows[1])
+	}
+	if s := fmt.Sprintf("%+v", rows); strings.Contains(s, "MARK") || strings.Contains(s, "snippet") {
+		t.Errorf("an undecoded field leaked into the result: %s", s)
+	}
+	if got != "GET https://mail.zohocloud.ca/api/accounts/1000000000001/messages/view?folderId=22&limit=50&start=1&status=all" {
+		t.Errorf("request %q", got)
+	}
+	// Bad ids and limits are refused before any request.
+	for _, bad := range []struct {
+		acct, folder string
+		limit        int
+	}{{"../x", "22", 10}, {"1", "2/3", 10}, {"1", "22", 0}, {"1", "22", 51}} {
+		if _, err := m.Headers(context.Background(), bad.acct, bad.folder, bad.limit); !errors.Is(err, ErrBadAnswer) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	// Caps: a long sender and subject are cut in runes.
+	long := reader(func(r *http.Request) (*http.Response, error) {
+		return answer(r, 200, `{"status":{"code":200},"data":[{"sender":"`+strings.Repeat("é", 400)+`","subject":"`+strings.Repeat("s", 400)+`","receivedTime":"1766400000000","status":"0"}]}`)
+	})
+	rows, err = long.Headers(context.Background(), "1", "22", 5)
+	if err != nil || len(rows) != 1 || len([]rune(rows[0].Sender)) != SenderCap || len([]rune(rows[0].Subject)) != SubjectCap {
+		t.Fatalf("caps %v %v", rows, err)
+	}
+	// An empty or null page is an empty list, not an error; junk is a bad answer.
+	for body, want := range map[string]error{`{"status":{"code":200},"data":null}`: nil, `{"status":{"code":200},"data":[]}`: nil, `{"status":{"code":200},"data":"x"}`: ErrBadAnswer} {
+		e := reader(func(r *http.Request) (*http.Response, error) { return answer(r, 200, body) })
+		if rows, err := e.Headers(context.Background(), "1", "22", 5); !errors.Is(err, want) && !(want == nil && err == nil) || (want == nil && rows == nil) {
+			t.Errorf("%s: %v %v", body, rows, err)
 		}
 	}
 }

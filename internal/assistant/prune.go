@@ -10,6 +10,14 @@ import (
 // pruneEvery is how often the loop looks. A variable so a test can shorten it.
 var pruneEvery = 24 * time.Hour
 
+// mailPruneEvery is how often replies built from mail headers are looked at: the
+// daily look would let a 48 hour keep run to 72 hours (GYST-323).
+var mailPruneEvery = time.Hour
+
+// mailKeep is how long a reply built from mail headers is kept (Jay's Q485
+// answer). The reply is never re-sent to the AI whatever its age.
+const mailKeep = 48 * time.Hour
+
 // maxClockSkew is how far the application clock may move against the process
 // clock between two looks before the prune treats it as a jump.
 const maxClockSkew = 2 * time.Hour
@@ -23,6 +31,22 @@ const maxClockSkew = 2 * time.Hour
 // records the new mark; the next quiet look prunes. It returns how many questions
 // were deleted.
 func (s *Service) Prune() (int64, error) {
+	if s == nil || s.Store == nil {
+		return 0, ErrFailClosed
+	}
+	return s.pruneBy(pruneAfter, s.Store.PruneAssistantTurns)
+}
+
+// PruneMail deletes the mail-built replies (and their questions) older than 48
+// hours, behind the same clock-jump guard as Prune.
+func (s *Service) PruneMail() (int64, error) {
+	if s == nil || s.Store == nil {
+		return 0, ErrFailClosed
+	}
+	return s.pruneBy(mailKeep, s.Store.PruneMailAssistantTurns)
+}
+
+func (s *Service) pruneBy(keep time.Duration, del func(time.Time) (int64, error)) (int64, error) {
 	if s == nil || s.Store == nil || s.Now == nil {
 		return 0, ErrFailClosed
 	}
@@ -43,7 +67,7 @@ func (s *Service) Prune() (int64, error) {
 	if skew > maxClockSkew || skew < -maxClockSkew {
 		return 0, nil
 	}
-	return s.Store.PruneAssistantTurns(now.Add(-pruneAfter))
+	return del(now.Add(-keep))
 }
 
 // RunPrune looks once a day until ctx ends. The caller makes the first look
@@ -53,12 +77,16 @@ func (s *Service) Prune() (int64, error) {
 func (s *Service) RunPrune(ctx context.Context) {
 	t := time.NewTicker(pruneEvery)
 	defer t.Stop()
+	mt := time.NewTicker(mailPruneEvery)
+	defer mt.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 			s.Prune()
+		case <-mt.C:
+			s.PruneMail()
 		}
 	}
 }

@@ -2513,6 +2513,12 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.secretarySwitchPost(w, r)
 		return
 	}
+	// POST /settings/secretary-mail: the mail switch, the owner's standing
+	// authorization for mail headers (GYST-323). Needs the password again.
+	if len(segments) == 2 && segments[1] == "secretary-mail" {
+		h.secretaryMailPost(w, r)
+		return
+	}
 	// POST /settings/integrations/revoke and /on: switch an integration off or
 	// on again (GYST-201). Each needs the password on that request.
 	if len(segments) == 3 && segments[1] == "integrations" && (segments[2] == "revoke" || segments[2] == "on") {

@@ -5,12 +5,12 @@ import (
 	"time"
 )
 
-// The mail slot of the brief (GYST-308). Q1 not yet answered by Jay; built to option A, the recommended default: the
-// Secretary learns how many unread messages the company mailbox holds and when
-// that was counted, and nothing else. No sender, subject, snippet or address
-// reaches this package, so there is no mail text for a tool to wrap or for the
-// model to read. A mail-text tool (list_mail) is not built and needs its own
-// ruling (ADR 0009, ADR 0017 section 9) first.
+// The mail slot of the brief (GYST-308): the Secretary learns how many unread
+// messages the company mailbox holds and when that was counted, and nothing else.
+// No sender, subject, snippet or address reaches the brief, whatever the mail
+// switch says: a header in the brief would go to the AI on every question and
+// bypass the switch and the mail-question rule. Mail text has one door, list_mail
+// (mail_list.go, GYST-323).
 
 // MailUnread is the stored count. Synced is false before the first sync.
 type MailUnread struct {

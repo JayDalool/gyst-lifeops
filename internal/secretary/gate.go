@@ -56,7 +56,7 @@ func safeError(err error) error {
 
 // outsideReaders are the tools that read text other people wrote (S11). A call
 // taints the turn even when the result holds no event.
-var outsideReaders = map[string]bool{"get_day_brief": true}
+var outsideReaders = map[string]bool{"get_day_brief": true, "list_mail": true}
 
 type gateKey struct{}
 
