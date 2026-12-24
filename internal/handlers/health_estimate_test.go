@@ -298,6 +298,26 @@ func TestEstimateWeekAndPlanComparisonCountDays(t *testing.T) {
 	}
 }
 
+// GYST-333: a complete day with a protein gap is left out of the protein
+// average, so its AI protein must not count in the protein note or its
+// denominator, while its AI calories still count in the calories note.
+func TestPlanComparisonProteinGapDayIsInNoProteinCount(t *testing.T) {
+	day := func(date string, gap int) models.DayIntake {
+		return services.ResolveDayIntake(date, &models.NutritionDayTotals{Date: date, Items: 2,
+			Sum:       models.Nutrients{Kcal: estCP(1800), ProteinG: estCP(100)},
+			Gaps:      models.NutrientGaps{ProteinG: gap},
+			Estimated: models.EstimatedIntake{Items: 1, Kcal: estCP(400), ProteinG: estCP(20)}}, nil)
+	}
+	days := []models.DayIntake{day("2026-11-19", 0), day("2026-11-20", 1)}
+	cmp := buildCycleComparison(models.HealthCycle{ID: 1, Title: "Test", StartDate: "2026-11-18", EndDate: "2026-12-30", DailyCalorieTarget: 2000}, days, nil, "2026-11-24", time.UTC)
+	if cmp.KcalEstimateNote != "Calories include AI estimates on 2 of 2 days counted" {
+		t.Fatalf("kcal note %q", cmp.KcalEstimateNote)
+	}
+	if cmp.ProteinEstimateNote != "Protein includes AI estimates on 1 of 1 days counted" {
+		t.Fatalf("protein note %q", cmp.ProteinEstimateNote)
+	}
+}
+
 func TestEstimateValueDaysNote(t *testing.T) {
 	if estimateValueDaysNote("Calories", 0, 6) != "" || estimateValueDaysNote("Calories", 2, 6) != "Calories include AI estimates on 2 of 6 days counted" ||
 		estimateValueDaysNote("Protein", 1, 5) != "Protein includes AI estimates on 1 of 5 days counted" {

@@ -43,6 +43,7 @@ type mailFake struct {
 
 	armed        bool // false while the connect's own accounts probe runs
 	unread       int  // unread messages in the Inbox
+	allRows      int  // rows an all-status list returns (GYST-323), 0 means unread
 	sentRows     int  // messages in the Sent folder
 	noInbox      bool
 	noSent       bool
@@ -104,6 +105,9 @@ func (f *mailFake) RoundTrip(req *http.Request) (*http.Response, error) {
 		q := req.URL.Query()
 		f.listStatuses = append(f.listStatuses, q.Get("status"))
 		total := f.unread
+		if q.Get("status") == "all" && f.allRows > 0 {
+			total = f.allRows
+		}
 		if q.Get("folderId") == sentID {
 			f.sentListed++
 			total = f.sentRows
@@ -119,8 +123,8 @@ func (f *mailFake) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		var items []string
 		for i := 0; i < n; i++ {
-			items = append(items, fmt.Sprintf(`{"messageId":"%d","subject":%q,"sender":%q,"fromAddress":%q,"toAddress":%q,"summary":%q,"status":"0","hasAttachment":"1","threadId":"7"}`,
-				start+i, plantedSubj, plantedName, plantedAddr, plantedAddr, "snippet "+plantedAddr))
+			items = append(items, fmt.Sprintf(`{"messageId":"%d","subject":%q,"sender":%q,"fromAddress":%q,"toAddress":%q,"summary":%q,"receivedTime":%q,"status":"0","hasAttachment":"1","threadId":"7"}`,
+				start+i, plantedSubj, plantedName, plantedAddr, plantedAddr, "snippet "+plantedAddr, strconv.FormatInt(1766400000000-int64(i)*60000, 10)))
 		}
 		return reply(f.override["list"], `{"status":{"code":200,"description":"success"},"data":[`+strings.Join(items, ",")+`]}`)
 	}
@@ -184,6 +188,16 @@ func (m *mailEnv) connect(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.fake.set(func(f *mailFake) { f.armed = true })
+}
+
+// connectOff connects and then turns the mail switch Off, the state in which a
+// sync reads the count only (GYST-308 behaviour, kept under GYST-323).
+func (m *mailEnv) connectOff(t *testing.T) {
+	t.Helper()
+	m.connect(t)
+	if err := m.syncer.SetMailSwitch(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (m *mailEnv) ref(t *testing.T) string {
@@ -312,7 +326,7 @@ func TestZohoMailProfileGolden(t *testing.T) {
 func TestMailSyncCountsUnreadInTheInboxOnly(t *testing.T) {
 	ctx := context.Background()
 	m := newMailEnv(t)
-	m.connect(t)
+	m.connectOff(t)
 	m.fake.set(func(f *mailFake) { f.unread, f.sentRows = 7, 12 })
 	m.expire()
 	refreshes := m.idp.refreshCall
@@ -384,7 +398,7 @@ func TestMailSyncPagesUpToOneThousand(t *testing.T) {
 	} {
 		t.Run(strconv.Itoa(tc.unread), func(t *testing.T) {
 			m := newMailEnv(t)
-			m.connect(t)
+			m.connectOff(t)
 			m.fake.set(func(f *mailFake) { f.unread = tc.unread })
 			m.syncer.Sync(ctx)
 			c, ok := m.stored(t)
@@ -986,7 +1000,7 @@ func TestMailSyncLeaksNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newMailEnv(t)
-			m.connect(t)
+			m.connectOff(t)
 			m.fake.set(func(f *mailFake) { f.unread = 3; f.sentRows = 2 })
 			if tc.kind != "" {
 				m.fake.force(tc.kind, tc.a)
@@ -1041,7 +1055,25 @@ func TestMailTableHoldsNoMailText(t *testing.T) {
 	}
 	var tables int
 	sdb.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE 'mail%'`).Scan(&tables)
-	if tables != 1 {
+	// GYST-323: mail_sync (count), mail_headers (four fields) and mail_ai_switch.
+	if tables != 3 {
 		t.Errorf("%d mail tables", tables)
+	}
+}
+
+// GYST-323 security review: if the sync that On queues cannot be queued, the
+// switch still ends On and SetMailSwitch returns no error, so the handler writes
+// a success audit row and no 500 page, and the tick is the retry.
+func TestMailSwitchOnSurvivesAFailedSyncQueue(t *testing.T) {
+	m := newMailEnv(t)
+	m.connectOff(t)
+	if _, err := m.db.Exec(`DROP TABLE jobs`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.syncer.SetMailSwitch(context.Background(), true); err != nil {
+		t.Fatalf("On returned %v", err)
+	}
+	if !m.syncer.MailSwitch(context.Background()) {
+		t.Fatal("the switch is not On")
 	}
 }

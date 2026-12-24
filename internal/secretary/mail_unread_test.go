@@ -107,38 +107,60 @@ func TestMailSlotHasNoSync(t *testing.T) {
 	}
 }
 
-// Count only: no tool and no brief field carries a sender, subject or snippet,
-// whatever sits in the mail tables, for Zoho and Gmail rows alike. The tool list
-// has no mail tool, and the whole brief and every tool's answer are searched for
-// the made-up text a mailbox would hold.
+// GYST-323 (rewrite of the GYST-308 test of the same name): the brief carries the
+// unread count only, whatever the mail switch says, and list_mail is the only
+// mail tool. It exists only when Deps.MailList is set (the handler does that only
+// for a mail question while the switch is On); the brief, get_day_brief and
+// get_connected_accounts never carry planted mail text in any state.
 func TestNoToolOrBriefFieldCarriesMailText(t *testing.T) {
 	e := secretarytest.New(t)
 	planted := []string{"FICTIONAL-SUBJECT-5521", "Fictional Sender Name", "pat.planted@leakscan-only.test", "snippet"}
-	src := &fakeMail{u: secretary.MailUnread{Count: 4, At: e.Svc.Now().Add(-time.Minute), Synced: true}}
-	cat := mailCatalogue(t, e, src, true)
-	for _, tool := range cat.Tools() {
-		if strings.Contains(tool.Name, "mail") && tool.Name != "get_connected_accounts" {
-			t.Errorf("a mail tool exists: %s", tool.Name)
-		}
-		if tool.Name == "get_day_brief" || tool.Name == "get_connected_accounts" {
-			out, err := secretarytest.Run(t, cat, tool.Name, `{}`)
+	rows := []secretary.MailHeader{{Sender: "Fictional Sender Name <pat.planted@leakscan-only.test>", Subject: "FICTIONAL-SUBJECT-5521", Received: e.Svc.Now(), Unread: true}}
+	for _, state := range []string{"off", "on, no mail question", "on, mail question"} {
+		t.Run(state, func(t *testing.T) {
+			src := &fakeMail{u: secretary.MailUnread{Count: 4, At: e.Svc.Now().Add(-time.Minute), Synced: true}}
+			deps := secretary.Deps{Service: e.Svc, Health: secretarytest.FakeHealth{}, Budget: time.Second, Mail: src,
+				Syncers: map[string]secretary.Syncer{secretary.SourceMail: secretary.StoredMailSyncer(src, func() bool { return true })}}
+			if state == "on, mail question" {
+				deps.MailList, deps.MailOn = &fakeLister{rows: rows}, func() bool { return true }
+			}
+			cat, err := secretary.New(deps)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range planted {
-				if strings.Contains(out, p) {
-					t.Errorf("%s carries %q", tool.Name, p)
+			t.Cleanup(cat.Wait)
+			mailTools := 0
+			for _, tool := range cat.Tools() {
+				if strings.Contains(tool.Name, "mail") && tool.Name != "get_connected_accounts" {
+					mailTools++
+					if tool.Name != "list_mail" || state != "on, mail question" {
+						t.Errorf("a mail tool exists: %s in state %q", tool.Name, state)
+					}
+				}
+				if tool.Name == "get_day_brief" || tool.Name == "get_connected_accounts" {
+					out, err := secretarytest.Run(t, cat, tool.Name, `{}`)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, p := range planted {
+						if strings.Contains(out, p) {
+							t.Errorf("%s carries %q", tool.Name, p)
+						}
+					}
 				}
 			}
-		}
-	}
-	raw, _ := build(t, cat, "today")
-	for _, p := range planted {
-		if strings.Contains(string(raw), p) {
-			t.Errorf("the brief carries %q", p)
-		}
-	}
-	if !strings.Contains(string(raw), `"unread":4`) {
-		t.Errorf("brief %s", raw)
+			if (state == "on, mail question") != (mailTools == 1) {
+				t.Errorf("%d mail tools in state %q", mailTools, state)
+			}
+			raw, _ := build(t, cat, "today")
+			for _, p := range planted {
+				if strings.Contains(string(raw), p) {
+					t.Errorf("the brief carries %q", p)
+				}
+			}
+			if !strings.Contains(string(raw), `"unread":4`) {
+				t.Errorf("brief %s", raw)
+			}
+		})
 	}
 }

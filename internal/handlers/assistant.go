@@ -119,7 +119,7 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 	// provider read never runs during a turn, so the write list stays as c11 says
 	// (the calendar.sync job and its tick do the reading).
 	deps := secretary.Deps{Service: h.Service, Health: coachHealth{h: h, data: base, now: h.Service.Now(), loc: h.Service.Location()}, Proposer: h.Assistant.Proposer(), MailPropose: h.Service.MailSender != nil}
-	h.wireConnected(r, &deps)
+	h.wireConnected(r, &deps, question)
 	cat, err := secretary.New(deps)
 	if err != nil {
 		serverError(w, err)
@@ -170,6 +170,8 @@ type secretaryCard struct {
 	Notice     string
 	Error      string
 	EnvManaged bool
+	// The mail switch (GYST-323). MailShown is false when mail is not wired.
+	MailShown, MailOn, MailConnected bool
 }
 
 const (
@@ -183,7 +185,11 @@ func (h *Handler) secretaryCard(notice, errText string) (secretaryCard, error) {
 	if err != nil {
 		return secretaryCard{}, err
 	}
-	return secretaryCard{On: on, KeyReady: h.secretaryProvider() != nil, Notice: notice, Error: errText, EnvManaged: h.AIEnvManaged}, nil
+	card := secretaryCard{On: on, KeyReady: h.secretaryProvider() != nil, Notice: notice, Error: errText, EnvManaged: h.AIEnvManaged}
+	if h.Mail != nil {
+		card.MailShown, card.MailOn, card.MailConnected = true, h.Mail.MailSwitch(context.Background()), h.Mail.Connected(context.Background())
+	}
+	return card, nil
 }
 
 // secretaryAudit writes one settings row for a try at the switch. It has no
@@ -199,50 +205,62 @@ func (h *Handler) secretaryAudit(r *http.Request, action, outcome string) {
 	}
 }
 
+// switchGuard runs the guards both Settings switches share: POST only, same
+// origin, a known action, the login throttle and the GYST password. It answers the
+// refusals itself and returns ok false; otherwise the action is "on" or "off".
+func (h *Handler) switchGuard(w http.ResponseWriter, r *http.Request, fail func(msg string) aiForm, audit func(action, outcome string)) (action string, ok bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		methodNotAllowed(w)
+		return "", false
+	}
+	if requireSameOrigin(w, r) {
+		return "", false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, aiBodyLimit)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return "", false
+	}
+	action = r.PostForm.Get("action")
+	if action != "on" && action != "off" {
+		http.Error(w, "unknown action", http.StatusBadRequest)
+		return "", false
+	}
+	ingress, key, client := loginClient(r)
+	attempt := h.admitLogin(ingress, key, client)
+	if attempt == nil {
+		h.renderSettings(w, r, http.StatusTooManyRequests, fail(throttledMessage))
+		return "", false
+	}
+	defer attempt.Release()
+	if err := h.Auth.VerifyPassword(r.PostForm.Get("password")); err != nil {
+		if !errors.Is(err, services.ErrInvalidCredentials) {
+			serverError(w, err)
+			return "", false
+		}
+		attempt.Fail()
+		audit(services.AuditActionReauthFailed, services.AuditOutcomeFailed)
+		h.renderSettings(w, r, http.StatusUnauthorized, fail(secretaryMsgPassword))
+		return "", false
+	}
+	attempt.Succeed()
+	return action, true
+}
+
 // secretarySwitchPost is POST /settings/secretary. Same guards as /settings/ai:
 // POST only, same origin, the login throttle, the GYST password. Turning on or off
 // writes secretary_switch and one audit row, and nothing else (Jay's Q1 option A:
 // c11 is about what a question changes). Turning off stops any running question
 // before it returns. It works when the environment manages AI.
 func (h *Handler) secretarySwitchPost(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", "POST")
-		methodNotAllowed(w)
+	action, ok := h.switchGuard(w, r,
+		func(msg string) aiForm { return aiForm{SecretaryError: msg} },
+		func(a, o string) { h.secretaryAudit(r, a, o) })
+	if !ok {
 		return
 	}
-	if requireSameOrigin(w, r) {
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, aiBodyLimit)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-	action := r.PostForm.Get("action")
-	if action != "on" && action != "off" {
-		http.Error(w, "unknown action", http.StatusBadRequest)
-		return
-	}
-	ingress, key, client := loginClient(r)
-	attempt := h.admitLogin(ingress, key, client)
-	if attempt == nil {
-		h.renderSettings(w, r, http.StatusTooManyRequests, aiForm{SecretaryError: throttledMessage})
-		return
-	}
-	defer attempt.Release()
-	if err := h.Auth.VerifyPassword(r.PostForm.Get("password")); err != nil {
-		if !errors.Is(err, services.ErrInvalidCredentials) {
-			serverError(w, err)
-			return
-		}
-		attempt.Fail()
-		h.secretaryAudit(r, services.AuditActionReauthFailed, services.AuditOutcomeFailed)
-		h.renderSettings(w, r, http.StatusUnauthorized, aiForm{SecretaryError: secretaryMsgPassword})
-		return
-	}
-	attempt.Succeed()
-
 	now := h.Service.Now()
 	auditAction, marker := services.AuditActionSecretaryOn, "on"
 	write := func() error { return h.Service.Repo.SetSecretaryEnabled(true, now) }
@@ -265,12 +283,63 @@ func (h *Handler) secretarySwitchPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/settings?secretary="+marker+"#secretary", http.StatusSeeOther)
 }
 
+// secretaryMailPost is POST /settings/secretary-mail (GYST-323): the mail switch,
+// which is also the owner's standing authorization. Same guards as the Secretary
+// switch. Off goes through Assistant.Stop, so a running question ends before the
+// stored headers are deleted; the audit row has no detail.
+func (h *Handler) secretaryMailPost(w http.ResponseWriter, r *http.Request) {
+	if h.Mail == nil {
+		notFound(w, r)
+		return
+	}
+	audit := func(a, o string) { h.secretaryMailAudit(r, a, o) }
+	action, ok := h.switchGuard(w, r, func(msg string) aiForm { return aiForm{SecretaryError: msg} }, audit)
+	if !ok {
+		return
+	}
+	on := action == "on"
+	write := func() error { return h.Mail.SetMailSwitch(r.Context(), on) }
+	auditAction, marker := services.AuditActionSecretaryMailOn, "mail_on"
+	if !on {
+		auditAction, marker = services.AuditActionSecretaryMailOff, "mail_off"
+	}
+	var err error
+	if on {
+		err = write()
+	} else {
+		err = h.Assistant.Stop(write)
+	}
+	if err != nil {
+		audit(auditAction, services.AuditOutcomeFailed)
+		serverError(w, err)
+		return
+	}
+	audit(auditAction, services.AuditOutcomeSuccess)
+	http.Redirect(w, r, "/settings?secretary="+marker+"#secretary", http.StatusSeeOther)
+}
+
+// secretaryMailAudit is secretaryAudit for the mail switch: no detail, ever.
+func (h *Handler) secretaryMailAudit(r *http.Request, action, outcome string) {
+	ingress, _, _ := loginClient(r)
+	if err := h.Service.RecordAudit(r.Context(), repository.AuditEvent{
+		ActorType: services.AuditActorHuman, ActorRef: services.SessionActorRef(sessionToken(r)),
+		Ingress: ingress, Action: action, TargetRef: "settings:secretary_mail",
+		Outcome: outcome, RequestID: requestIDFrom(r.Context()),
+	}); err != nil {
+		h.log().Error("audit write failed", "action", action, "request_id", requestIDFrom(r.Context()))
+	}
+}
+
 func secretaryNotice(marker string) string {
 	switch marker {
 	case "on":
 		return secretaryMsgOn
 	case "off":
 		return secretaryMsgOff
+	case "mail_on":
+		return "Mail is on. The Secretary can read mail headers when you ask about email."
+	case "mail_off":
+		return "Mail is off. Stored mail headers were deleted."
 	}
 	return ""
 }
@@ -279,7 +348,11 @@ func secretaryNotice(marker string) string {
 // stored copy and the account rows (GYST-270). Deps.Calendar is set only when the
 // grant is on and the main account has a saved credential; otherwise it stays
 // nil and the brief says connected:false.
-func (h *Handler) wireConnected(r *http.Request, deps *secretary.Deps) {
+//
+// GYST-323: list_mail is wired only when the mail is connected AND the Settings
+// mail switch is On AND the question is about email. Otherwise the tool is not in
+// the list, so the model cannot call it and no header is read.
+func (h *Handler) wireConnected(r *http.Request, deps *secretary.Deps, question string) {
 	if h.OAuth != nil && h.Service != nil && h.Service.Gate != nil {
 		deps.Accounts = connectedAccounts{h: h}
 	}
@@ -290,6 +363,10 @@ func (h *Handler) wireConnected(r *http.Request, deps *secretary.Deps) {
 		deps.Mail = src
 		deps.Syncers = map[string]secretary.Syncer{}
 		deps.Syncers[secretary.SourceMail] = secretary.StoredMailSyncer(src, func() bool { return h.Mail.Connected(r.Context()) })
+		if h.Mail.MailSwitch(r.Context()) && secretary.MailQuestion(question) {
+			deps.MailList = storedMailHeaders{svc: h.Mail}
+			deps.MailOn = func() bool { return h.Mail.MailSwitch(r.Context()) }
+		}
 	}
 	if h.Calendar == nil || !h.Calendar.Connected(r.Context()) {
 		return
@@ -303,7 +380,7 @@ func (h *Handler) wireConnected(r *http.Request, deps *secretary.Deps) {
 }
 
 // storedMail adapts the Zoho mail sync to secretary.MailSource.
-type storedMail struct{ svc *services.ZohoMailSyncer }
+type storedMail struct{ svc MailSource }
 
 func (s storedMail) Unread(ctx context.Context) (secretary.MailUnread, error) {
 	c, ok, err := s.svc.Stored(ctx)
@@ -311,6 +388,26 @@ func (s storedMail) Unread(ctx context.Context) (secretary.MailUnread, error) {
 		return secretary.MailUnread{}, err
 	}
 	return secretary.MailUnread{Count: c.Unread, More: c.More, At: c.At, Synced: ok}, nil
+}
+
+// storedMailHeaders adapts the Zoho mail sync to secretary.MailLister. It is the
+// ONE caller of ZohoMailSyncer.StoredHeaders (a guard test pins that): no job,
+// brief, export or log path reads the stored headers.
+type storedMailHeaders struct{ svc MailSource }
+
+func (s storedMailHeaders) Headers(ctx context.Context, limit int, unreadOnly bool) ([]secretary.MailHeader, time.Time, bool, error) {
+	rows, at, ok, err := s.svc.StoredHeaders(ctx, limit, unreadOnly)
+	switch {
+	case errors.Is(err, services.ErrMailOff), errors.Is(err, services.ErrMailNotConnected):
+		return nil, time.Time{}, false, nil
+	case err != nil || !ok:
+		return nil, time.Time{}, false, err
+	}
+	out := make([]secretary.MailHeader, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, secretary.MailHeader{Sender: r.Sender, Subject: r.Subject, Received: r.Received, Unread: r.Unread})
+	}
+	return out, at, true, nil
 }
 
 // storedCalendar adapts the calendar sync to secretary.CalendarSource.

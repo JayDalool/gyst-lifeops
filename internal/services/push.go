@@ -96,6 +96,26 @@ func prayerPayload(date, prayer string) []byte {
 	return payload
 }
 
+// vapidSubscriber trims one leading "mailto:" because webpush-go always
+// prepends its own to the VAPID "sub" claim; the README, .env.example and
+// cmd/vapid tell the operator to include it, so the token read
+// "mailto:mailto:..." and the push service answered 403 (GYST-311).
+func vapidSubscriber(subscriber string) string {
+	return strings.TrimPrefix(subscriber, "mailto:")
+}
+
+// pushRetryable says whether a refused push may be sent again on the next
+// 30 s tick. 400, 401, 403 and 413 mean this request or our VAPID identity is
+// wrong; sending it again only repeats the refusal four times per prayer
+// (GYST-311). The claim is kept for those; 429, 5xx and others still retry.
+func pushRetryable(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge:
+		return false
+	}
+	return true
+}
+
 func (s *Service) sendPrayerPush(ctx context.Context, config PushConfig, date, prayer string) {
 	subscriptions, err := s.Repo.PushSubscriptions()
 	if err != nil {
@@ -107,7 +127,7 @@ func (s *Service) sendPrayerPush(ctx context.Context, config PushConfig, date, p
 		if err != nil || !claimed {
 			continue
 		}
-		response, err := webpush.SendNotificationWithContext(ctx, payload, &webpush.Subscription{Endpoint: subscription.Endpoint, Keys: webpush.Keys{P256dh: subscription.P256DH, Auth: subscription.Auth}}, &webpush.Options{Subscriber: config.Subscriber, VAPIDPublicKey: config.PublicKey, VAPIDPrivateKey: config.PrivateKey, TTL: 120})
+		response, err := webpush.SendNotificationWithContext(ctx, payload, &webpush.Subscription{Endpoint: subscription.Endpoint, Keys: webpush.Keys{P256dh: subscription.P256DH, Auth: subscription.Auth}}, &webpush.Options{Subscriber: vapidSubscriber(config.Subscriber), VAPIDPublicKey: config.PublicKey, VAPIDPrivateKey: config.PrivateKey, TTL: 120})
 		if err != nil {
 			// The error text can carry the subscription endpoint URL, which is
 			// a capability URL: log the subscription id only.
@@ -121,7 +141,9 @@ func (s *Service) sendPrayerPush(ctx context.Context, config PushConfig, date, p
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			slog.Warn("provider failure", "event", "provider.failed", "provider", "webpush", "subscription_id", subscription.ID, "status", response.StatusCode)
-			_ = s.Repo.ReleasePushDelivery(subscription.ID, date, prayer)
+			if pushRetryable(response.StatusCode) {
+				_ = s.Repo.ReleasePushDelivery(subscription.ID, date, prayer)
+			}
 		}
 	}
 }

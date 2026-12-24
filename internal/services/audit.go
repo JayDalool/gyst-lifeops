@@ -39,6 +39,9 @@ const (
 	AuditActionAIUsageCorrect    = "settings.ai_usage.correct"
 	AuditActionSecretaryOn       = "settings.secretary.on"
 	AuditActionSecretaryOff      = "settings.secretary.off"
+	// The mail switch (GYST-323). Detail is empty: never a sender or a subject.
+	AuditActionSecretaryMailOn  = "secretary.mail_on"
+	AuditActionSecretaryMailOff = "secretary.mail_off"
 
 	// Secretary proposals (GYST-269). Detail is a fixed word or a code, never a
 	// title, name or description.
@@ -111,6 +114,7 @@ var auditActions = map[string]bool{
 	AuditActionNutritionFoodUpdate: true, AuditActionNutritionFoodArchive: true,
 	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true, AuditActionAIUsageCorrect: true,
 	AuditActionSecretaryOn: true, AuditActionSecretaryOff: true,
+	AuditActionSecretaryMailOn: true, AuditActionSecretaryMailOff: true,
 	AuditActionCredentialCreated: true, AuditActionCredentialRotated: true,
 	AuditActionCredentialRevoked: true, AuditActionCredentialDenied: true,
 	AuditActionIntegrationConnect: true, AuditActionIntegrationRefresh: true,
