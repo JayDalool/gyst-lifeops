@@ -142,12 +142,22 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 		// question, the rows and the vendor text are never logged.
 		h.log().LogAttrs(r.Context(), slog.LevelWarn, "secretary refused",
 			slog.String("event", "secretary.failed"),
-			slog.String("category", err.Error()),
+			slog.String("category", refusalCategory(err)),
 			slog.String("request_id", requestIDFrom(r.Context())))
 		h.renderAssistant(w, r, status, shown, err.Error())
 		return
 	}
 	http.Redirect(w, r, "/assistant#latest", http.StatusSeeOther)
+}
+
+// refusalCategory is what the "secretary refused" log carries. GYST-313: a
+// withheld error also names its source and the guard's kind for the page, but
+// logs never carry a kind (secretary doc.go), so only the plain sentence is logged.
+func refusalCategory(err error) string {
+	if errors.Is(err, secretary.ErrWithheld) {
+		return secretary.ErrWithheld.Error()
+	}
+	return err.Error()
 }
 
 func (h *Handler) assistantClear(w http.ResponseWriter, r *http.Request) {

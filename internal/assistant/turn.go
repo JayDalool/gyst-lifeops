@@ -439,12 +439,11 @@ func (s *Service) finish(ctx, parent context.Context, t *turn, cat *secretary.Ca
 	cause := context.Cause(ctx)
 	switch {
 	case errors.Is(cause, secretary.ErrWithheld), errors.Is(rerr, secretary.ErrWithheld):
-		// GYST-313: say which tool or row kind hit, so the owner can fix the row.
+		// GYST-313: the saved notice is sent back to the AI as history on later
+		// calls, so it is the plain sentence: the source and guard kind
+		// (WithheldError) stay in the error and on the page only, never in a log
+		// or an AI-bound text.
 		text := secretary.ErrWithheld.Error()
-		var we *secretary.WithheldError
-		if errors.As(cause, &we) || errors.As(rerr, &we) {
-			text = we.Error()
-		}
 		return save(text, "notice", nil, 0)
 	case errors.Is(cause, secretary.ErrToolFailed):
 		return save(secretary.ErrToolFailed.Error(), "notice", nil, 0)

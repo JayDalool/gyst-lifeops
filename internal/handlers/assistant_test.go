@@ -626,3 +626,21 @@ func TestSettingsSecretaryCopySaysProposalsNeedApproval(t *testing.T) {
 		"Each question sends",
 		"It is off until")
 }
+
+// GYST-313 (security): the refused-turn log carries the plain withheld sentence,
+// never the source or the guard kind that the page's error text names.
+func TestRefusalCategoryLogsPlainWithheldSentence(t *testing.T) {
+	err := fmt.Errorf("turn: %w", &secretary.WithheldError{Source: "tool get_health_today", Kind: "api_token"})
+	got := refusalCategory(err)
+	if got != secretary.ErrWithheld.Error() {
+		t.Fatalf("category %q, want the plain sentence", got)
+	}
+	for _, bad := range []string{"get_health_today", "api_token", "Withheld by"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q is in the logged category", bad)
+		}
+	}
+	if refusalCategory(secretary.ErrOwnWords) != secretary.ErrOwnWords.Error() {
+		t.Fatal("other refusals keep their sentence")
+	}
+}

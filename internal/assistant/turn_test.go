@@ -229,8 +229,9 @@ func TestToolHitStopsTurn(t *testing.T) {
 	r.on()
 	r.hlth = leakyHealth{}
 	res, err := r.ask("how is my day")
-	// GYST-313: the notice also names the tool that hit.
-	if err != nil || !res.Notice || !strings.HasPrefix(res.Text, secretary.ErrWithheld.Error()) || !strings.Contains(res.Text, "tool get_health_today") {
+	// GYST-313: the notice is the plain sentence; the source and kind stay out of
+	// it because it is sent back to the AI as history.
+	if err != nil || !res.Notice || res.Text != secretary.ErrWithheld.Error() {
 		t.Fatalf("res %+v err %v", res, err)
 	}
 	if r.net.count() != 1 || r.ledger() != 1 || r.turns() != 2 {
@@ -241,6 +242,40 @@ func TestToolHitStopsTurn(t *testing.T) {
 	}
 }
 
+// GYST-313 (security): the saved withheld notice is history on the next call, so
+// neither it nor the AI's later request may carry the source or the guard kind.
+func TestWithheldNoticeKeepsSourceAndKindFromLaterAICalls(t *testing.T) {
+	r := newRig(t, msg("tool_use", `[`+toolUse("tu_1", "get_health_today")+`]`), text("ok"))
+	r.on()
+	r.hlth = leakyHealth{}
+	if _, err := r.ask("how is my day"); err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	if err := r.env.DB.QueryRow(`SELECT text FROM assistant_turns WHERE role = 'assistant' ORDER BY id DESC LIMIT 1`).Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved != secretary.ErrWithheld.Error() {
+		t.Fatalf("saved notice %q, want the plain sentence", saved)
+	}
+	r.hlth = secretarytest.FakeHealth{}
+	if _, err := r.ask("and now"); err != nil {
+		t.Fatal(err)
+	}
+	if r.net.count() != 2 {
+		t.Fatalf("requests %d, want 2", r.net.count())
+	}
+	_, texts := r.net.messages(1)
+	if !strings.Contains(strings.Join(texts, "\n"), secretary.ErrWithheld.Error()) {
+		t.Fatalf("the later call did not carry the plain sentence: %q", texts)
+	}
+	for _, bad := range []string{"Withheld by", "tool get_health_today", "card"} {
+		if strings.Contains(saved, bad) || strings.Contains(strings.Join(texts, "\n"), bad) {
+			t.Errorf("%q reached the saved notice or the later AI call", bad)
+		}
+	}
+}
+
 // The model ends its turn with text and a tool_use whose result hits: Respond
 // returns the text with no error, and only the fixed sentence is saved.
 func TestToolHitOnFinalReply(t *testing.T) {
@@ -248,8 +283,9 @@ func TestToolHitOnFinalReply(t *testing.T) {
 	r.on()
 	r.hlth = leakyHealth{}
 	res, err := r.ask("how is my day")
-	// GYST-313: the notice also names the tool that hit.
-	if err != nil || !res.Notice || !strings.HasPrefix(res.Text, secretary.ErrWithheld.Error()) || !strings.Contains(res.Text, "tool get_health_today") {
+	// GYST-313: the notice is the plain sentence; the source and kind stay out of
+	// it because it is sent back to the AI as history.
+	if err != nil || !res.Notice || res.Text != secretary.ErrWithheld.Error() {
 		t.Fatalf("res %+v err %v", res, err)
 	}
 	if n := r.count(`SELECT COUNT(*) FROM assistant_turns WHERE text LIKE '%Everything looks fine%'`); n != 0 {
