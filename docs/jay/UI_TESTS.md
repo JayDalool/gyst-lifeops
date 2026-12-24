@@ -1,3 +1,4 @@
+- [ ] GYST-313 · Secretary withheld answer names the tool and kind after reload · (synthetic check after deploy)
 - [ ] GYST-336 · Settings > Google Calendar header says Connected when connected · /settings#integrations
 - [ ] GYST-325 · Settings > Zoho Mail: Sending Off / Ask every time, default Off; 390 and 1280, light and dark · /settings#integrations
 - [ ] GYST-308 · Zoho connected: ask Secretary unread mail; count matches Zoho Inbox · /assistant
