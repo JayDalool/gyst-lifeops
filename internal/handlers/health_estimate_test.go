@@ -207,7 +207,7 @@ func estimateAggregatesOnly(t *testing.T, hour, minute int) {
 	if got := keysOf(est); !reflect.DeepEqual(got, []string{"items", "kcal", "note", "protein_g"}) {
 		t.Fatalf("ai_estimated keys %v", got)
 	}
-	if est["note"] != aiEstimatedCoachNote || est["kcal"] != "440" || est["protein_g"] != "22" {
+	if est["note"] != fullyAICoachNote || est["kcal"] != "440" || est["protein_g"] != "22" {
 		t.Fatalf("ai_estimated %v", est)
 	}
 	// Nothing else in the Coach's day changed shape.
@@ -447,10 +447,68 @@ func TestEstimateCoachNoteNamesMacrosWhenOnlyCarbsAndFatAreEstimated(t *testing.
 		t.Fatalf("ai_estimated: %v", cal["ai_estimated"])
 	}
 	note, _ := ai["note"].(string)
-	for _, w := range []string{"carbs", "fat", "protein", "macros", "AI estimate"} {
+	for _, w := range []string{"carbs", "fat", "macros", "AI estimate"} {
 		if !strings.Contains(note, w) {
 			t.Errorf("note %q does not name %q", note, w)
 		}
+	}
+	// GYST-334: protein is typed over, so it is not named.
+	for _, w := range []string{"protein total", "eaten calories", "budget"} {
+		if strings.Contains(note, w) {
+			t.Errorf("note %q names %q", note, w)
+		}
+	}
+}
+
+// fullyAICoachNote is the pre-GYST-334 sentence, pinned byte for byte.
+const fullyAICoachNote = "These totals include AI estimates from meal photos: eaten calories, the budget, energy_balance_so_far and the carbs, fat and protein totals in macros. items counts the estimated foods even when kcal or protein_g here is null. Treat all of them as approximate, not measured, and call them an AI estimate."
+
+// GYST-334: the Coach note names only the figures that include an AI amount,
+// read from a real diary. Fictional values.
+func TestEstimateCoachNotePerValue(t *testing.T) {
+	const frame = "These totals include AI estimates from meal photos: "
+	const tail = ". items counts the estimated foods even when kcal or protein_g here is null. Treat all of them as approximate, not measured, and call them an AI estimate."
+	est := &models.Nutrients{Kcal: estCP(200), ProteinG: estCP(10), CarbsG: estCP(20), FatG: estCP(5)}
+	for _, tc := range []struct {
+		name   string
+		edited models.Nutrients
+		want   string // "" means no ai_estimated
+	}{
+		{"fully AI", *est, fullyAICoachNote},
+		{"protein only", models.Nutrients{Kcal: estCP(250), ProteinG: estCP(10), CarbsG: estCP(21), FatG: estCP(6)}, frame + "the protein total in macros" + tail},
+		{"kcal only", models.Nutrients{Kcal: estCP(200), ProteinG: estCP(12), CarbsG: estCP(21), FatG: estCP(6)}, frame + "eaten calories, the budget and energy_balance_so_far" + tail},
+		{"carbs only", models.Nutrients{Kcal: estCP(250), ProteinG: estCP(12), CarbsG: estCP(20), FatG: estCP(6)}, frame + "the carbs total in macros" + tail},
+		{"carbs and fat", models.Nutrients{Kcal: estCP(250), ProteinG: estCP(12), CarbsG: estCP(20), FatG: estCP(5)}, frame + "the carbs and fat totals in macros" + tail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := diaryHandlerWithSyncedDay(t)
+			if _, err := h.Service.AddCameraMeal(context.Background(), services.DiaryActor{}, services.CameraMeal{IdempotencyKey: strings.Repeat("e", 32), MealSlot: "dinner",
+				Items: []services.CameraItem{{Name: "Test stew", Grams: 100, AIEstGrams: estCP(100), AIEstNutrients: est, Nutrients: tc.edited}}}); err != nil {
+				t.Fatal(err)
+			}
+			view := estTodayView(t, h)
+			cal := coachToday(HealthData{Today: view})["calories_kcal"].(map[string]any)
+			ai, _ := cal["ai_estimated"].(map[string]any)
+			if note, _ := ai["note"].(string); note != tc.want {
+				t.Fatalf("note %q, want %q", note, tc.want)
+			}
+			// The brief reads the same day: kcal and protein presence match.
+			b, _ := coachHealth{data: HealthData{Today: view}}.BriefHealth()
+			if (b.FoodAIEstimatedKcal != nil) != (*tc.edited.Kcal == 200) ||
+				(b.FoodAIEstimatedProteinG != nil) != (*tc.edited.ProteinG == 10) {
+				t.Fatalf("brief kcal %v protein %v", b.FoodAIEstimatedKcal, b.FoodAIEstimatedProteinG)
+			}
+		})
+	}
+}
+
+// GYST-334: an owner-typed database food carries no ai_estimated at all.
+func TestEstimateCoachNoteAbsentForOwnerTypedFood(t *testing.T) {
+	h, _ := diaryHandlerWithSyncedDay(t)
+	addTestOats(t, h, "e", estCP(13), 50)
+	cal := coachToday(HealthData{Today: estTodayView(t, h)})["calories_kcal"].(map[string]any)
+	if _, ok := cal["ai_estimated"]; ok {
+		t.Fatalf("ai_estimated on an owner-typed day: %v", cal)
 	}
 }
 
@@ -463,7 +521,7 @@ func TestCoachPromptAndSecretaryTextsSayAIEstimate(t *testing.T) {
 			t.Errorf("system prompt lacks %q", w)
 		}
 	}
-	for _, n := range []string{aiEstimatedCoachNote, aiChecklistCoachNote} {
+	for _, n := range []string{fullyAICoachNote, aiEstimatedCoachNoteFor(HealthEstimateView{ProteinG: HealthMetricView{Present: true}}), aiChecklistCoachNote} {
 		if !strings.Contains(n, "an AI estimate") {
 			t.Errorf("note %q lacks the words AI estimate", n)
 		}

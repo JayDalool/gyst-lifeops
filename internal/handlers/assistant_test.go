@@ -614,3 +614,15 @@ func TestAssistantOffStateLinksToSettings(t *testing.T) {
 	wantNone(t, on, "The Secretary is off", "sec-state-off")
 	wantAll(t, on, "Conversation")
 }
+
+// GYST-335: the Settings copy must not claim the Secretary only reads;
+// it can propose items, and nothing is added or sent until Jay approves.
+func TestSettingsSecretaryCopySaysProposalsNeedApproval(t *testing.T) {
+	h := authHandler(t)
+	page := getSettings(t, h, signIn(t, h))
+	wantNone(t, page, "can't change anything", "It only reads")
+	wantAll(t, page,
+		"It can suggest a new task, project or email, but nothing is added or sent until you approve it on its card.",
+		"Each question sends",
+		"It is off until")
+}

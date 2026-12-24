@@ -99,7 +99,8 @@ func TestMacroEstimateNoteFollowsMacroValues(t *testing.T) {
 
 func TestNutritionCalorieCardEstimateNoteWording(t *testing.T) {
 	checkNutritionCardEstimateNote(t, "kcal-estimate", func(mask string) (bool, string) {
-		return mask == zAllMask, "Today's food includes AI estimates: 1 item, about 200 kcal"
+		// ai:kcal estimates the calories, so the Calories card is labelled for it too (GYST-332).
+		return mask == zAllMask || mask == "ai:kcal", "Today's food includes AI estimates: 1 item, about 200 kcal"
 	})
 }
 
@@ -114,7 +115,7 @@ func TestNutritionProteinGapCardEstimateNoteWording(t *testing.T) {
 
 func checkNutritionCardEstimateNote(t *testing.T, id string, want func(mask string) (bool, string)) {
 	t.Helper()
-	for _, mask := range []string{zAllMask, "ai:protein_g", ""} {
+	for _, mask := range []string{zAllMask, "ai:protein_g", "ai:kcal", ""} {
 		h := estimateWordingFixture(t, mask, true)
 		page := estGetPage(t, h, "/health/nutrition")
 		marker := `id="` + id + `"`

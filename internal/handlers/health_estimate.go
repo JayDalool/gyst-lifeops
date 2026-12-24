@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"strconv"
+	"strings"
 
 	"lifeops-tracker/internal/models"
 )
@@ -23,6 +24,8 @@ type HealthEstimateView struct {
 	// Macros: some protein, carbs or fat is still an AI estimate. Gates the
 	// macros notes, as Kcal gates the calorie ones.
 	Macros bool
+	// CarbsG and FatG: that macro is still an AI estimate (GYST-334).
+	CarbsG, FatG bool
 	// Note is "Includes AI estimates: 2 items, about 410 kcal".
 	Note string
 	// ProteinNote labels a protein figure (the checklist row): "Includes AI
@@ -55,7 +58,7 @@ func buildEstimateView(e models.EstimatedIntake) HealthEstimateView {
 		return HealthEstimateView{}
 	}
 	v := HealthEstimateView{Present: true, Items: e.Items, Kcal: metricFromFloat(e.Kcal, "kcal"),
-		ProteinG: metricFromFloat(e.ProteinG, "g"), Macros: e.Macros, Note: estimateNote(e)}
+		ProteinG: metricFromFloat(e.ProteinG, "g"), Macros: e.Macros, CarbsG: e.CarbsG, FatG: e.FatG, Note: estimateNote(e)}
 	if e.ProteinG != nil {
 		v.ProteinNote = "Includes AI estimates: about " + formatThousands(*e.ProteinG) + " g protein"
 	}
@@ -107,6 +110,45 @@ func (e HealthEstimateView) aiEstimated(note string) map[string]any {
 // measured protein row includes AI estimates.
 const aiChecklistCoachNote = "The protein value in this checklist includes AI estimates from meal photos; treat it as approximate, not measured, and call it an AI estimate."
 
-// aiEstimatedCoachNote tells the model how to treat the numbers. The totals it
-// sends (eaten, budget, energy balance) all use the same intake.
-const aiEstimatedCoachNote = "These totals include AI estimates from meal photos: eaten calories, the budget, energy_balance_so_far and the carbs, fat and protein totals in macros. items counts the estimated foods even when kcal or protein_g here is null. Treat all of them as approximate, not measured, and call them an AI estimate."
+// aiEstimatedCoachNoteFor tells the model how to treat the numbers, naming only
+// the figures that include an AI-estimated amount (GYST-334), as the screens
+// do. The totals it sends (eaten, budget, energy balance) all use the same
+// intake. A fully estimated day keeps the earlier sentence word for word.
+func aiEstimatedCoachNoteFor(e HealthEstimateView) string {
+	var parts []string
+	if e.Kcal.Present {
+		parts = append(parts, "eaten calories", "the budget", "energy_balance_so_far")
+	}
+	var macros []string
+	if e.CarbsG {
+		macros = append(macros, "carbs")
+	}
+	if e.FatG {
+		macros = append(macros, "fat")
+	}
+	if e.ProteinG.Present {
+		macros = append(macros, "protein")
+	}
+	if len(macros) > 0 {
+		total := "totals"
+		if len(macros) == 1 {
+			total = "total"
+		}
+		parts = append(parts, "the "+joinAnd(macros)+" "+total+" in macros")
+	}
+	if len(parts) == 0 {
+		parts = []string{"the food totals"}
+	}
+	return "These totals include AI estimates from meal photos: " + joinAnd(parts) + ". items counts the estimated foods even when kcal or protein_g here is null. Treat all of them as approximate, not measured, and call them an AI estimate."
+}
+
+// joinAnd renders "a", "a and b", "a, b and c".
+func joinAnd(p []string) string {
+	switch len(p) {
+	case 0:
+		return ""
+	case 1:
+		return p[0]
+	}
+	return strings.Join(p[:len(p)-1], ", ") + " and " + p[len(p)-1]
+}
