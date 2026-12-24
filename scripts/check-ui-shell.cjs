@@ -6,14 +6,15 @@ const worker = fs.readFileSync('web/static/service-worker.js', 'utf8');
 async function workerChecks() {
   const handlers = {}, cached = new Map(), removed = [];
   const fetchArgs = [];
-  let online = true, networkResponse = () => new Response('network', {headers: {'Content-Type':'text/css'}});
+  let online = true, networkResponse = () => new Response('network', {headers: {'Content-Type':'text/css','Cache-Control':'private, max-age=31536000, immutable'}});
+  const installed = [];
   const context = {
     URL, Response, Promise,
     self: {location:{origin:'https://gyst.test'}, addEventListener:(type,fn)=>handlers[type]=fn, skipWaiting:async()=>{}, clients:{claim:async()=>{}}},
     caches: {
       keys:async()=>['lifeops-shell-v29-ui-0','unrelated-cache'],
       delete:async key=>removed.push(key),
-      open:async()=>({addAll:async paths=>{for (const path of paths) {assert(path.startsWith('/static/'));assert(!path.includes('three.'));assert(!path.includes('galaxy.js'));}},put:async(req,res)=>cached.set(req.url,await res.text())}),
+      open:async()=>({addAll:async paths=>{for (const path of paths) {assert(path.startsWith('/static/'));assert(!path.includes('three.'));assert(!path.includes('galaxy.js'));}},put:async(req,res)=>{if(typeof req==='string')installed.push(req);else cached.set(req.url,await res.text());}}),
       match:async req=>cached.has(req.url)?new Response(cached.get(req.url)):undefined
     },
     fetch:async(...args)=>{fetchArgs.push(args);if (!online) throw Error('offline');const r=networkResponse();Object.defineProperty(r,'type',{value:'basic'});return r;}
@@ -38,12 +39,16 @@ async function workerChecks() {
   assert.equal(await request('/api/health/sync',{mode:'cors'}),undefined);
   assert.equal(await request('/api/health/sync',{mode:'cors',method:'POST',authorization:true}),undefined);
   assert.equal(await request('/static/js/app.js',{mode:'cors',authorization:true}),undefined);
+  // GYST-171: install stores only immutable answers, and the unversioned favicon is not in SHELL.
+  assert.ok(installed.length>0&&installed.every(u=>u.includes('?v=')),'install stored only versioned files');
   await request('/static/css/ui-shell.css',{mode:'cors'});assert.equal(cached.size,1);
   online=false;assert.equal(await (await request('/static/css/ui-shell.css',{mode:'cors'})).text(),'network');online=true;
   networkResponse=()=>new Response('private',{headers:{'Content-Type':'text/html'}});
   await request('/static/not-an-asset',{mode:'cors'});assert.equal(cached.size,1,'HTML response cached');
   networkResponse=()=>{const r=new Response('redirected');Object.defineProperty(r,'redirected',{value:true});return r;};
   await request('/static/redirect',{mode:'cors'});assert.equal(cached.size,1,'redirect cached');
+  networkResponse=()=>new Response('old',{headers:{'Content-Type':'text/css'}});
+  await request('/static/css/ui-shell.css?v=old-1',{mode:'cors'});assert.equal(cached.size,1,'an answer without immutable was cached');
   networkResponse=()=>new Response('private',{headers:{'Cache-Control':'no-store'}});
   await request('/static/no-store',{mode:'cors'});assert.equal(cached.size,1,'no-store response cached');
 }
