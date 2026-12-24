@@ -36,6 +36,9 @@ func wireDevScripted(cfg Config, h *handlers.Handler, shared *spendmeter.Meter, 
 	shared.Next = devscripted.RefuseAll()
 	secretary := &spendmeter.Meter{Ledger: ledger, Gate: gate, Next: devscripted.New()}
 	h.UseDevScriptedSecretary(secretary)
+	// GYST-323: a synthetic mail source so the mail switch can be checked with no
+	// sign-in. It replaces the real one, so no real mailbox is read in this build.
+	h.UseDevScriptedMail()
 	// A fixed banner so a scripted build is never mistaken for a real one.
 	log.Printf("DEV SCRIPTED SECRETARY: on. Replies are scripted, no AI provider is called, all other AI sends are refused.")
 	return nil

@@ -322,7 +322,12 @@ func (s *ZohoMailSyncer) SetMailSwitch(ctx context.Context, on bool) error {
 		return err
 	}
 	if on {
-		return EnqueueMailSyncNow(ctx, s.Conn.Svc.Repo, s.Conn.Svc.Now())
+		// The switch is already On and is the owner's choice, so a sync that could
+		// not be queued must not fail the request or leave a failed audit row next
+		// to an On switch (GYST-323 security review). The 3-minute tick is the retry.
+		if err := EnqueueMailSyncNow(ctx, s.Conn.Svc.Repo, s.Conn.Svc.Now()); err != nil {
+			s.log().Warn("zoho mail sync not queued", slog.String("code", "enqueue"))
+		}
 	}
 	return nil
 }

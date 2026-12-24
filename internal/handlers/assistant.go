@@ -380,7 +380,7 @@ func (h *Handler) wireConnected(r *http.Request, deps *secretary.Deps, question 
 }
 
 // storedMail adapts the Zoho mail sync to secretary.MailSource.
-type storedMail struct{ svc *services.ZohoMailSyncer }
+type storedMail struct{ svc MailSource }
 
 func (s storedMail) Unread(ctx context.Context) (secretary.MailUnread, error) {
 	c, ok, err := s.svc.Stored(ctx)
@@ -393,7 +393,7 @@ func (s storedMail) Unread(ctx context.Context) (secretary.MailUnread, error) {
 // storedMailHeaders adapts the Zoho mail sync to secretary.MailLister. It is the
 // ONE caller of ZohoMailSyncer.StoredHeaders (a guard test pins that): no job,
 // brief, export or log path reads the stored headers.
-type storedMailHeaders struct{ svc *services.ZohoMailSyncer }
+type storedMailHeaders struct{ svc MailSource }
 
 func (s storedMailHeaders) Headers(ctx context.Context, limit int, unreadOnly bool) ([]secretary.MailHeader, time.Time, bool, error) {
 	rows, at, ok, err := s.svc.StoredHeaders(ctx, limit, unreadOnly)

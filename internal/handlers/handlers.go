@@ -32,6 +32,19 @@ import (
 	"lifeops-tracker/internal/xp"
 )
 
+// MailSource is the stored mail the Secretary and the Settings mail card use.
+// *services.ZohoMailSyncer is the real one. It is an interface only so the
+// dev-only scripted build (-tags devscripted, GYST-323) can stand a synthetic
+// source in its place for a user check with no sign-in; a normal build never
+// has any other implementation.
+type MailSource interface {
+	Connected(ctx context.Context) bool
+	MailSwitch(ctx context.Context) bool
+	SetMailSwitch(ctx context.Context, on bool) error
+	Stored(ctx context.Context) (repository.MailCount, bool, error)
+	StoredHeaders(ctx context.Context, limit int, unreadOnly bool) ([]repository.MailHeader, time.Time, bool, error)
+}
+
 type Handler struct {
 	Service *services.Service
 	// OAuth is the Google and Zoho connect flow (GYST-291). Nil in tests that
@@ -42,7 +55,7 @@ type Handler struct {
 	Calendar *services.CalendarSyncer
 	// Mail is the stored unread count of the company Zoho mailbox (GYST-308). Nil
 	// when data/sync.db is not open: the brief then says mail is not connected.
-	Mail        *services.ZohoMailSyncer
+	Mail        MailSource
 	TemplateDir string
 	// AllowPublicFeeds gates the plain .ics feed routes (session required). Off by
 	// default (production-safe); the tokenized /calendar/feed/{token} routes are

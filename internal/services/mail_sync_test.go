@@ -1060,3 +1060,20 @@ func TestMailTableHoldsNoMailText(t *testing.T) {
 		t.Errorf("%d mail tables", tables)
 	}
 }
+
+// GYST-323 security review: if the sync that On queues cannot be queued, the
+// switch still ends On and SetMailSwitch returns no error, so the handler writes
+// a success audit row and no 500 page, and the tick is the retry.
+func TestMailSwitchOnSurvivesAFailedSyncQueue(t *testing.T) {
+	m := newMailEnv(t)
+	m.connectOff(t)
+	if _, err := m.db.Exec(`DROP TABLE jobs`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.syncer.SetMailSwitch(context.Background(), true); err != nil {
+		t.Fatalf("On returned %v", err)
+	}
+	if !m.syncer.MailSwitch(context.Background()) {
+		t.Fatal("the switch is not On")
+	}
+}

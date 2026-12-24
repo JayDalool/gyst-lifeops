@@ -268,3 +268,15 @@ func (f *secFixture) mailRef(t *testing.T) string {
 	}
 	return a.AccountRef
 }
+
+// GYST-323 security review (S11): a task suggested in a turn that read mail is
+// NOT refused. It becomes a card Jay confirms, saved as tainted, so the app
+// treats its title as untrusted text.
+func TestTaskSuggestedAfterListMailIsATaintedCard(t *testing.T) {
+	f, _ := mailHeaderFixture(t, true, secTool("list_mail"),
+		secMsg("tool_use", `[`+secToolInput("tu_2", "propose_task", `{"title":"Reply about invoice"}`)+`]`), secText("Done."))
+	f.ask("Do I have new email?")
+	if n := f.count(`SELECT COUNT(*) FROM approval_requests WHERE tainted = 1`); n != 1 {
+		t.Fatalf("%d tainted task cards, want 1", n)
+	}
+}

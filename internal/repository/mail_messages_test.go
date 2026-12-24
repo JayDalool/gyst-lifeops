@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,5 +215,22 @@ func TestMailPurgeAndKeysCoverHeadersToo(t *testing.T) {
 	s.db.QueryRow(`SELECT COUNT(*) FROM mail_ai_switch`).Scan(&n)
 	if n != 1 {
 		t.Error("a purge removed the switch row")
+	}
+}
+
+// GYST-323 security review: the sender and subject caps hold at store time, in
+// runes, whatever the reader passed.
+func TestReplaceSnapshotCapsSenderAndSubjectInRunes(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	s.SetMailSwitch(ctx, true, t0)
+	long := func(n int) string { return strings.Repeat("é", n) } // two bytes per rune
+	row := MailHeader{Sender: long(MailSenderCap + 40), Subject: long(MailSubjectCap + 40), Received: t0}
+	if err := s.ReplaceSnapshot(ctx, "zoho_mail", "ref", 0, false, []MailHeader{row}, t0); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 10, false)
+	if len(rows) != 1 || len([]rune(rows[0].Sender)) != MailSenderCap || len([]rune(rows[0].Subject)) != MailSubjectCap {
+		t.Fatalf("caps not applied: %+v", rows)
 	}
 }

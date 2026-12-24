@@ -103,11 +103,18 @@ type Service struct {
 	window []time.Time
 
 	pruneMu   sync.Mutex
-	pruneMark struct {
-		set  bool
-		wall time.Time // the app clock at the last prune
-		real time.Time // the process clock at the last prune
-	}
+	pruneMark pruneMarkT
+	// pruneMarkMail is the mail prune's own mark (GYST-323 security review): with
+	// one shared mark the hourly mail look after a forward clock jump moved the
+	// mark, and the daily 365-day look then saw no jump and deleted the chat.
+	pruneMarkMail pruneMarkT
+}
+
+// pruneMarkT is the pair of clock readings one prune compares at its next look.
+type pruneMarkT struct {
+	set  bool
+	wall time.Time // the app clock at the last prune
+	real time.Time // the process clock at the last prune
 }
 
 // New builds the service over the repository and the application clock.

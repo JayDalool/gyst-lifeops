@@ -34,19 +34,20 @@ func (s *Service) Prune() (int64, error) {
 	if s == nil || s.Store == nil {
 		return 0, ErrFailClosed
 	}
-	return s.pruneBy(pruneAfter, s.Store.PruneAssistantTurns)
+	return s.pruneBy(&s.pruneMark, pruneAfter, s.Store.PruneAssistantTurns)
 }
 
 // PruneMail deletes the mail-built replies (and their questions) older than 48
-// hours, behind the same clock-jump guard as Prune.
+// hours, behind a clock-jump guard of its own: a shared mark let this hourly look hide
+// a forward jump from the daily 365-day prune.
 func (s *Service) PruneMail() (int64, error) {
 	if s == nil || s.Store == nil {
 		return 0, ErrFailClosed
 	}
-	return s.pruneBy(mailKeep, s.Store.PruneMailAssistantTurns)
+	return s.pruneBy(&s.pruneMarkMail, mailKeep, s.Store.PruneMailAssistantTurns)
 }
 
-func (s *Service) pruneBy(keep time.Duration, del func(time.Time) (int64, error)) (int64, error) {
+func (s *Service) pruneBy(mark *pruneMarkT, keep time.Duration, del func(time.Time) (int64, error)) (int64, error) {
 	if s == nil || s.Store == nil || s.Now == nil {
 		return 0, ErrFailClosed
 	}
@@ -57,8 +58,8 @@ func (s *Service) pruneBy(keep time.Duration, del func(time.Time) (int64, error)
 	// jump cannot move, so it is the reference the wall interval is compared to.
 	now, real := s.Now().Round(0), clock.System().Now()
 	s.pruneMu.Lock()
-	m := s.pruneMark
-	s.pruneMark.set, s.pruneMark.wall, s.pruneMark.real = true, now, real
+	m := *mark
+	mark.set, mark.wall, mark.real = true, now, real
 	s.pruneMu.Unlock()
 	if !m.set {
 		return 0, nil

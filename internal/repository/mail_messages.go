@@ -119,6 +119,14 @@ const (
 	MailSubjectCap = 120
 )
 
+// capRunes cuts s to n runes, never in the middle of one.
+func capRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
 // MailHeader is the four stored fields of one message and nothing else.
 type MailHeader struct {
 	Sender, Subject string
@@ -224,6 +232,8 @@ func (s *MailStore) ReplaceSnapshot(ctx context.Context, integration, ref string
 			rows = rows[:MailHeaderCap]
 		}
 		for i, r := range rows {
+			// The caps hold whatever the reader passed (GYST-323 security review).
+			r.Sender, r.Subject = capRunes(r.Sender, MailSenderCap), capRunes(r.Subject, MailSubjectCap)
 			u := 0
 			if r.Unread {
 				u = 1

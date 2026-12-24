@@ -59,3 +59,29 @@ func TestPruneMailSkipsOnClockJump(t *testing.T) {
 		t.Fatalf("pruned %d after a clock jump, err %v", n, err)
 	}
 }
+
+// GYST-323 security review: after a forward clock jump the hourly mail look must
+// not hide the jump from the daily 365-day prune. With one shared mark the mail
+// look moved it and the daily look then deleted the whole chat.
+func TestMailPruneDoesNotHideAClockJumpFromTheDailyPrune(t *testing.T) {
+	r := newRig(t, text("ok"))
+	repo := r.env.Svc.Repo
+	id, _ := repo.AddAssistantQuestion("plain", r.env.Svc.Now().AddDate(0, 0, -200))
+	_ = repo.AddAssistantReply(id, "reply", "answer", []string{"list_tasks"}, 0, r.env.Svc.Now().AddDate(0, 0, -200))
+	if _, err := r.svc.Prune(); err != nil { // daily mark
+		t.Fatal(err)
+	}
+	if _, err := r.svc.PruneMail(); err != nil { // hourly mark
+		t.Fatal(err)
+	}
+	r.env.SetNow(r.env.Svc.Now().AddDate(0, 0, 200)) // the jump: the row now looks 400 days old
+	if _, err := r.svc.PruneMail(); err != nil {     // the hourly look comes first
+		t.Fatal(err)
+	}
+	if n, err := r.svc.Prune(); err != nil || n != 0 {
+		t.Fatalf("the daily prune deleted %d after a clock jump, err %v", n, err)
+	}
+	if r.turns() != 2 {
+		t.Fatalf("turns left %d, want 2", r.turns())
+	}
+}
