@@ -36,6 +36,11 @@ func (rig *logRig) page(method, path string, cookie *http.Cookie, headers map[st
 			r.Header.Set(k, v)
 		}
 	}
+	if rig.h.AuthDisabled {
+		// GYST-230: sign-in off answers pages only on the recovery listener, on a loopback Host.
+		r.Host = "localhost"
+		r = r.WithContext(WithRecoveryListener(r.Context()))
+	}
 	return rig.do(r)
 }
 
@@ -289,10 +294,11 @@ func TestNonPageViewsKeepTheTextAnswers(t *testing.T) {
 
 // The exempt routes keep their text answers whatever the request says, with a session and with auth off.
 func TestExemptRoutesKeepTheirTextAnswers(t *testing.T) {
+	apiCodes := map[string]int{}
 	for _, authOff := range []bool{false, true} {
 		rig := newLogRig(t)
+		cookie := rig.signIn(t) // while sign-in is still on: /login is refused on the normal address once it is off (GYST-230)
 		rig.h.AuthDisabled = authOff
-		cookie := rig.signIn(t)
 		rig.h.TemplateDir = "/nonexistent-fictional-dir" // /login fails to render: serverError
 		nav := map[string]string{"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
 		cases := []struct {
@@ -328,6 +334,24 @@ func TestExemptRoutesKeepTheirTextAnswers(t *testing.T) {
 			rec := rig.page("GET", path, nil, nav)
 			if isStatePage(rec.Body.String()) {
 				t.Errorf("authOff=%v %s: a state page on an API route", authOff, path)
+			}
+			if strings.Contains(rec.Body.String(), "Sign-in is off on this address.") {
+				t.Errorf("authOff=%v %s: got the address refusal", authOff, path)
+			}
+			// The three credential routes answer the same in both modes; /api/no-such is a 401 with
+			// sign-in on (middleware) and a 404 with it off (handlers.go).
+			if path == "/api/no-such" {
+				want := http.StatusUnauthorized
+				if authOff {
+					want = http.StatusNotFound
+				}
+				if rec.Code != want {
+					t.Errorf("authOff=%v %s: status %d, want %d", authOff, path, rec.Code, want)
+				}
+			} else if !authOff {
+				apiCodes[path] = rec.Code
+			} else if apiCodes[path] != rec.Code {
+				t.Errorf("%s: status %d with sign-in off, %d with it on", path, rec.Code, apiCodes[path])
 			}
 		}
 	}

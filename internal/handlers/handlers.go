@@ -75,9 +75,13 @@ type Handler struct {
 	Jobs JobsGate
 	// Auth holds the password hash used to sign in. Never rendered or logged.
 	Auth services.AuthConfig
-	// AuthDisabled is an emergency escape hatch for a lockout. It serves every
-	// route unauthenticated and logs loudly on each request; never leave it on.
+	// AuthDisabled is an emergency escape hatch for a lockout. It serves pages
+	// unauthenticated only on the recovery listener (GYST-230) and logs loudly
+	// on each request; never leave it on.
 	AuthDisabled bool
+	// RecoveryHosts are extra Host names the recovery listener accepts besides
+	// the loopback names (the Tailscale address). Never read from a header.
+	RecoveryHosts []string
 	// LabVoice turns the VX-1 lab page /lab/voice on (GYST_LAB_VOICE=1, GYST-293).
 	// Off, the route is a 404 like any unknown path.
 	LabVoice bool
@@ -3276,8 +3280,10 @@ type goalInvalid string
 
 func (e goalInvalid) Error() string { return string(e) }
 
-// validGoalDate is the one place goal start/end dates are checked: empty, or a
-// canonical YYYY-MM-DD. GYST-138 will decide any further start/end rules.
+// validGoalDate checks one goal date on its own: empty, or a canonical
+// YYYY-MM-DD. The start/end order rule (end may equal start, never precede it)
+// lives in goalEditFromRequest and the create path, not here (GYST-138; wording
+// corrected under GYST-230 from GYST-228, Jay's Q386).
 func validGoalDate(value string) bool { return validDueDate(value) }
 
 // goalEditFromRequest reads the editable goal fields. current_value is never
