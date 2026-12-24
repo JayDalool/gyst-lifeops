@@ -86,6 +86,14 @@ func TestCameraTypedSmallValuesKeepTheirText(t *testing.T) {
 		}
 	}
 
+	// Swap: the database food's values show, never the typed 0.04 / 1.25.
+	for name, want := range map[string][2]string{"swap": {"3.9", "2.1"}, "swap_x15": {"5.9", "3.2"}} {
+		g := got[name]
+		if g.Shown["protein_g"] != want[0] || g.Shown["fat_g"] != want[1] {
+			t.Errorf("%s: shows protein %q fat %q after Swap, want %q and %q", name, g.Shown["protein_g"], g.Shown["fat_g"], want[0], want[1])
+		}
+	}
+
 	// c5: the meal line.
 	if l := got["c5_missing"].Total; !strings.Contains(l, "7 g protein (plus foods with no protein)") {
 		t.Errorf("meal line %q does not say a food has no protein", l)

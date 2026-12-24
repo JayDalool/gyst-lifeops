@@ -43,12 +43,14 @@ async function run(items, ops) {
     else if (o === 'type') typeInto(find(li, a), b);
     else if (o === 'g') typeInto(gi, a);
     else if (o === 'x') { ids['cam-portion'].value = a; ids['cam-portion'].fire('input'); }
+    else if (o === 'swap') li._swapTo({ name: 'Test oats', food_ref: 'f-test', per_100g: { kcal: 380, protein_g: 13, carbs_g: 60, fat_g: 7, fiber_g: 10 } });
     else if (o === 'reset') ids['cam-portion-reset'].fire('click');
     else if (o === 'step') gi.fire('keydown', { key: a > 0 ? 'ArrowUp' : 'ArrowDown', preventDefault() {} });
     else throw new Error('unknown op ' + o);
   }
   const l0 = rows[0];
-  const shown = {}; for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g']) shown[k] = find(l0, k).value;
+  // A database food shows its values in <dd> cells, read through _macro.
+  const shown = {}; for (const k of ['kcal', 'protein_g', 'carbs_g', 'fat_g']) { const e = find(l0, k); shown[k] = e ? e.value : String(l0._macro(k)); }
   const tags = (l0.children[0] ? l0.children[0].children : []).map(c => c.textContent);
   const total = ids['cam-total'].textContent;
   posted = null; ids['cam-form'].fire('submit'); await settle();
@@ -100,5 +102,9 @@ async function run(items, ops) {
   const ai = [{ name: 'Test rice', eg: 100, est: { kcal: 130, protein_g: 2.7, carbs_g: 28, fat_g: 0.3 } }];
   out.c6_ai = await run(ai, [['type', 'protein_g', '0.04'], ['x', 1.5], ['x', 1]]);
   out.c6_ai_x15 = await run(ai, [['type', 'protein_g', '0.04'], ['x', 1.5]]);
+  // Tech review: Swap drops the remembered typed text. The database food's own
+  // values show at x1 and back at x1 (13 g protein per 100 g at 30 g = 3.9).
+  out.swap = await run(hand, [...T, ['x', 1.5], ['swap'], ['x', 1]]);
+  out.swap_x15 = await run(hand, [...T, ['swap'], ['x', 1.5]]);
   console.log(JSON.stringify(out));
 })();
