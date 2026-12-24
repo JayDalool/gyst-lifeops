@@ -10,7 +10,7 @@ import (
 // GYST-181 c5/c2: the migration only adds a nullable column; old rows keep every
 // value and get no weight. Fictional rows.
 func TestHealthFoodServingGramsMigration(t *testing.T) {
-	const newest = "20261226100000_health_food_serving_grams.sql"
+	const newest = "20261226110000_health_food_serving_grams.sql"
 	src := filepath.Join("..", "..", "migrations")
 	entries, err := os.ReadDir(src)
 	if err != nil {
