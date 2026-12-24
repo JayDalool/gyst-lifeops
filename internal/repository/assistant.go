@@ -125,6 +125,19 @@ func (r *Repository) PruneAssistantTurns(cutoff time.Time) (int64, error) {
 	return res.RowsAffected()
 }
 
+// PruneMailAssistantTurns deletes questions whose reply looked at list_mail and
+// that were created before cutoff (GYST-323: mail-built replies are kept 48
+// hours, Jay's Q485 answer). looked_at is a comma list, so the match is on the
+// whole name between commas.
+func (r *Repository) PruneMailAssistantTurns(cutoff time.Time) (int64, error) {
+	res, err := r.db.Exec(`DELETE FROM assistant_turns WHERE role = 'user' AND created_at < ?
+		AND id IN (SELECT question_id FROM assistant_turns WHERE role = 'assistant' AND (',' || looked_at || ',') LIKE '%,list_mail,%')`, clock.FormatInstant(cutoff))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // SecretaryEnabled reads the switch. A missing row is off.
 func (r *Repository) SecretaryEnabled() (bool, error) {
 	var on int
