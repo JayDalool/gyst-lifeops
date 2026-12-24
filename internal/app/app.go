@@ -69,6 +69,11 @@ func (a *App) Close() error {
 }
 
 func New(cfg Config) (*App, error) {
+	// First of all (GYST-339): a production build with the dev switch set must
+	// stop before the database file is created, a lock is taken or a loop runs.
+	if err := refuseDevScripted(cfg); err != nil {
+		return nil, err
+	}
 	// Resolve the timezone first: an invalid explicit GYST_TIMEZONE must stop
 	// startup before the database is opened, created or migrated.
 	location, err := clock.Load(cfg.Timezone)
@@ -272,6 +277,15 @@ func New(cfg Config) (*App, error) {
 	webHandler.Ledger = spendLedger
 	webHandler.AIEnvChatModel, webHandler.AIEnvPhotoModel = cfg.HealthAI.Model, cfg.HealthAI.VisionModel
 	webHandler.Coach = healthCoachProvider(cfg.HealthAI, spendMeter)
+	// GYST-339: in a -tags devscripted build with the switch on, the Secretary
+	// gets the scripted meter and the shared one refuses every send. A no-op in
+	// a plain build.
+	if err := wireDevScripted(cfg, webHandler, spendMeter, spendLedger, gate); err != nil {
+		cancelPush()
+		unlock()
+		database.Close()
+		return nil, err
+	}
 	// The Secretary's key while the environment manages AI (GYST-256 R5): the
 	// Anthropic key only, never the OpenAI one, whichever provider Coach uses.
 	webHandler.AIEnvAnthropicKey = cfg.HealthAI.AnthropicKey

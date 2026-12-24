@@ -67,6 +67,10 @@ type EstimatedIntake struct {
 	// Macros is true when at least one counted item still has an AI protein,
 	// carbs or fat value. Read-side flag for the macros notes (GYST-332).
 	Macros bool `json:"macros"`
+	// CarbsG and FatG say which macros are still estimated, so the Coach note
+	// names only those (GYST-334). Protein is ProteinG != nil.
+	CarbsG bool `json:"carbs_g"`
+	FatG   bool `json:"fat_g"`
 }
 
 // DayIntake is the one counted intake of a local day. Source says where

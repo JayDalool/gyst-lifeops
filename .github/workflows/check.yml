@@ -109,6 +109,16 @@ jobs:
       - name: go test
         run: go test ./...
 
+      # GYST-339: the dev-only scripted Secretary exists only with a build tag,
+      # so the plain go vet and go test above never compile it. These two run
+      # go vet and go test with -tags devscripted on the packages it touches, so its
+      # tests run on every head. The tag is never used to build or deploy.
+      - name: go vet (devscripted)
+        run: go vet -tags devscripted ./internal/devscripted/ ./internal/app/ ./internal/config/ ./internal/handlers/ ./internal/guard/
+
+      - name: go test (devscripted)
+        run: go test -count=1 -tags devscripted ./internal/devscripted/ ./internal/app/ ./internal/config/ ./internal/handlers/ ./internal/guard/
+
       # Run separately from the plain test pass: the race detector changes
       # scheduling and timing, so each mode can surface failures the other
       # misses. This is the pass that matters most here, because the push
