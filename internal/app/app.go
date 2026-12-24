@@ -189,6 +189,9 @@ func New(cfg Config) (*App, error) {
 	}
 	jobs := &jobsRuntime{repo: repo, service: service, dataDir: filepath.Dir(cfg.DBPath), loc: location, fresh: freshDatabase, hevy: cfg.HevyAPIKey != "", logger: logger, gate: gate}
 	spawn := func(name string, run func(context.Context)) {
+		if onSpawn != nil {
+			onSpawn(name)
+		}
 		startLoop(pushContext, &background, logger, name, run)
 	}
 	spawn("push", service.RunPushScheduler)
@@ -251,7 +254,11 @@ func New(cfg Config) (*App, error) {
 		if err := mail.Sweep(context.Background()); err != nil {
 			logger.Warn("zoho mail sweep failed", "code", "sweep")
 		}
-		spawn("zoho_mail", mail.RunTick)
+		// GYST-323: the scripted build has no account, so the real tick would only
+		// sweep the fixture rows (a ref with no account row) away every 3 minutes.
+		if !cfg.DevScriptedOn() {
+			spawn("zoho_mail", mail.RunTick)
+		}
 	}
 	if calendar != nil {
 		jobs.calendar = calendar
@@ -280,7 +287,7 @@ func New(cfg Config) (*App, error) {
 	// GYST-339: in a -tags devscripted build with the switch on, the Secretary
 	// gets the scripted meter and the shared one refuses every send. A no-op in
 	// a plain build.
-	if err := wireDevScripted(cfg, webHandler, spendMeter, spendLedger, gate); err != nil {
+	if err := wireDevScripted(cfg, webHandler, spendMeter, spendLedger, gate, syncDB); err != nil {
 		cancelPush()
 		unlock()
 		database.Close()
@@ -399,6 +406,11 @@ func labStatic(on bool, labDir string) http.Handler {
 // panicGuard is the outer panic guard of every route (GYST-218). It is a variable only so the tests can
 // build the same chain without it and compare the bytes of normal answers.
 var panicGuard = handlers.PanicGuard
+
+// onSpawn is a test seam (GYST-323): it records each background loop New starts,
+// so a test can prove a plain build still starts the real mail sync loop and a
+// scripted one does not. Nil in production.
+var onSpawn func(name string)
 
 // HealthAIConfig is the Health Coach part of Config.
 type HealthAIConfig = config.HealthAI

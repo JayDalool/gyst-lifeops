@@ -3,6 +3,7 @@
 package app
 
 import (
+	"database/sql"
 	"errors"
 
 	"lifeops-tracker/internal/config"
@@ -26,6 +27,6 @@ func refuseDevScripted(cfg Config) error {
 
 // wireDevScripted is a no-op in a plain build, with the same refusal as a last
 // layer should the first one ever be bypassed.
-func wireDevScripted(cfg Config, _ *handlers.Handler, _ *spendmeter.Meter, _ *spendmeter.Ledger, _ spendmeter.Gate) error {
+func wireDevScripted(cfg Config, _ *handlers.Handler, _ *spendmeter.Meter, _ *spendmeter.Ledger, _ spendmeter.Gate, _ *sql.DB) error {
 	return refuseDevScripted(cfg)
 }

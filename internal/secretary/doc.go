@@ -112,11 +112,13 @@
 //     (The calendar is wired this way: StoredCalendar reads the stored copy of the
 //     primary Google calendar and a Syncer with no Sync fills the freshness slot;
 //     the reading itself is the calendar.sync job, never a turn.)
-//     The mail slot is count only (GYST-308, Q1): Deps.Mail is a MailSource whose
-//     Unread gives a number and a time, the brief shows it as mail.unread, and no
-//     mail text of any kind exists in this package. A tool that would show a
-//     sender or subject (list_mail) needs a ruling on ADR 0009 and ADR 0017
-//     section 9 first.
+//     The brief's mail slot is count only (GYST-308): Deps.Mail is a MailSource
+//     whose Unread gives a number and a time, the brief shows it as mail.unread,
+//     and no mail text reaches the brief. Mail text exists in exactly one place,
+//     list_mail (GYST-323, ADR 0017 section 9, ADR 0009): sender, subject,
+//     received time and read state as untrusted Envelopes, offered only when
+//     Deps.MailList is set, which the handler does only for a mail question while
+//     the Settings mail switch is On.
 //  3. Pass the data source in Deps (for example Deps.Calendar, a
 //     CalendarReader, whose Events returns the events and the synced-at of the
 //     copy they came from in one read, so the brief's as_of describes the rows

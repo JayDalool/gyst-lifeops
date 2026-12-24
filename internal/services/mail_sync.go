@@ -14,9 +14,10 @@ import (
 
 // The Zoho Mail sync of GYST-308 (ADR 0017 sections 3 and 5, ADR 0002): a job that
 // reads the company mailbox's Inbox through GYST-306's scoped client and stores
-// ONE number, the unread count, in data/sync.db. Q1 not yet answered by Jay; built to option A (count only), so
-// no sender, subject, snippet or address is read into memory, stored or logged.
-// It never runs inside an assistant turn, holds no credential (the connector's
+// the unread count in data/sync.db. Since GYST-323 (ADR 0017 section 9) it also
+// stores the sender, subject, received time and read state of the latest 50 Inbox
+// messages, but only while the Settings mail switch is On, and nothing else: no
+// body, snippet, recipient or message id is read, stored or logged. It never runs inside an assistant turn, holds no credential (the connector's
 // token source hands one to each request) and logs and audits fixed words and
 // counts only. The pattern is calendar_sync.go.
 
@@ -122,7 +123,9 @@ func (s *ZohoMailSyncer) Sync(ctx context.Context) error {
 		s.log().Warn("zoho mail sync failed", slog.String("code", "client"))
 		return nil
 	}
-	unread, more, err := s.read(ctx, zoho.NewMail(client), acct.AccountRef)
+	// Fail closed: a switch that cannot be read is Off, so no header is asked for.
+	headersOn, _ := s.Store.MailSwitchOn(ctx)
+	unread, more, headers, err := s.read(ctx, zoho.NewMail(client), acct.AccountRef, headersOn)
 	if err != nil {
 		s.fail(ctx, acct, err)
 		return nil
@@ -131,7 +134,9 @@ func (s *ZohoMailSyncer) Sync(ctx context.Context) error {
 	if cur := s.account(ctx); cur == nil || cur.AccountRef != acct.AccountRef {
 		return nil
 	}
-	if err := s.Store.ReplaceCount(ctx, IntegrationZohoMail, acct.AccountRef, unread, more, o.Svc.Now()); err != nil {
+	// Count and headers go in one transaction. The store reads the switch again
+	// inside it, so an Off that landed during the read leaves no header behind.
+	if err := s.Store.ReplaceSnapshot(ctx, IntegrationZohoMail, acct.AccountRef, unread, more, headers, o.Svc.Now()); err != nil {
 		s.log().Warn("zoho mail sync failed", slog.String("code", "store"))
 		return nil
 	}
@@ -147,33 +152,46 @@ func (s *ZohoMailSyncer) Sync(ctx context.Context) error {
 }
 
 // read asks Zoho for the account, the folders and up to mailMaxPages pages of
-// unread Inbox messages. The Sent folder must exist (a half-known mailbox is a
-// bad answer) but is never listed: it does not count and, with Q1 option A (count only), is
-// never read.
-func (s *ZohoMailSyncer) read(ctx context.Context, m *zoho.Mail, ref string) (unread int, more bool, err error) {
+// unread Inbox messages, and, only when withHeaders (the switch is On), one more
+// page of the latest Inbox headers. The Sent folder must exist (a half-known
+// mailbox is a bad answer) but is never listed. headers is nil when not asked for.
+func (s *ZohoMailSyncer) read(ctx context.Context, m *zoho.Mail, ref string, withHeaders bool) (unread int, more bool, headers []repository.MailHeader, err error) {
 	if s.accountRef != ref || s.accountID == "" {
 		id, err := m.Account(ctx)
 		if err != nil {
-			return 0, false, err
+			return 0, false, nil, err
 		}
 		s.accountRef, s.accountID = ref, id
 	}
 	folders, err := m.Folders(ctx, s.accountID)
 	if err != nil {
-		return 0, false, err
+		return 0, false, nil, err
 	}
-	for page := 0; page < mailMaxPages; page++ {
+	counted := false
+	for page := 0; page < mailMaxPages && !counted; page++ {
 		n, err := m.Count(ctx, s.accountID, folders.Inbox, "unread", page*zoho.PageSize+1, zoho.PageSize)
 		if err != nil {
-			return 0, false, err
+			return 0, false, nil, err
 		}
 		unread += n
-		if n < zoho.PageSize {
-			return unread, false, nil
-		}
+		counted = n < zoho.PageSize
 	}
-	// A full fifth page: there may be more, so say "1000+" and not a wrong number.
-	return MailCountCap, true, nil
+	if !counted {
+		// A full fifth page: there may be more, so say "1000+" and not a wrong number.
+		unread, more = MailCountCap, true
+	}
+	if !withHeaders {
+		return unread, more, nil, nil
+	}
+	rows, err := m.Headers(ctx, s.accountID, folders.Inbox, zoho.HeaderLimit)
+	if err != nil {
+		return 0, false, nil, err
+	}
+	headers = make([]repository.MailHeader, 0, len(rows))
+	for _, r := range rows {
+		headers = append(headers, repository.MailHeader{Sender: r.Sender, Subject: r.Subject, Received: r.Received, Unread: r.Unread})
+	}
+	return unread, more, headers, nil
 }
 
 // fail records why a read did not finish. The count and synced-at stay as they
@@ -289,10 +307,61 @@ func (s *ZohoMailSyncer) Sweep(ctx context.Context) error {
 	return first
 }
 
+// MailSwitch is the Settings mail switch. Off when it was never written or cannot
+// be read (GYST-323).
+func (s *ZohoMailSyncer) MailSwitch(ctx context.Context) bool {
+	on, err := s.Store.MailSwitchOn(ctx)
+	return err == nil && on
+}
+
+// SetMailSwitch writes the switch. Off deletes every stored header at once; it
+// does not wait for a sync in flight, because the store reads the switch inside
+// the write that stores headers.
+func (s *ZohoMailSyncer) SetMailSwitch(ctx context.Context, on bool) error {
+	if err := s.Store.SetMailSwitch(ctx, on, s.Conn.Svc.Now()); err != nil {
+		return err
+	}
+	if on {
+		// The switch is already On and is the owner's choice, so a sync that could
+		// not be queued must not fail the request or leave a failed audit row next
+		// to an On switch (GYST-323 security review). The 3-minute tick is the retry.
+		if err := EnqueueMailSyncNow(ctx, s.Conn.Svc.Repo, s.Conn.Svc.Now()); err != nil {
+			s.log().Warn("zoho mail sync not queued", slog.String("code", "enqueue"))
+		}
+	}
+	return nil
+}
+
+// ErrMailOff: the mail switch is Off, so nothing is read.
+var ErrMailOff = errors.New("mail switch is off")
+
+// StoredHeaders returns the company account's stored headers for the Secretary's
+// list_mail. It is the ONE reader of the stored headers (a guard test pins its
+// callers): it refuses unless the mail is connected and the switch is On, before
+// any store read. at is when the copy was made; ok is false before the first sync.
+func (s *ZohoMailSyncer) StoredHeaders(ctx context.Context, limit int, unreadOnly bool) (rows []repository.MailHeader, at time.Time, ok bool, err error) {
+	if !s.Connected(ctx) {
+		return nil, time.Time{}, false, ErrMailNotConnected
+	}
+	if !s.MailSwitch(ctx) {
+		return nil, time.Time{}, false, ErrMailOff
+	}
+	ref := s.account(ctx).AccountRef
+	c, ok, err := s.Store.Count(ctx, IntegrationZohoMail, ref)
+	if err != nil || !ok {
+		return nil, time.Time{}, false, err
+	}
+	rows, err = s.Store.ListHeaders(ctx, IntegrationZohoMail, ref, limit, unreadOnly)
+	return rows, c.At, err == nil, err
+}
+
 // OnAccount is the hook app wiring gives the connector (through the fan-out):
-// a Disconnect or a reconnect purges that account_ref's count (ADR 0002 M13
-// "removed together"), and a connect or reconnect queues a sync so reading starts
-// when the account connects. A purge that fails is finished by the sweep.
+// a Disconnect or a reconnect purges that account_ref's count and headers (ADR
+// 0002 M13 "removed together"), and a connect or reconnect queues a sync so
+// reading starts when the account connects. A FIRST connect also writes the mail
+// switch On when no switch row exists ("keep it on", GYST-323); a reconnect or a
+// later connect never changes an existing row, so an explicit Off stays Off. A
+// purge that fails is finished by the sweep.
 func (s *ZohoMailSyncer) OnAccount(ctx context.Context, grant, ref, event string) error {
 	if grant != IntegrationZohoMail {
 		return nil
@@ -301,10 +370,28 @@ func (s *ZohoMailSyncer) OnAccount(ctx context.Context, grant, ref, event string
 	if event != AccountConnect {
 		err = s.PurgeAccount(ctx, grant, ref)
 	}
+	if event == AccountConnect {
+		err = errors.Join(err, s.seedSwitch(ctx))
+	}
 	if event != AccountDisconnect {
 		err = errors.Join(err, EnqueueMailSyncNow(ctx, s.Conn.Svc.Repo, s.Conn.Svc.Now()))
 	}
 	return err
+}
+
+// seedSwitch turns the switch On for a first connect and leaves an existing row
+// alone, with one internal audit row only when it wrote something.
+func (s *ZohoMailSyncer) seedSwitch(ctx context.Context) error {
+	if _, has, err := s.Store.MailSwitchRow(ctx); err != nil || has {
+		return err
+	}
+	if err := s.Store.SeedMailSwitchOn(ctx, s.Conn.Svc.Now()); err != nil {
+		return err
+	}
+	return s.Conn.Svc.RecordAudit(ctx, repository.AuditEvent{
+		ActorType: AuditActorSystem, ActorRef: "mail:first_connect", Ingress: AuditIngressInternal,
+		Action: AuditActionSecretaryMailOn, TargetRef: "settings:secretary_mail", Outcome: AuditOutcomeSuccess,
+	})
 }
 
 // EnqueueMailSync makes the zoho_mail.sync job for the current 3-minute slot; a
