@@ -127,27 +127,34 @@ func (h *Handler) assistantPage(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = h.Assistant.Ask(r.Context(), assistant.Input{Question: question, Provider: provider, Catalogue: cat})
 	if err != nil {
-		status := http.StatusBadGateway
-		switch {
-		case errors.Is(err, secretary.ErrOwnWords), errors.Is(err, secretary.ErrWithheld):
-			status = http.StatusBadRequest
-		case errors.Is(err, assistant.ErrBusy), errors.Is(err, assistant.ErrInFlight), assistant.IsSpendRefusal(err):
-			status = http.StatusTooManyRequests
-		case errors.Is(err, assistant.ErrOff):
-			status = http.StatusConflict
-		case errors.Is(err, assistant.ErrNotSetUp):
-			status = http.StatusServiceUnavailable
-		}
-		// Only the fixed sentence is shown, and only its category is logged: the
-		// question, the rows and the vendor text are never logged.
-		h.log().LogAttrs(r.Context(), slog.LevelWarn, "secretary refused",
-			slog.String("event", "secretary.failed"),
-			slog.String("category", refusalCategory(err)),
-			slog.String("request_id", requestIDFrom(r.Context())))
-		h.renderAssistant(w, r, status, shown, err.Error())
+		h.assistantRefused(w, r, shown, err)
 		return
 	}
 	http.Redirect(w, r, "/assistant#latest", http.StatusSeeOther)
+}
+
+// assistantRefused answers a turn that failed: the status, one log line with the
+// category only, and the page with the sentence. It is its own method so a test
+// can drive the log call itself (GYST-313).
+func (h *Handler) assistantRefused(w http.ResponseWriter, r *http.Request, shown string, err error) {
+	status := http.StatusBadGateway
+	switch {
+	case errors.Is(err, secretary.ErrOwnWords), errors.Is(err, secretary.ErrWithheld):
+		status = http.StatusBadRequest
+	case errors.Is(err, assistant.ErrBusy), errors.Is(err, assistant.ErrInFlight), assistant.IsSpendRefusal(err):
+		status = http.StatusTooManyRequests
+	case errors.Is(err, assistant.ErrOff):
+		status = http.StatusConflict
+	case errors.Is(err, assistant.ErrNotSetUp):
+		status = http.StatusServiceUnavailable
+	}
+	// Only the fixed sentence is shown, and only its category is logged: the
+	// question, the rows and the vendor text are never logged.
+	h.log().LogAttrs(r.Context(), slog.LevelWarn, "secretary refused",
+		slog.String("event", "secretary.failed"),
+		slog.String("category", refusalCategory(err)),
+		slog.String("request_id", requestIDFrom(r.Context())))
+	h.renderAssistant(w, r, status, shown, err.Error())
 }
 
 // refusalCategory is what the "secretary refused" log carries. GYST-313: a

@@ -656,3 +656,47 @@ func TestQuestionIDNotReusedAfterClear(t *testing.T) {
 func taskTitled(title string) *modelsTask { return newTask(title) }
 
 var _ = sync.Mutex{}
+
+// GYST-313: the page keeps the tool name and the guard kind of a withheld tool
+// result, from a display-only mark stored beside the plain notice, and a reload
+// (a fresh Service on the same store) still shows it.
+func TestWithheldToolNoticeShowsNameAndKindAfterReload(t *testing.T) {
+	r := newRig(t, msg("tool_use", `[`+toolUse("tu_1", "get_health_today")+`]`), text("never sent"))
+	r.on()
+	r.hlth = leakyHealth{}
+	if _, err := r.ask("how is my day"); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Withheld by tool get_health_today: card_number."
+	view, err := r.svc.View()
+	if err != nil || len(view) != 2 || !view[1].Notice || view[1].Detail != want {
+		t.Fatalf("view %+v err %v, want detail %q", view, err, want)
+	}
+	if view[1].Text != secretary.ErrWithheld.Error() {
+		t.Fatalf("notice text %q is not the plain sentence", view[1].Text)
+	}
+	reloaded := assistant.New(r.env.Svc.Repo, func() time.Time { return r.env.Svc.Now() })
+	view, err = reloaded.View()
+	if err != nil || len(view) != 2 || view[1].Detail != want {
+		t.Fatalf("after reload %+v err %v, want detail %q", view, err, want)
+	}
+}
+
+// A stored mark that is not a plain name (edited row, comma, capitals) is never
+// shown; the notice still reads as the plain sentence.
+func TestWithheldMarkOnlyShowsPlainNames(t *testing.T) {
+	r := newRig(t, text("x"))
+	r.on()
+	repo := r.env.Svc.Repo
+	qid, err := repo.AddAssistantQuestion("q", r.env.Svc.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice", []string{"by:Tool, X", "kind:card_number"}, 0, r.env.Svc.Now()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := r.svc.View()
+	if err != nil || len(view) != 2 || view[1].Detail != "" {
+		t.Fatalf("view %+v err %v, want no detail", view, err)
+	}
+}

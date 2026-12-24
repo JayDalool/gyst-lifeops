@@ -444,7 +444,7 @@ func (s *Service) finish(ctx, parent context.Context, t *turn, cat *secretary.Ca
 		// (WithheldError) stay in the error and on the page only, never in a log
 		// or an AI-bound text.
 		text := secretary.ErrWithheld.Error()
-		return save(text, "notice", nil, 0)
+		return save(text, "notice", withheldMarks(cause, rerr), 0)
 	case errors.Is(cause, secretary.ErrToolFailed):
 		return save(secretary.ErrToolFailed.Error(), "notice", nil, 0)
 	case errors.Is(cause, errStopped) || errors.Is(t.refused(), ErrStopped):
@@ -476,6 +476,42 @@ func (s *Service) finish(ctx, parent context.Context, t *turn, cat *secretary.Ca
 		text = string([]rune(text)[:MaxReply])
 	}
 	return save(text, "answer", uniqueNames(reply.ToolsUsed), cat.Skipped())
+}
+
+// Prefixes of the two marks a withheld notice keeps in looked_at (GYST-313).
+// Notices never show a "Looked at" line, so the column is free for them. The
+// marks are the tool or request part and the guard kind, names only, never a
+// row's text; the page reads them back so a reload still says what was held.
+const (
+	markBy   = "by:"
+	markKind = "kind:"
+)
+
+// withheldMarks is what a withheld notice stores beside its plain sentence. The
+// sentence is sent to the AI as history; the marks are display-only and are
+// never read into a request or a log.
+func withheldMarks(errs ...error) []string {
+	for _, err := range errs {
+		var w *secretary.WithheldError
+		if errors.As(err, &w) && markOK(w.Source) && markOK(w.Kind) {
+			return []string{markBy + w.Source, markKind + w.Kind}
+		}
+	}
+	return nil
+}
+
+// markOK keeps a mark to lower-case words, digits, spaces and underscores: the
+// column is comma-split on read and shown on the page.
+func markOK(s string) bool {
+	if s == "" || len(s) > 60 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == ' ') {
+			return false
+		}
+	}
+	return true
 }
 
 // sentence maps a provider error to one of the Secretary's fixed sentences, or
