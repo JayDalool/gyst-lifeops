@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/static/css/ui-secretary.css?v=sec-2">
 <div class="gyst-scope hv3 hv3-coach sec">
 <header class="hv3-ph">
-  <div class="hv3-ph-copy"><p class="hv3-eyebrow">Ask about your day</p><h1>Secretary</h1><p class="hv3-eyebrow">Reads your tasks, projects, courses, prayer times, health and training. It can suggest new tasks and projects; nothing is added until you tap Confirm.</p></div>
+  <div class="hv3-ph-copy"><p class="hv3-eyebrow">Ask about your day</p><h1>Secretary</h1><p class="hv3-eyebrow">Reads your tasks, projects, courses, prayer times, health and training, and your email headers when you ask about mail and mail is on in Settings. It can suggest new tasks and projects; nothing is added until you tap Confirm.</p></div>
   {{if .Turns}}<form method="post" action="/assistant/clear"><button class="hv3-btn secondary small" type="submit">Clear chat</button></form>{{end}}
 </header>
 {{if and .Error (ne .State "ready")}}<p class="hv3-banner warn" role="alert" id="sec-error-state">{{template "gyst.icon" "circle-alert"}}<span>{{.Error}}</span></p>{{end}}
@@ -56,7 +56,7 @@
   <button class="hv3-btn" type="submit" data-assistant-send>Send</button>
 </form>
 <script defer src="/static/js/assistant.js?v=sec-1"></script>
-<p class="hv3-foot">It can suggest new tasks and projects; nothing is added until you tap Confirm. It never edits or deletes. Your question and what it reads are sent to Anthropic to answer; replies can take a few seconds. Chat is kept one year, or until you clear it. General guidance, not medical advice.</p>
+<p class="hv3-foot">It can suggest new tasks and projects; nothing is added until you tap Confirm. It never edits or deletes. Your question and what it reads are sent to Anthropic to answer (email headers only when you ask about email and mail is on in Settings; replies built from them are kept 48 hours and never sent again); replies can take a few seconds. Chat is kept one year, or until you clear it. General guidance, not medical advice.</p>
 {{end}}
 </div>
 {{end}}

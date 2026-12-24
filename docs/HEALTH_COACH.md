@@ -228,7 +228,10 @@ production Docker build never uses that tag.
 - Every reply starts with `Scripted reply (dev build):`. It answers the four starter
   prompts, `scripted: suggest a task`, `scripted: draft a mail to <address>`,
   `scripted: brief then mail to <address>` (shows the taint refusal) and
-  `scripted: withheld` (shows the content check). Anything else gets a help line.
+  `scripted: withheld` (shows the content check), and `scripted: list my mail`
+  (GYST-323: reads three made-up mail headers from an in-memory fixture that
+  exists only in this build and replaces the real mail source; it needs the
+  Settings mail switch On, and Off drops the rows). Anything else gets a help line.
 - What it cannot show: a real model's answer quality, tool choices, prompt
   adherence, real API errors, latency or cost. A live-model check stays separate.
 

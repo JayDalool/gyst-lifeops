@@ -130,7 +130,7 @@ func (a *PushAdapter) Send(ctx context.Context, p *jobpermit.Permit, e repositor
 	}
 	resp, err := webpush.SendNotificationWithContext(httptrace.WithClientTrace(ctx, trace), payload,
 		&webpush.Subscription{Endpoint: sub.Endpoint, Keys: webpush.Keys{P256dh: sub.P256DH, Auth: sub.Auth}},
-		&webpush.Options{HTTPClient: a.httpClient(), Subscriber: a.Config.Subscriber, VAPIDPublicKey: a.Config.PublicKey, VAPIDPrivateKey: a.Config.PrivateKey, TTL: 120})
+		&webpush.Options{HTTPClient: a.httpClient(), Subscriber: vapidSubscriber(a.Config.Subscriber), VAPIDPublicKey: a.Config.PublicKey, VAPIDPrivateKey: a.Config.PrivateKey, TTL: 120})
 	if err != nil {
 		// The GetConn rule: only "a connection was asked for and none ever came"
 		// is safe to call not connected. No hook at all, a connection, a cancel

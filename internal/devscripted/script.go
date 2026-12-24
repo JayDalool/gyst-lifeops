@@ -16,7 +16,7 @@ const Prefix = "Scripted reply (dev build):"
 
 const helpLine = Prefix + " I only answer the four starter prompts and these lines: " +
 	"\"scripted: suggest a task\", \"scripted: draft a mail to <address>\", " +
-	"\"scripted: brief then mail to <address>\" and \"scripted: withheld\"."
+	"\"scripted: brief then mail to <address>\", \"scripted: list my mail\" and \"scripted: withheld\"."
 
 type step struct {
 	tool  string
@@ -49,6 +49,11 @@ func plan(question string) (calls []planned, fixedText string) {
 		// would trip the repo's leak scans. 4111... is a public test number.
 		card := strings.Join([]string{"4111", "1111", "1111", "1111"}, " ")
 		return nil, Prefix + " here is a number: " + card
+	case q == "scripted: list my mail":
+		// GYST-323: the mail question of the user check. The line holds the word
+		// "mail", so the real word match offers list_mail only while the Settings
+		// mail switch is On; with it Off the tool is absent and the help line shows.
+		return []planned{{name: "list_mail", input: map[string]any{}}}, ""
 	case strings.HasPrefix(q, "scripted: draft a mail to "):
 		if to := addressRE.FindString(question); to != "" {
 			return []planned{mailCall(to)}, ""
