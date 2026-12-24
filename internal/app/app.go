@@ -251,7 +251,11 @@ func New(cfg Config) (*App, error) {
 		if err := mail.Sweep(context.Background()); err != nil {
 			logger.Warn("zoho mail sweep failed", "code", "sweep")
 		}
-		spawn("zoho_mail", mail.RunTick)
+		// GYST-323: the scripted build has no account, so the real tick would only
+		// sweep the fixture rows (a ref with no account row) away every 3 minutes.
+		if !cfg.DevScriptedOn() {
+			spawn("zoho_mail", mail.RunTick)
+		}
 	}
 	if calendar != nil {
 		jobs.calendar = calendar
@@ -280,7 +284,7 @@ func New(cfg Config) (*App, error) {
 	// GYST-339: in a -tags devscripted build with the switch on, the Secretary
 	// gets the scripted meter and the shared one refuses every send. A no-op in
 	// a plain build.
-	if err := wireDevScripted(cfg, webHandler, spendMeter, spendLedger, gate); err != nil {
+	if err := wireDevScripted(cfg, webHandler, spendMeter, spendLedger, gate, syncDB); err != nil {
 		cancelPush()
 		unlock()
 		database.Close()
