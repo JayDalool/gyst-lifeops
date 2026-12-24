@@ -241,3 +241,21 @@ func TestRecordAuditSurvivesCancelledContext(t *testing.T) {
 		t.Fatalf("rows = %d, want 1", n)
 	}
 }
+
+// GYST-278: a word that only contains a marker is stored as written.
+func TestSanitizeAuditDetailKeepsBenignWords(t *testing.T) {
+	for _, d := range []string{"secretary turn answered", "Secretary", "tokenizer=ready", "secretaries listed"} {
+		if got := sanitizeAuditDetail(d); got != d {
+			t.Errorf("%q became %q", d, got)
+		}
+	}
+}
+
+// GYST-278: real keys, alone or beside a benign word, are still redacted.
+func TestSanitizeAuditDetailStillRedactsRealKeys(t *testing.T) {
+	for _, d := range []string{"secret", "client_secret=x", "api_token", "secretary_token", "secretary secret", "tokenizer password"} {
+		if got := sanitizeAuditDetail(d); got != auditRedacted {
+			t.Errorf("%q became %q", d, got)
+		}
+	}
+}
