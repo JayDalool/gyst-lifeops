@@ -684,7 +684,7 @@
       "required": null
     },
     "get_health_today": {
-      "description": "Today's calories (eaten, target, budget left), burned so far, energy balance so far, macros, steps, exercise minutes, water logged vs target and latest weight. When the food totals include AI estimates from meal photos, calories_kcal.ai_estimated says how many items and how much; treat those totals, the budget and the macro totals as approximate and call them an AI estimate.",
+      "description": "Today's calories (eaten, target, budget left), burned so far, energy balance so far, macros, steps, exercise minutes, water logged vs target and latest weight. When the food totals include AI estimates from meal photos, calories_kcal.ai_estimated says how many items and how much, and its note names the figures they reach; treat only those as approximate and call them an AI estimate.",
       "name": "get_health_today",
       "properties": null,
       "required": null

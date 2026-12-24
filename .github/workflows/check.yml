@@ -154,3 +154,37 @@ jobs:
             echo "$tracked"
             exit 1
           fi
+
+  # GYST-171: browser-cache checks for /static. Kept apart from the Go job so a
+  # missing Docker image or a shallow clone cannot hide behind the long test run.
+  # The Caddy check runs the repo Caddyfile in the pinned caddy image here in CI
+  # only; nothing runs it on the server.
+  static-cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pin ledger may only grow, so it is compared with the base the change
+      # started from. The checkout is shallow, so fetch that one commit: the PR base
+      # tip on pull_request, the previous tip on push to master.
+      - name: Fetch ledger base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -eu
+          case "$BASE_SHA" in
+            ''|0000000000000000000000000000000000000000) echo "no base commit to compare"; exit 1 ;;
+          esac
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          echo "ASSET_PINS_BASE=$BASE_SHA" >> "$GITHUB_ENV"
+
+      - name: Asset pins only grow
+        run: sh scripts/check-asset-pins.sh "$ASSET_PINS_BASE"
+
+      - name: Service worker stores only immutable answers
+        run: node scripts/check-service-worker-cache.cjs
+
+      - name: Caddy cache headers
+        run: sh scripts/check-caddy-cache.sh

@@ -106,6 +106,12 @@ func addEstimated(q interface {
 		if e.ProteinG {
 			t.Estimated.ProteinG = addTo(t.Estimated.ProteinG, *saved.ProteinG)
 		}
+		if e.CarbsG {
+			t.Estimated.CarbsG = true
+		}
+		if e.FatG {
+			t.Estimated.FatG = true
+		}
 		if e.ProteinG || e.CarbsG || e.FatG {
 			t.Estimated.Macros = true
 		}

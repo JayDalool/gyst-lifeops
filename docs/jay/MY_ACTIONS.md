@@ -1,4 +1,6 @@
 - [ ] GYST-337 · Clear the Secretary chat once before the Zoho test · https://github.com/JayDalool/gyst-lifeops/pull/415
+- [ ] GYST-171 · after deploy: no stale CSS/JS; repeat load fetches nothing new · https://github.com/JayDalool/gyst-lifeops/pull/413
+- [ ] GYST-171 · at deploy: reload Caddy with new Caddyfile, then measure repeat load · docs/runbooks/deploy.md
 - [ ] GYST-325 · After deploy: reconnect company mailbox, set Ask every time, send one test mail to yourself · /settings#integrations
 - [ ] GYST-306 · connect Google and Zoho once after release · Settings
 - [ ] GYST-293 · VX-1: after the image rebuild, set GYST_LAB_VOICE=1, run /lab/voice on iPhone, paste results · docs/runbooks/deploy.md
