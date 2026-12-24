@@ -16,6 +16,7 @@
     {{range .Mission.GymWeek}}
       <form method="post" action="/trackers/gym/toggle">
         <input type="hidden" name="log_date" value="{{.Date}}">
+        <input type="hidden" name="render_day" value="{{$.Mission.Date}}">
         <button class="gym-day status-{{.Status}}" type="button" title="{{.Label}} {{.Date}}: {{.Status}}">
           <span>{{.Label}}</span><small data-tracker-status>{{if eq .Status "not_done"}}Not done{{else}}{{.Status}}{{end}}</small>
         </button>

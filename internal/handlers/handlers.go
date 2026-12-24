@@ -1003,6 +1003,15 @@ func (h *Handler) quickTask(w http.ResponseWriter, r *http.Request) {
 		invalidDate(w, "due_date")
 		return
 	}
+	// GYST-248 c22: the launcher may have been opened before midnight, so its
+	// date field can hold yesterday's "today". A relative choice is resolved
+	// here, from one clock reading; an explicit date arrives without it.
+	switch r.FormValue("due_relative") {
+	case "today":
+		task.DueDate = h.Service.Today().Format(clock.DateLayout)
+	case "tomorrow":
+		task.DueDate = h.Service.Today().AddDate(0, 0, 1).Format(clock.DateLayout)
+	}
 	if task.DueDate == "" {
 		task.DueDate = h.Service.TodayString()
 	}
@@ -2949,11 +2958,15 @@ func (h *Handler) trackers(w http.ResponseWriter, r *http.Request, segments []st
 	// Trailing slashes are the same page: "/today/" and "/" are both Today.
 	todayPage := ref != nil && ref.Path != "" && (strings.TrimRight(ref.Path, "/") == "" || strings.TrimRight(ref.Path, "/") == "/today")
 	if todayPage && logDate != h.Service.TodayString() && !h.ishaCarryTick(segments[1], logDate) {
-		if wantsJSON(r) {
-			http.Error(w, "The app day has changed. Refresh Today and try again.", http.StatusConflict)
-		} else {
-			http.Redirect(w, r, ref.String(), http.StatusSeeOther)
-		}
+		refuseStaleDay(w, r, "/today")
+		return
+	}
+	// GYST-248 c27: the Training gym strip saves a selected day of its displayed
+	// week, so log_date cannot tell a fresh page from a stale one. The page
+	// names the day it was rendered for; a missing marker is refused too, so an
+	// old page or a hand-built post cannot slip past the day check.
+	if segments[1] == "gym" && strings.TrimSpace(r.FormValue("render_day")) != h.Service.TodayString() {
+		refuseStaleDay(w, r, "/health/training")
 		return
 	}
 	next, err := h.Service.Repo.ToggleTrackerLogByKey(segments[1], logDate)
@@ -2981,6 +2994,25 @@ func (h *Handler) trackers(w http.ResponseWriter, r *http.Request, segments []st
 		return
 	}
 	redirectBack(w, r, "/")
+}
+
+// refuseStaleDay answers a tracker write from a page rendered for an earlier
+// day. Nothing has been written. A fetch gets 409 so the client can roll back
+// and offer a refresh; a form post gets 303 back to the page with stale=day,
+// which the destination turns into the same notice (GYST-248 c28).
+func refuseStaleDay(w http.ResponseWriter, r *http.Request, fallback string) {
+	if wantsJSON(r) {
+		http.Error(w, "The app day has changed. Refresh and try again.", http.StatusConflict)
+		return
+	}
+	dest, err := url.Parse(sameHostReferer(r, fallback))
+	if err != nil {
+		dest = &url.URL{Path: fallback}
+	}
+	query := dest.Query()
+	query.Set("stale", "day")
+	dest.RawQuery = query.Encode()
+	http.Redirect(w, r, dest.String(), http.StatusSeeOther)
 }
 
 // ishaCarryTick is the one stale Today tick GYST-209 lets through (GYST-210):

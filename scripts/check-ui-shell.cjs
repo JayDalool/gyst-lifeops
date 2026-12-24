@@ -276,6 +276,45 @@ function failureToastChecks() {
     // c4: without a tracker failure nothing is added to the body.
     const quiet=makeEnv();vm.runInNewContext(charts,quiet.sb);quiet.winListeners.load();
     assert.equal(quiet.doc.body.children.length,0,'charts.js adds no element before a failure');
+
+    // GYST-248 c28: a 409 (stale day) rolls back, clears busy, and offers a persistent Refresh that
+    // reloads the page and never posts again. Any other failure keeps the generic toast.
+    async function tapWith(reply,dayGuard){
+      const e=makeEnv();const posts=[];let reloads=0;
+      e.sb.fetch=(url,init)=>{posts.push([url,init.body]);return reply();};
+      e.sb.location.reload=()=>{reloads++;};
+      if(dayGuard)e.sb.GystDay=dayGuard;
+      vm.runInNewContext(charts,e.sb);e.winListeners.load();
+      const form=new e.Node('form');form.attrs.action='/trackers/gym/toggle';
+      const hidden={log_date:'2026-11-03',render_day:'2026-11-01'};
+      form.querySelector=sel=>{const m=/name="(\w+)"/.exec(sel);return m&&hidden[m[1]]?{value:hidden[m[1]]}:null;};
+      const dot=new e.Node('button');dot.className='gym-day status-not_done';dot.offsetWidth=0;
+      dot.closest=sel=>sel.includes('/toggle')?form:dot;
+      e.docListeners.click({target:{closest:()=>dot},preventDefault(){},stopPropagation(){}});
+      await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));
+      return {e,dot,posts,reloads:()=>reloads};
+    }
+    const stale=await tapWith(()=>Promise.resolve({ok:false,status:409,json:async()=>({})}));
+    assert.equal(stale.posts.length,1);
+    assert(/render_day=2026-11-01/.test(stale.posts[0][1]),'the rendered day is posted with the gym day');
+    assert(stale.dot.classList.contains('status-not_done'),'409 must roll the tap back');
+    assert.equal(stale.dot.dataset.busy,'','409 must clear busy');
+    const notice=stale.e.doc.body.find(n=>n.classList.contains('day-notice'));
+    assert.equal(notice.length,1,'one persistent refresh notice');
+    assert.equal(failures(stale.e).length,0,'the generic failure toast is not used for a stale day');
+    const refresh=notice[0].find(n=>n.tag==='button')[0];
+    assert.equal(refresh.textContent,'Refresh');
+    refresh.listeners.click();
+    assert.equal(stale.reloads(),1,'Refresh reloads the current page');
+    assert.equal(stale.posts.length,1,'Refresh does not replay the POST');
+    const other=await tapWith(()=>Promise.resolve({ok:false,status:500,json:async()=>({})}));
+    assert.equal(other.e.doc.body.find(n=>n.classList.contains('day-notice')).length,0,'a 500 is not a stale day');
+    assert.equal(failures(other.e).length,1,'a 500 keeps the generic toast');
+    const net=await tapWith(()=>Promise.reject(new Error('offline')));
+    assert.equal(failures(net.e).length,1,'a network failure keeps the generic toast');
+    // The day guard in app.js stops a tap on a page that already rolled over, before any request.
+    const guarded=await tapWith(()=>Promise.resolve({ok:true,status:200,json:async()=>({status:'done'})}),{stale:()=>true});
+    assert.equal(guarded.posts.length,0,'a rolled-over page posts nothing');
   })();
 }
 // Completion toast (#25): parse and build run in a fake DOM that records any innerHTML write.
@@ -676,13 +715,13 @@ async function launcherRaceChecks() {
       click() { clicked.push(this.href); let n = this; while (n) { (n.listeners.click || []).forEach(f => f({target: this, preventDefault() {}})); n = n.parent; } }};
     return e;
   }
-  const confirmBox = el('div'), input = el('input'), results = el('div'), form = el('form'), title = el('input'), date = el('input'), priority = el('select'), ret = el('input'), status = el('p'), closeBtn = el('button');
+  const confirmBox = el('div'), input = el('input'), results = el('div'), form = el('form'), title = el('input'), date = el('input'), relative = el('input'), priority = el('select'), ret = el('input'), status = el('p'), closeBtn = el('button');
   const goBtn = el('button'), doBtn = el('button'), capBtn = el('button'); goBtn.dataset.launcherMode = 'go'; doBtn.dataset.launcherMode = 'do'; capBtn.dataset.launcherMode = 'capture';
   const goPanel = el('div'), capPanel = el('div'); goPanel.dataset.launcherPanel = 'go'; capPanel.dataset.launcherPanel = 'capture';
   const palette = el('dialog'); palette.open = false; palette.dataset.today = '2026-10-12'; palette.dataset.tomorrow = '2026-10-13';
   palette.showModal = function () { this.open = true; };
   palette.close = function () { this.open = false; this.dispatch('close'); };
-  const byName = {'data-command-search': input, 'data-command-results': results, 'data-quick-task': form, 'data-quick-title': title, 'data-quick-date': date, 'data-quick-priority': priority, 'data-command-return': ret, 'data-launcher-status': status, 'data-command-close': closeBtn, 'data-do-confirm': confirmBox};
+  const byName = {'data-command-search': input, 'data-command-results': results, 'data-quick-task': form, 'data-quick-title': title, 'data-quick-date': date, 'data-quick-relative': relative, 'data-quick-priority': priority, 'data-command-return': ret, 'data-launcher-status': status, 'data-command-close': closeBtn, 'data-do-confirm': confirmBox};
   palette.querySelector = s => byName[strip(s)] || null;
   palette.querySelectorAll = s => strip(s) === 'data-launcher-mode' ? [goBtn, doBtn, capBtn] : strip(s) === 'data-launcher-panel' ? [goPanel, capPanel] : [];
   const opener = el('button');
@@ -739,6 +778,18 @@ async function launcherRaceChecks() {
   await reopen();
   type('qq'); key('Enter'); type('+qq'); answer('qq'); await flush();
   is('plus to Capture while deferred', '(nothing)'); assert.equal(submitted, 0);
+  // GYST-248 c22: Today and Tomorrow travel as a relative intent the server resolves at save time;
+  // picking a date by hand clears it so the chosen date is saved as typed.
+  await reopen();
+  assert.equal(relative.value, 'today', 'a fresh launcher saves Today as a relative choice');
+  type('+Call Sam tomorrow'); await flush();
+  assert.equal(date.value, '2026-10-13'); assert.equal(relative.value, 'tomorrow');
+  type('Call Sam today'); assert.equal(relative.value, 'today');
+  date.value = '2026-10-20'; date.dispatch('change');
+  assert.equal(relative.value, '', 'an explicit date ends the relative intent');
+  type('Call Sam'); assert.equal(relative.value, '', 'typing without a chip does not bring it back');
+  await reopen();
+  assert.equal(relative.value, 'today', 'reopening resets it');
   await reopen();
   type('nomatch'); key('Enter'); reply('nomatch', []); await flush();
   is('empty answer', '(nothing)'); assert.equal(submitted, 0);
@@ -822,7 +873,7 @@ function dayReloadChecks() {
     const sandbox = {
       document: {readyState: 'complete', visibilityState: 'visible', querySelector: sel => (sel === '[data-day-page]' ? page : null), querySelectorAll: () => [], addEventListener: (n, f) => { docEvents[n] = f; }},
       Date: FakeDate, Intl: staleIntl, URL, location: {href: 'https://gyst.test/health', reload: () => { reloads++; }},
-      history: {state: null, replaceState() {}}, navigator: {onLine: true}, setTimeout, clearTimeout,
+      history: {state: null, replaceState() {}}, navigator: {onLine: true}, setTimeout: () => 0, clearTimeout() {}, // the deadline timer is covered in dayRolloverChecks; a real one would outlive this run
       addEventListener: (n, f) => { winEvents[n] = f; },
     };
     sandbox.window = sandbox;
@@ -852,6 +903,115 @@ function dayReloadChecks() {
     assert.equal(p.resume(), 0, 'fallback reloaded while the browser still reads Nov 1');
     assert.equal(p.resume('2026-11-02T07:00:00Z'), 1, 'fallback did not reload on the browser\'s next day');
   }
+}
+
+// GYST-248 c21, c23 to c25, c28: rollover of the current-day views. app.js runs in a fake DOM with a
+// manual clock and manual timers; dates are synthetic.
+function dayRolloverChecks() {
+  const code = fs.readFileSync('web/static/js/app.js', 'utf8');
+  const RealDate = Date;
+  function make(attrs, now, opts = {}) {
+    const clock = {now: RealDate.parse(now)}, docEvents = {}, winEvents = {}, timers = [], body = {children: [], appendChild(c) { this.children.push(c); return c; }};
+    let reloads = 0, visible = true, dialogOpen = !!opts.dialogOpen, fields = opts.fields || [], replaced = null;
+    class FakeDate extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(clock.now); }
+      static now() { return clock.now; }
+    }
+    const el = tag => ({tag, children: [], attrs: {}, listeners: {}, className: '', textContent: '', setAttribute(k, v) { this.attrs[k] = v; },
+      appendChild(c) { this.children.push(c); return c; }, addEventListener(n, f) { this.listeners[n] = f; }});
+    const page = attrs ? {getAttribute: k => (k in attrs ? attrs[k] : null)} : null;
+    const sandbox = {
+      document: {readyState: 'complete', get visibilityState() { return visible ? 'visible' : 'hidden'; }, body, createElement: el,
+        querySelector: sel => (sel === '[data-day-page]' ? page : sel === 'dialog[open]' ? (dialogOpen ? {} : null) : null),
+        querySelectorAll: sel => (sel === 'input, textarea' ? fields : []), addEventListener: (n, f) => { (docEvents[n] ||= []).push(f); }},
+      Date: FakeDate, Intl, URL,
+      location: {href: opts.href || 'https://gyst.test/today', reload: () => { reloads++; }},
+      history: {state: null, replaceState(a, b, u) { replaced = u; }}, navigator: {onLine: true},
+      setTimeout: (f, ms) => { timers.push({f, ms, live: true}); return timers.length; }, clearTimeout: id => { if (timers[id - 1]) timers[id - 1].live = false; },
+      addEventListener: (n, f) => { winEvents[n] = f; },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(code, sandbox);
+    const form = (inputs, inMain = true) => ({dataset: {}, querySelector: () => inputs, closest: () => (inMain ? {} : null)});
+    return {
+      docEvents, winEvents, timers, body, sandbox,
+      reloads: () => reloads, replaced: () => replaced, live: () => timers.filter(t => t.live),
+      at(t) { clock.now = RealDate.parse(t); },
+      show(v) { visible = v; (docEvents.visibilitychange || []).forEach(f => f()); },
+      dialog(v) { dialogOpen = v; }, type(v) { fields = v; },
+      submit(inputs, inMain) { let prevented = false, stopped = false; for (const f of docEvents.submit || []) { if (stopped) break; f({target: form(inputs, inMain), preventDefault() { prevented = true; }, stopImmediatePropagation() { stopped = true; }}); } return prevented; },
+    };
+  }
+  const tz = 'America/Winnipeg';
+  const attrs = {'data-day-page': '2026-11-02', 'data-day-tz': tz, 'data-day-ends': '2026-11-03T06:00:00Z'};
+
+  // c21: left in the foreground, the page rolls over at the server's instant (here a 25-hour day
+  // after a fall-back), not one hour earlier by the device's own rules (c23).
+  let p = make(attrs, '2026-11-03T04:00:00Z');
+  assert.equal(p.reloads(), 0);
+  const armed = p.live();
+  assert.equal(armed.length, 1, 'one deadline timer while visible');
+  assert.equal(armed[0].ms, RealDate.parse('2026-11-03T06:00:00Z') - RealDate.parse('2026-11-03T04:00:00Z') + 250);
+  p.at('2026-11-03T05:59:59Z'); p.show(true);
+  assert.equal(p.reloads(), 0, 'no rollover before the server instant, whatever the device zone says');
+  p.at('2026-11-03T06:00:00Z'); armed[0].f();
+  assert.equal(p.reloads(), 1, 'the deadline timer reloads at the server instant');
+  // Hidden pages hold no timer; showing re-checks.
+  p = make(attrs, '2026-11-03T04:00:00Z'); p.show(false);
+  assert.equal(p.live().length, 0, 'a hidden page holds no timer');
+  p.at('2026-11-03T07:00:00Z'); p.show(true);
+  assert.equal(p.reloads(), 1, 'showing a page after the deadline reloads');
+  // Shown (restored) after the day has already ended: it reloads at initialization.
+  p = make(attrs, '2026-11-03T06:30:00Z');
+  assert.equal(p.reloads(), 1, 'a page that is already stale reloads when it initializes');
+  // Fallback without data-day-ends never reloads at initialization (no reload loop on stale zone rules).
+  p = make({'data-day-page': '2026-11-01', 'data-day-tz': tz}, '2026-11-03T06:30:00Z');
+  assert.equal(p.reloads(), 0);
+
+  // c21: a covered submit after the deadline is stopped before it saves; fresh and uncovered ones pass.
+  p = make(attrs, '2026-11-03T05:59:00Z');
+  assert.equal(p.submit({name: 'occurrence_date'}), false, 'a fresh covered submit goes through');
+  p.at('2026-11-03T06:00:01Z');
+  assert.equal(p.submit(null), false, 'a form with no day field is not a current-day action');
+  assert.equal(p.reloads(), 0);
+  assert.equal(p.submit({name: 'occurrence_date'}, false), false, 'a form outside the page is left alone');
+  assert.equal(p.submit({name: 'occurrence_date'}), true, 'a stale covered submit is stopped');
+  assert.equal(p.reloads(), 1, 'and the page reloads to the new day');
+
+  // c24: a page with no opt-in marker (an explicitly dated view) has no timers, listeners or reloads.
+  p = make(null, '2026-11-03T06:30:00Z');
+  assert.equal(p.reloads(), 0); assert.equal(p.timers.length, 0);
+  p.show(true); p.at('2026-11-04T06:30:00Z'); p.show(true);
+  assert.equal(p.submit({name: 'occurrence_date'}), false); assert.equal(p.reloads(), 0, 'an unmarked view is never reloaded or gated');
+
+  // c25: an open sheet keeps the page; the notice offers Refresh; the stale submit is refused.
+  p = make(attrs, '2026-11-03T05:59:00Z', {dialogOpen: true});
+  p.at('2026-11-03T06:01:00Z'); p.show(true);
+  assert.equal(p.reloads(), 0, 'an open sheet blocks the reload');
+  assert.equal(p.body.children.length, 1, 'one notice');
+  p.show(true);
+  assert.equal(p.body.children.length, 1, 'the notice is not duplicated');
+  assert.equal(p.submit({name: 'occurrence_date'}), true, 'a stale current-day submit is refused with a sheet open');
+  assert.equal(p.reloads(), 0);
+  const refresh = p.body.children[0].children.find(c => c.tag === 'button');
+  assert.equal(refresh.textContent, 'Refresh');
+  p.dialog(false); p.show(true);
+  assert.equal(p.reloads(), 1, 'once the sheet is closed the page refreshes normally');
+  // Typed text in a field is a draft too; a field left as rendered is not.
+  p = make(attrs, '2026-11-03T05:59:00Z', {fields: [{type: 'text', value: 'Call Sam', defaultValue: ''}]});
+  p.at('2026-11-03T06:01:00Z'); p.show(true);
+  assert.equal(p.reloads(), 0, 'typed text blocks the reload'); assert.equal(p.body.children.length, 1);
+  p.type([{type: 'text', value: 'Pay rent', defaultValue: 'Pay rent'}, {type: 'hidden', value: 'x', defaultValue: ''}]); p.show(true);
+  assert.equal(p.reloads(), 1, 'unchanged and hidden fields are not drafts');
+  p.sandbox.window.GystDay && assert.equal(typeof p.sandbox.window.GystDay.stale, 'function');
+
+  // c28: the form-post refusal comes back as ?stale=day; the page says so once and drops the marker.
+  p = make(null, '2026-11-03T05:59:00Z', {href: 'https://gyst.test/health/training?stale=day'});
+  assert.equal(p.body.children.length, 1, 'the stale-day notice shows on the destination');
+  assert(/nothing was saved/.test(p.body.children[0].textContent));
+  assert.equal(p.replaced(), '/health/training', 'the marker leaves the address');
+  p = make(null, '2026-11-03T05:59:00Z', {href: 'https://gyst.test/health/training'});
+  assert.equal(p.body.children.length, 0, 'no notice without the marker');
 }
 
 // GYST-185: Off / On for every GYST alert on this device. Tabs are separate contexts that share one
@@ -1326,4 +1486,4 @@ function chartLabelChecks() {
   const kept = Array.from(pick(xs, xs.map(() => 30), 340, 30), p => p.index);
   assert.ok(kept.includes(29) && !kept.includes(28), 'a label touching the last one is dropped');
 }
-(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();chartLabelChecks();await deviceAlertChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter, day reload, chart axis labels and device alerts passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();dayRolloverChecks();chartLabelChecks();await deviceAlertChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter, day reload, chart axis labels and device alerts passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
