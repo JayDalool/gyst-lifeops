@@ -54,7 +54,8 @@ async function run(items, ops) {
   const tags = (l0.children[0] ? l0.children[0].children : []).map(c => c.textContent);
   const total = ids['cam-total'].textContent;
   posted = null; ids['cam-form'].fire('submit'); await settle();
-  return { item: posted && posted.items[0], portion: posted && posted.portion, shown, tags, total };
+  const typedState = l0._typedState();
+  return { typedState, item: posted && posted.items[0], portion: posted && posted.portion, shown, tags, total };
 }
 
 (async () => {
@@ -106,5 +107,10 @@ async function run(items, ops) {
   // values show at x1 and back at x1 (13 g protein per 100 g at 30 g = 3.9).
   out.swap = await run(hand, [...T, ['x', 1.5], ['swap'], ['x', 1]]);
   out.swap_x15 = await run(hand, [...T, ['swap'], ['x', 1.5]]);
+  // State, not screen: after Swap the typed ratio and anchor are empty. A swapped
+  // row never reads them (match guards), so only this shows the reset ran.
+  out.swap_state_before = await run(hand, [...T]);
+  assert.deepStrictEqual(out.swap_state_before.typedState, { ratio: ['protein_g', 'fat_g'], anchors: ['protein_g', 'fat_g'] });
+  assert.deepStrictEqual(out.swap.typedState, { ratio: [], anchors: [] });
   console.log(JSON.stringify(out));
 })();

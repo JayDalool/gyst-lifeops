@@ -335,6 +335,9 @@
       var t = nut[k].value.trim();
       return t === '' ? null : parseNum(t);
     }
+    // GYST-193: read-only view of the remembered typed state, so a test can prove
+    // Swap clears it (a swapped row never reads it, so nothing visible shows it).
+    li._typedState = function () { return {ratio: Object.keys(ratio), anchors: Object.keys(anchors)}; };
     li._macro = macroVal;
     // aiField: this field still shows the AI's number for the grams now (the
     // server's rule for "still an estimate", so a partial edit keeps the other
