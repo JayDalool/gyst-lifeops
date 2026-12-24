@@ -439,7 +439,13 @@ func (s *Service) finish(ctx, parent context.Context, t *turn, cat *secretary.Ca
 	cause := context.Cause(ctx)
 	switch {
 	case errors.Is(cause, secretary.ErrWithheld), errors.Is(rerr, secretary.ErrWithheld):
-		return save(secretary.ErrWithheld.Error(), "notice", nil, 0)
+		// GYST-313: say which tool or row kind hit, so the owner can fix the row.
+		text := secretary.ErrWithheld.Error()
+		var we *secretary.WithheldError
+		if errors.As(cause, &we) || errors.As(rerr, &we) {
+			text = we.Error()
+		}
+		return save(text, "notice", nil, 0)
 	case errors.Is(cause, secretary.ErrToolFailed):
 		return save(secretary.ErrToolFailed.Error(), "notice", nil, 0)
 	case errors.Is(cause, errStopped) || errors.Is(t.refused(), ErrStopped):

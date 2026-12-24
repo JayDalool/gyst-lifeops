@@ -26,6 +26,37 @@ import (
 // generated.
 var ErrWithheld = errors.New("That item contains a key or licence number, so I didn't read it. Open it in GYST.")
 
+// WithheldError is ErrWithheld plus where it hit: the tool or the request part
+// (rules, day brief) and the guard's kind. GYST-313: the plain sentence gave the
+// owner no way to know which row to fix. It names a kind and a source, never a
+// row's text, so it is as safe to show and log as the sentence itself.
+type WithheldError struct{ Source, Kind string }
+
+func (e *WithheldError) Error() string {
+	return ErrWithheld.Error() + " (Withheld by " + e.Source + ": " + e.Kind + ".)"
+}
+
+func (e *WithheldError) Is(target error) bool { return target == ErrWithheld }
+
+// withheldBy names the kind of the first row of doc that hits. A doc that hits
+// without a row (too big, not UTF-8, bad JSON) is unreadable.
+func withheldBy(source string, doc []byte) *WithheldError {
+	kind := ""
+	walkRows(doc, func(row string) bool {
+		if !hitText(row) {
+			return false
+		}
+		if ks := guardKinds(row, true); len(ks) > 0 {
+			kind = ks[0]
+		}
+		return true
+	})
+	if kind == "" {
+		kind = kindUnreadable
+	}
+	return &WithheldError{Source: source, Kind: kind}
+}
+
 // ErrOwnWords is the answer to a question that holds a key, code or card number
 // typed by Jay himself. Fixed server text, never generated.
 var ErrOwnWords = errors.New("That looked like a key, code or card number, so it wasn't sent or saved. Ask again without it.")
@@ -505,7 +536,7 @@ func (c *Catalogue) gate(t healthcoach.Tool) healthcoach.Tool {
 		}
 		if resultWithheld(res) {
 			c.noteSkips(1)
-			return stop(ErrWithheld)
+			return stop(withheldBy("tool "+t.Name, []byte(res)))
 		}
 		// S11: a tool that reads other people's text, or any result that carries an
 		// untrusted Envelope, taints the rest of the turn.
@@ -541,10 +572,10 @@ func CheckText(question string) error {
 // rules and brief it passed here.
 func CheckRequest(rules string, brief []byte, history []healthcoach.Message) (kept []healthcoach.Message, err error) {
 	if Guard(rules) {
-		return nil, ErrWithheld
+		return nil, withheldBy("rules", []byte(rules))
 	}
 	if len(brief) > 0 && walkRows(brief, hitText) {
-		return nil, ErrWithheld
+		return nil, withheldBy("day brief", brief)
 	}
 	kept = make([]healthcoach.Message, 0, len(history))
 	for i, m := range history {

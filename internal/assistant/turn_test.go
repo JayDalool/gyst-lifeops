@@ -229,7 +229,8 @@ func TestToolHitStopsTurn(t *testing.T) {
 	r.on()
 	r.hlth = leakyHealth{}
 	res, err := r.ask("how is my day")
-	if err != nil || !res.Notice || res.Text != secretary.ErrWithheld.Error() {
+	// GYST-313: the notice also names the tool that hit.
+	if err != nil || !res.Notice || !strings.HasPrefix(res.Text, secretary.ErrWithheld.Error()) || !strings.Contains(res.Text, "tool get_health_today") {
 		t.Fatalf("res %+v err %v", res, err)
 	}
 	if r.net.count() != 1 || r.ledger() != 1 || r.turns() != 2 {
@@ -247,7 +248,8 @@ func TestToolHitOnFinalReply(t *testing.T) {
 	r.on()
 	r.hlth = leakyHealth{}
 	res, err := r.ask("how is my day")
-	if err != nil || !res.Notice || res.Text != secretary.ErrWithheld.Error() {
+	// GYST-313: the notice also names the tool that hit.
+	if err != nil || !res.Notice || !strings.HasPrefix(res.Text, secretary.ErrWithheld.Error()) || !strings.Contains(res.Text, "tool get_health_today") {
 		t.Fatalf("res %+v err %v", res, err)
 	}
 	if n := r.count(`SELECT COUNT(*) FROM assistant_turns WHERE text LIKE '%Everything looks fine%'`); n != 0 {
