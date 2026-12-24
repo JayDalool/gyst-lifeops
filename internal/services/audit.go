@@ -298,8 +298,12 @@ func lifecycleActionList() []string {
 var ErrAuditPruneSkipped = errors.New("audit prune skipped")
 
 // PruneAuditEvents deletes expired audit rows and returns how many security
-// and lifecycle rows went. Each statement is bounded by `at` and, for the
-// lifecycle pass, by an action list; an empty list skips that DELETE.
+// and lifecycle rows went. A row goes when the running-time counter proves it is
+// old enough, or when the counter is within a week of it and `at` agrees
+// (GYST-202 R0: a wrong host clock alone can no longer empty the table). With no
+// usable counter nothing is deleted and the error is logged once by the caller.
+// Each statement is bounded by `at` and, for the lifecycle pass, by an action
+// list; an empty list skips that DELETE.
 func (s *Service) PruneAuditEvents(ctx context.Context) (security, lifecycle int64, err error) {
 	now := s.Now()
 	lifecycleList := lifecycleActionList()
@@ -324,14 +328,14 @@ func (s *Service) PruneAuditEvents(ctx context.Context) (security, lifecycle int
 	if guardCutoff > latest {
 		return 0, 0, fmt.Errorf("%w: cutoff %s is later than the newest row; clock may be wrong", ErrAuditPruneSkipped, guardCutoff)
 	}
-	security, err = s.Repo.DeleteAuditEventsBefore(ctx, securityCutoff, lifecycleList, false)
+	security, err = s.Repo.PruneAuditBatches(ctx, securityCutoff, lifecycleList, false, securityRetention, s.pruneSeen)
 	if err != nil {
 		return 0, 0, err
 	}
 	if len(lifecycleList) == 0 {
 		return security, 0, nil
 	}
-	lifecycle, err = s.Repo.DeleteAuditEventsBefore(ctx, lifecycleCutoff, lifecycleList, true)
+	lifecycle, err = s.Repo.PruneAuditBatches(ctx, lifecycleCutoff, lifecycleList, true, lifecycleRetention, s.pruneSeen)
 	return security, lifecycle, err
 }
 

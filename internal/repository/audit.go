@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // DeleteAuditEventsBefore removes rows with at strictly before cutoff (a row
@@ -37,6 +39,60 @@ func (r *Repository) DeleteAuditEventsBefore(ctx context.Context, cutoff string,
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// auditPruneBatch bounds one transaction, so a large backlog never holds the
+// write lock for long (GYST-202 R0).
+const auditPruneBatch = 2000
+
+// PruneAuditBatches deletes audit rows that are old by the running-time
+// counter, or old by the counter's near mark and by `at` as well, in batches of
+// 2,000 ids, one transaction each. actions and include narrow it as in
+// DeleteAuditEventsBefore. seen nil means the real counter: with none usable
+// the first batch fails and nothing is deleted. period is the retention.
+func (r *Repository) PruneAuditBatches(ctx context.Context, cutoff string, actions []string, include bool, period time.Duration, seen RunBounds) (int64, error) {
+	if cutoff == "" {
+		return 0, errors.New("audit delete: empty cutoff")
+	}
+	if include && len(actions) == 0 {
+		return 0, nil
+	}
+	if seen == nil {
+		seen = runBounds
+	}
+	var total int64
+	for {
+		var n int64
+		err := r.immediateTx(ctx, func(c *sql.Conn) error {
+			sure, near, err := seen(ctx, c, "audit", period)
+			if err != nil {
+				return err
+			}
+			q := `DELETE FROM audit_events WHERE id IN (SELECT id FROM audit_events WHERE (id <= ? OR (id <= ? AND at < ?))`
+			args := []any{sure, near, cutoff}
+			if len(actions) > 0 {
+				if include {
+					q += " AND action IN ("
+				} else {
+					q += " AND action NOT IN ("
+				}
+				q += strings.TrimSuffix(strings.Repeat("?,", len(actions)), ",") + ")"
+				for _, a := range actions {
+					args = append(args, a)
+				}
+			}
+			res, err := c.ExecContext(ctx, q+` ORDER BY id LIMIT `+strconv.Itoa(auditPruneBatch)+`)`, args...)
+			if err != nil {
+				return err
+			}
+			n, err = res.RowsAffected()
+			return err
+		})
+		total += n
+		if err != nil || n < auditPruneBatch {
+			return total, err
+		}
+	}
 }
 
 // AuditEvent is one row of audit_events (GYST-VN-005). The service layer

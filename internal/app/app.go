@@ -201,6 +201,11 @@ func New(cfg Config) (*App, error) {
 	// Synchronous, before the loop: it cannot race Close.
 	service.SweepSessionsAtStart()
 	spawn("sessions", service.RunSessionSweeper)
+	// GYST-202 R0: the counter ticks before the first prune reads it, and once
+	// more as the app stops (the loop's last act, before Close closes the database).
+	service.RunClock = repo.NewRunClock(nil)
+	service.RunClockAtStart(pushContext)
+	spawn("run-clock", service.RunRunClockLoop)
 	service.PruneAuditAtStart(pushContext)
 	spawn("audit", service.RunAuditPruneLoop)
 	if cfg.HevyAPIKey != "" {
