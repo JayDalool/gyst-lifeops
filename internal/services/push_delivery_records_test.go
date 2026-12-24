@@ -148,8 +148,9 @@ func subscriptionIDByEndpoint(t *testing.T, database *sql.DB, endpoint string) i
 
 // GYST-185 c5, delivery records: with one device Off, every other device that
 // accepted the alert has exactly one push_deliveries row for the scheduled
-// prayer; the Off device has none; a device that refused the alert has none
-// (its claim is released so a later tick can retry).
+// prayer; the Off device has none; a device that answered 500 keeps its claim
+// and has one more row for its single repeat (GYST-216 c2: it used to release
+// the claim and be tried again on every tick).
 func TestPrayerAlertDeliveryRecordsForOtherDevicesWhenOneDeviceIsOff(t *testing.T) {
 	s, database := testServiceDB(t)
 	priv, pub, err := webpush.GenerateVAPIDKeys()
@@ -176,6 +177,7 @@ func TestPrayerAlertDeliveryRecordsForOtherDevicesWhenOneDeviceIsOff(t *testing.
 	}
 	fajr := schedule.Times[0]
 	cfg := PushConfig{PublicKey: pub, PrivateKey: priv, Subscriber: "mailto:a@example.test"}
+	s.pushRepeatAfter = time.Millisecond
 	s.sendDuePrayerPushes(context.Background(), cfg, fajr.At)
 
 	rows := func(id int64) (n int, date, prayer string) {
@@ -201,18 +203,18 @@ func TestPrayerAlertDeliveryRecordsForOtherDevicesWhenOneDeviceIsOff(t *testing.
 	if n, _, _ := rows(offID); n != 0 {
 		t.Fatalf("the Off device has %d delivery rows, want 0", n)
 	}
-	if refuses.hits() != 1 {
-		t.Fatalf("refusing device was tried %d times, want 1", refuses.hits())
+	if refuses.hits() != 2 {
+		t.Fatalf("500 device was tried %d times, want 2 (first send and one repeat)", refuses.hits())
 	}
-	if n, _, _ := rows(refusesID); n != 0 {
-		t.Fatalf("a device that refused the alert has %d delivery rows, want 0", n)
+	if n, _, _ := rows(refusesID); n != 2 {
+		t.Fatalf("a device that answered 500 has %d delivery rows, want 2 (claim kept plus the repeat's)", n)
 	}
 	var total int
 	if err := database.QueryRow(`SELECT COUNT(*) FROM push_deliveries`).Scan(&total); err != nil {
 		t.Fatal(err)
 	}
-	if total != 2 {
-		t.Fatalf("total delivery rows = %d, want 2 (one per other device)", total)
+	if total != 4 {
+		t.Fatalf("total delivery rows = %d, want 4 (one per other device, two for the 500 device)", total)
 	}
 }
 

@@ -356,15 +356,17 @@ func TestVapidSubjectHasOneMailto(t *testing.T) {
 	}
 }
 
-// GYST-311 guard: transient statuses still retry on the next tick; a gone
-// device is still deleted.
+// GYST-311 guard, narrowed by GYST-216: transient statuses are still sent again,
+// but once (inside the first tick, not on each later one); a gone device is
+// still deleted.
 func TestPushRetryAndDeleteRulesStay(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
 		s, _, cfg, posts, _, _ := statusFixture(t, status)
+		s.pushRepeatAfter = time.Millisecond
 		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20"))
 		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:21"))
 		if posts.Load() != 2 {
-			t.Fatalf("status %d: %d sends over two ticks, want 2 (retry)", status, posts.Load())
+			t.Fatalf("status %d: %d sends over two ticks, want 2 (one repeat)", status, posts.Load())
 		}
 	}
 	for _, status := range []int{http.StatusNotFound, http.StatusGone} {
