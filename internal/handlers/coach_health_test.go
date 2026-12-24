@@ -271,3 +271,90 @@ func TestSecretaryHevyToolsCleanRealAdapter(t *testing.T) {
 		}
 	}
 }
+
+// GYST-170 c2: doc.go says result keys are fixed snake_case words written in
+// code, never data; cleanNames cleans values only and relies on it. This walks
+// every object key of the four Hevy tools over the real adapter. Fictional data.
+func TestSecretaryHevyResultKeysAreFixed(t *testing.T) {
+	allowed := map[string]bool{}
+	for _, k := range []string{
+		"this_week_workouts", "weekly_target", "volume_kg", "training_minutes", "workouts_without_end_time",
+		"workouts_per_week_oldest_first", "muscle_groups_30_days", "group", "percent", "sets", "workouts",
+		"title", "date", "exercises", "minutes", "name", "muscle", "best_set", "work_sets", "duration_min",
+		"incline_pct", "speed_kmh", "weeks", "exercise", "change_percent", "sessions", "note", "routines",
+		"as_of", "stale", "available", "reason", "hidden_sensitive",
+	} {
+		allowed[k] = true
+	}
+	// badKeys returns every object key, at any depth, outside the fixed list.
+	var badKeys func(v any, out *[]string)
+	badKeys = func(v any, out *[]string) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if !allowed[k] {
+					*out = append(*out, k)
+				}
+				badKeys(val, out)
+			}
+		case []any:
+			for _, val := range x {
+				badKeys(val, out)
+			}
+		}
+	}
+
+	// Self-check: a map keyed by data must be reported, or the walk proves nothing.
+	var self []string
+	badKeys(map[string]any{"this_week_workouts": map[string]any{"Push day": 1}}, &self)
+	if len(self) != 1 || self[0] != "Push day" {
+		t.Fatalf("walker self-check: got %v, want [Push day]", self)
+	}
+
+	h, closeDB := goldenHandler(t)
+	defer closeDB()
+	now := h.Service.Now()
+	f := func(v float64) *float64 { return &v }
+	end := now.AddDate(0, 0, -1).Add(time.Hour)
+	ex := []models.TrainingExercise{
+		{Name: "Bench", PrimaryMuscle: "chest", Sets: []models.TrainingSet{{Kind: "normal", LoadKG: f(60), Reps: f(5)}}},
+		{Name: "Incline walk", PrimaryMuscle: "legs", Sets: []models.TrainingSet{{Kind: "normal", Seconds: f(600), InclinePct: f(5), SpeedKmh: f(5)}}},
+	}
+	entries := []models.TrainingEntry{
+		{ID: "a", Kind: "workout", Title: "Day A", StartedAt: now.AddDate(0, 0, -1), EndedAt: end, Exercises: ex},
+		{ID: "b", Kind: "workout", Title: "Day B", StartedAt: now.AddDate(0, 0, -5), Exercises: ex},
+		{ID: "r", Kind: "routine", Title: "Routine A", Exercises: ex},
+	}
+	if err := h.Service.Repo.SaveTraining("hevy", entries, now.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := secretary.New(secretary.Deps{Service: h.Service, Health: briefOf(t, h), Budget: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cat.Wait)
+	for _, name := range []string{"get_training_summary", "get_recent_workouts", "get_exercise_progress", "get_hevy_routines"} {
+		out, err := secretarytest.Run(t, cat, name, `{}`)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(out), &m); err != nil {
+			t.Fatal(err)
+		}
+		var bad []string
+		badKeys(m, &bad)
+		if len(bad) > 0 {
+			t.Errorf("%s: keys outside the fixed list: %v", name, bad)
+		}
+		real := 0
+		for k := range m {
+			if k != "as_of" && k != "stale" {
+				real++
+			}
+		}
+		if real == 0 {
+			t.Errorf("%s: only freshness keys, nothing was walked: %s", name, out)
+		}
+	}
+}
