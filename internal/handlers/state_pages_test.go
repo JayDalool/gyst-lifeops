@@ -552,7 +552,7 @@ func TestOfflinePageIsInert(t *testing.T) {
 }
 
 // Each static file has one ?v= string wherever it is named: layout, the sign-in page, the state page,
-// the icon helper and the service worker's list. The two new files carry signin-1 (css) and signin-2 (js) and stay out of the
+// the icon helper and the service worker's list. The two new files carry signin-2 (css) and signin-2 (js) and stay out of the
 // worker's list (nothing about them is needed offline, and pwa_assets_test would refuse them).
 func TestSignInAndStatePageAssetVersions(t *testing.T) {
 	rig := newLogRig(t)
@@ -574,7 +574,7 @@ func TestSignInAndStatePageAssetVersions(t *testing.T) {
 		}
 	}
 	for path, v := range map[string]string{
-		"/static/css/ui-signin.css": "signin-1", "/static/js/signin.js": "signin-2", "/static/icons.svg": "r7-7",
+		"/static/css/ui-signin.css": "signin-2", "/static/js/signin.js": "signin-2", "/static/icons.svg": "r7-7",
 	} {
 		if seen[path] != path+"?v="+v {
 			t.Errorf("%s is %q, want ?v=%s", path, seen[path], v)
@@ -585,7 +585,7 @@ func TestSignInAndStatePageAssetVersions(t *testing.T) {
 			t.Errorf("SHELL lists %s", a)
 		}
 	}
-	for _, want := range []string{"/static/css/ui-signin.css?v=signin-1", "/static/css/ui-nav.css?v=nav-8", "/static/js/theme.js?v=appearance-2"} {
+	for _, want := range []string{"/static/css/ui-signin.css?v=signin-2", "/static/css/ui-nav.css?v=nav-8", "/static/js/theme.js?v=appearance-2"} {
 		if !strings.Contains(state, want) {
 			t.Errorf("the state page does not load %s", want)
 		}

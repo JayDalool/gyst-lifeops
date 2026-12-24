@@ -391,7 +391,7 @@ flowchart TD
     D -- yes --> ALL[Everything served unauthenticated, logged per request]
     D -- no --> E{exempt path?}
     E -- /login, /logout --> LOGIN[Login/logout handlers<br/>POST: same-origin guard]
-    E -- /api/health/* --> BEARER[Bearer token check in handler]
+    S -- no, non-GET --> U401b[401 session expired, or the styled "You were signed out" page for a browser same-origin form post (GYST-189)]
     E -- /calendar/feed/* --> PATHTOK[Path token vs app_settings]
     E -- no --> S{valid session cookie?}
     S -- no, /api/* or CORS --> U401[401 JSON]

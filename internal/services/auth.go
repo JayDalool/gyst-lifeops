@@ -46,6 +46,9 @@ const (
 	sessionRefreshInterval = 24 * time.Hour
 )
 
+// SessionLifetime exports sessionLifetime so a test can age a session by the real TTL, not a copied literal (GYST-189).
+const SessionLifetime = sessionLifetime
+
 // sessionExpiry is the earlier of the rolling idle expiry and the absolute
 // cap. Used for every write of expires_at so the sweeper sees the cap too.
 func sessionExpiry(createdAt, now time.Time) time.Time {

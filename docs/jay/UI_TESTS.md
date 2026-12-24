@@ -1,3 +1,4 @@
+- [ ] GYST-189 · Expired session form save shows "You were signed out" page
 - [ ] GYST-323 · Settings > Secretary > Mail On/Off with password; ask about email, no card · /settings#secretary-mail
 - [ ] GYST-336 · Settings > Google Calendar header says Connected when connected · /settings#integrations
 - [ ] GYST-325 · Settings > Zoho Mail: Sending Off / Ask every time, default Off; 390 and 1280, light and dark · /settings#integrations
