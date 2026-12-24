@@ -108,6 +108,9 @@ type Handler struct {
 	coachLimit   coachLimiter
 	// photoLimit guards photo analysis separately from the Coach (#217).
 	photoLimit coachLimiter
+	// foodPhotoMu allows one stored-photo upload at a time (GYST-245). The coach
+	// limiter is not used: its 3 s gap and hourly cap are for paid AI calls.
+	foodPhotoMu sync.Mutex
 	// camera holds the one-time nonces of photo reviews (#211).
 	camera     cameraStore
 	coachMu    sync.Mutex
@@ -543,6 +546,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.healthProfile(w, r)
 		} else if len(segments) == 2 && segments[1] == "foods" {
 			h.healthFoods(w, r)
+		} else if len(segments) == 4 && segments[1] == "foods" && segments[2] == "photo" {
+			// Before foods/{id}: "photo" is never a food id (GYST-245).
+			h.foodPhotoGet(w, r, segments[3])
+		} else if len(segments) == 4 && segments[1] == "foods" && segments[3] == "photo" {
+			h.myFoodPhoto(w, r, segments[2], false)
+		} else if len(segments) == 5 && segments[1] == "foods" && segments[3] == "photo" && segments[4] == "remove" {
+			h.myFoodPhoto(w, r, segments[2], true)
+		} else if len(segments) == 5 && segments[1] == "foods" && segments[2] == "saved" && segments[4] == "photo" {
+			h.savedFoodPhoto(w, r, segments[3], false)
+		} else if len(segments) == 6 && segments[1] == "foods" && segments[2] == "saved" && segments[4] == "photo" && segments[5] == "remove" {
+			h.savedFoodPhoto(w, r, segments[3], true)
 		} else if len(segments) == 3 && segments[1] == "foods" {
 			h.healthFood(w, r, segments[2])
 		} else if len(segments) == 4 && segments[1] == "foods" && segments[2] == "saved" {

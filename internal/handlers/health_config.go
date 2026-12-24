@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -267,7 +268,19 @@ func (h *Handler) healthFood(w http.ResponseWriter, r *http.Request, rawID strin
 		food, err := services.ParseHealthFood(data.Form)
 		if err == nil {
 			food.ID = id
+			// Inactive deletes the photo inside UpdateHealthFood (GYST-245 Q1); note
+			// whether one existed so the removal is audited.
+			had := false
+			if existing.Active && !food.Active {
+				k := services.MyFoodPhotoKey(id)
+				if v, perr := h.Service.Repo.FoodPhotoVersions(r.Context(), []repository.FoodKey{k}); perr == nil {
+					_, had = v[k]
+				}
+			}
 			err = h.Service.Repo.UpdateHealthFood(food)
+			if err == nil && had {
+				h.Service.AuditMyFoodPhotoRemoved(r.Context(), diaryActor(r), id)
+			}
 		}
 		var invalid *services.HealthValidationError
 		switch {

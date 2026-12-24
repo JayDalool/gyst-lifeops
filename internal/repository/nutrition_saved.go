@@ -104,6 +104,14 @@ func (r *Repository) UpdateSavedFood(ctx context.Context, w SavedFoodWrite, at s
 		case cur.ArchivedAt == "":
 			archivedAt = at
 		}
+		// Inactive deletes the photo for good, in the same transaction; Active
+		// again restores nothing (GYST-245, Jay's answer Q1). Both branches below
+		// archive, so it is done once here.
+		if archivedAt != "" && cur.ArchivedAt == "" {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM nutrition_food_photos WHERE provider = 'user' AND provider_id = ?`, cur.ProviderID); err != nil {
+				return err
+			}
+		}
 		if !w.NewVersion {
 			if !statusChanged {
 				return nil

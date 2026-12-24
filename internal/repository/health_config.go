@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"strconv"
 
 	"lifeops-tracker/internal/models"
 )
@@ -121,8 +122,22 @@ func (r *Repository) CreateHealthFood(f *models.HealthFood) error {
 }
 
 func (r *Repository) UpdateHealthFood(f models.HealthFood) error {
-	return affectedOne(r.db.Exec(`UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ID))
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := affectedOne(tx.Exec(`UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ID)); err != nil {
+		return err
+	}
+	// Inactive deletes the photo for good, with the status change (GYST-245 Q1).
+	if !f.Active {
+		if _, err := DeleteFoodPhotoTx(tx, FoodKey{Provider: "user", ProviderID: "health_food:" + strconv.FormatInt(f.ID, 10)}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // affectedOne turns "no row matched" into sql.ErrNoRows.
