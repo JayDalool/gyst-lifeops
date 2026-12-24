@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 )
 
@@ -40,15 +39,10 @@ func keptCols(t *testing.T, db *sql.DB, name string) [4]sql.NullInt64 {
 }
 
 func TestRollbackTwoBinariesShareOneDatabase(t *testing.T) {
-	database, err := db.Open(filepath.Join(t.TempDir(), "rollback.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A copy of the shared migrated template: only testdb_test.go migrates.
+	database := migratedDBAt(t, filepath.Join(t.TempDir(), "rollback.db"))
 	t.Cleanup(func() { database.Close() })
 	migrations := filepath.Join("..", "..", "migrations")
-	if err := db.Migrate(database, migrations); err != nil {
-		t.Fatal(err)
-	}
 	r := New(database)
 
 	// New binary: a typed kcal equal to the rescaled estimate (decision 0), an
@@ -109,9 +103,7 @@ func TestRollbackTwoBinariesShareOneDatabase(t *testing.T) {
 	}
 	check("previous after new")
 	// new binary starts again: Migrate is a no-op and nothing is rewritten
-	if err := db.Migrate(database, migrations); err != nil {
-		t.Fatal(err)
-	}
+	rerunMigrate(t, database, migrations)
 	check("new again")
 	// previous binary again, including its UPDATE of grams and amounts only
 	if _, err := database.Exec(`UPDATE nutrition_meal_items SET amount = amount, grams = grams WHERE name = 'Test stew'`); err != nil {
