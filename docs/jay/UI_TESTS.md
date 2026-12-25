@@ -1,3 +1,4 @@
+- [ ] GYST-190 · Galaxy at largest text: Projects bar labels whole, zoom and Reset view visible; 390 and 1280 · /galaxy
 - [ ] GYST-333 · Plan > Cycle comparison: separate Calories and Protein AI notes, only where that value is AI; 390 and 1280 · /health/plan
 - [ ] GYST-267 · Ask Secretary about Gmail and Outlook; no Settings pointer · /assistant
 - [ ] GYST-323 · Settings > Secretary > Mail On/Off with password; ask about email, no card · /settings#secretary-mail

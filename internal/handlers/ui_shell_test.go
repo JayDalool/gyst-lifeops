@@ -321,10 +321,39 @@ func TestGalaxyProjectsBarRulesAndSceneFiles(t *testing.T) {
 	if !strings.Contains(string(gcss), "min-height:calc(280px - var(--gyst-subnav-clearance,0px))") {
 		t.Fatal("stage floor must give the bar's height back too, or the stage overflows the screen on short viewports")
 	}
-	if strings.Count(s, "var(--gyst-subnav-clearance)") != 2 {
-		t.Fatal("both stage height lines (vh and dvh) must subtract the bar")
+	// GYST-190: the stage rule in ui-shell.css was dead (ui-galaxy.css out-ranks it); it must stay gone.
+	if strings.Contains(s, ".galaxy-stage { height") {
+		t.Fatal("ui-shell.css must not size the Galaxy stage; ui-galaxy.css does")
 	}
-	for _, f := range []string{"galaxy.js", "galaxy-camera.js", "galaxy-gestures.js", "app.js"} {
+	// GYST-190: the bar wraps at large text, so its real height is measured and written on body.
+	app, _ := os.ReadFile("../../web/static/js/app.js")
+	as := string(app)
+	fi := strings.Index(as, "  function initShellClearance() {")
+	if fi < 0 {
+		t.Fatal("initShellClearance is missing")
+	}
+	fe := strings.Index(as[fi:], "\n  }\n")
+	if fe < 0 {
+		t.Fatal("initShellClearance end not found")
+	}
+	fn := as[fi : fi+fe+5]
+	for _, w := range []string{
+		`document.querySelector(".gyst-projects-subnav")`,
+		`document.body.classList.contains("galaxy-page")`,
+		`document.body.style.setProperty("--gyst-subnav-clearance", Math.ceil(bar.getBoundingClientRect().height) + "px")`,
+		`observer.observe(bar)`,
+	} {
+		if !strings.Contains(fn, w) {
+			t.Errorf("initShellClearance must contain %s", w)
+		}
+	}
+	if !strings.Contains(as, "\n    initShellClearance();") {
+		t.Error("initShellClearance must still be called")
+	}
+	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(fn))); sum != initShellClearanceHash {
+		t.Errorf("initShellClearance changed (GYST-190 owns it): %s", sum)
+	}
+	for _, f := range []string{"galaxy.js", "galaxy-camera.js", "galaxy-gestures.js"} {
 		got, err := os.ReadFile("../../web/static/js/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -341,5 +370,7 @@ var galaxySceneHashes = map[string]string{
 	"galaxy.js":          "3dd964566261729bb157c7814065973f62bb126229b47d84697c8727e298541f",
 	"galaxy-camera.js":   "1560d2b97f6a34e03a3cf7a3b8212cdcadd8f70af8a83f202cd46fc3fecb05d9",
 	"galaxy-gestures.js": "b874c2b7cc445fa0f074873eaa75bb196d4b888f83dea0fb0b43444142b55fda",
-	"app.js":             "1575840e08fb24ac5ec2fd9bd903cc2ea83c78a5008c69ac3c96683308375b80",
 }
+
+// app.js is shared by every page, so only initShellClearance is pinned (GYST-190), not the whole file.
+const initShellClearanceHash = "29db74d8119cb7e3841135efe044f0ec003140834abd0605893483f50264fd70"

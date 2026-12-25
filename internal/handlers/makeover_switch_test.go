@@ -595,8 +595,8 @@ func TestScriptsReadOnlyKnownCustomProperties(t *testing.T) {
 	want := map[string][]string{
 		// Reads: the six chart colours. Write: --value, a number for the old progress orb.
 		"charts.js": {"--chart-text", "--chart-muted", "--chart-border", "--chart-cyan", "--chart-blue", "--chart-purple", "--value"},
-		// Writes: the two shell clearances, measured in px. Reads: --vn-base, twice, for the checklist progress.
-		"app.js":              {"--gyst-header-clearance", "--gyst-nav-clearance", "--vn-base", "--vn-base"},
+		// Writes: the three shell clearances, measured in px. Reads: --vn-base, twice, for the checklist progress.
+		"app.js":              {"--gyst-subnav-clearance", "--gyst-header-clearance", "--gyst-nav-clearance", "--vn-base", "--vn-base"},
 		"completion-toast.js": {"--vn-base"},
 	}
 	entries, err := os.ReadDir("../../web/static/js")
