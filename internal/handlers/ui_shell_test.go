@@ -376,7 +376,7 @@ func TestGalaxyProjectsBarRulesAndSceneFiles(t *testing.T) {
 	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(fn))); sum != initShellClearanceHash {
 		t.Errorf("initShellClearance changed (GYST-190 owns it): %s", sum)
 	}
-	for _, f := range []string{"galaxy.js", "galaxy-camera.js", "galaxy-gestures.js", "app.js"} {
+	for _, f := range []string{"galaxy.js", "galaxy-camera.js", "galaxy-gestures.js"} {
 		got, err := os.ReadFile("../../web/static/js/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -393,7 +393,6 @@ var galaxySceneHashes = map[string]string{
 	"galaxy.js":          "3dd964566261729bb157c7814065973f62bb126229b47d84697c8727e298541f",
 	"galaxy-camera.js":   "1560d2b97f6a34e03a3cf7a3b8212cdcadd8f70af8a83f202cd46fc3fecb05d9",
 	"galaxy-gestures.js": "b874c2b7cc445fa0f074873eaa75bb196d4b888f83dea0fb0b43444142b55fda",
-	"app.js":             "9fdedc8e573b5412bcb9944f083529060ef11adc033f8ce78bb22a569c2b766c",
 }
 
 // app.js is shared by every page, so only initShellClearance is pinned (GYST-190), not the whole file.
