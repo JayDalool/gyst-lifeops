@@ -1,5 +1,6 @@
 - [ ] GYST-190 · Galaxy at largest text: Projects bar labels whole, zoom and Reset view visible; 390 and 1280 · /galaxy
 - [ ] GYST-248 · Past midnight: Today refreshes; quick add Today/Tomorrow; Training tick says refresh · /today
+- [ ] GYST-313 · Secretary withheld answer names the tool and kind after reload · (synthetic check after deploy)
 - [ ] GYST-193 · Photo review: type 0.04 protein, move portion and back, still 0.04; 375 and 1280 · /health/nutrition
 - [ ] GYST-333 · Plan > Cycle comparison: separate Calories and Protein AI notes, only where that value is AI; 390 and 1280 · /health/plan
 - [ ] GYST-267 · Ask Secretary about Gmail and Outlook; no Settings pointer · /assistant

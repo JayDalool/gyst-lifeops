@@ -35,6 +35,7 @@
       {{if eq $t.Role "user"}}<p class="hv3-me">{{$t.Text}}</p>
       {{else}}<div class="hv3-ai"><span class="hv3-av" aria-hidden="true">{{template "gyst.icon" "spark"}}</span><div class="hv3-ai-b">
         <p class="hv3-reply{{if $t.Notice}} sec-notice{{end}}">{{$t.Text}}</p>
+        {{if $t.Detail}}<p class="sec-looked">{{$t.Detail}}</p>{{end}}
         {{if $t.Looked}}<p class="sec-looked">{{$t.Looked}}</p>{{end}}
         {{if $t.LeftOut}}<p class="sec-looked">Some items were left out because they looked like keys or ID numbers.</p>{{end}}
         {{range $t.Cards}}{{template "gyst.approval-card" .}}{{end}}
