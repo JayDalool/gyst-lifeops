@@ -3,9 +3,13 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -104,10 +108,10 @@ func vapidSubscriber(subscriber string) string {
 	return strings.TrimPrefix(subscriber, "mailto:")
 }
 
-// pushRetryable says whether a refused push may be sent again on the next
-// 30 s tick. 400, 401, 403 and 413 mean this request or our VAPID identity is
-// wrong; sending it again only repeats the refusal four times per prayer
-// (GYST-311). The claim is kept for those; 429, 5xx and others still retry.
+// pushRetryable says whether a non-success push could be a passing fault.
+// 400, 401, 403 and 413 mean this request or our VAPID identity is wrong;
+// sending it again only repeats the refusal (GYST-311), so the claim is kept
+// and nothing is repeated. Of the rest, GYST-216 repeats only 429 and 5xx, once.
 func pushRetryable(status int) bool {
 	switch status {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge:
@@ -116,34 +120,163 @@ func pushRetryable(status int) bool {
 	return true
 }
 
+// Limits of one prayer send (GYST-216). Each attempt has its own deadline so a
+// device that never answers cannot hold the others; the repeat fits inside
+// the two-minute window (30 s tick, 10 s + 5 s + 10 s per device).
+const (
+	pushAttemptTimeout  = 10 * time.Second
+	pushRepeatDelay     = 5 * time.Second
+	pushRepeatMaxWait   = 30 * time.Second
+	pushConcurrentSends = 8
+	// pushRepeatSuffix names the second claim row. The repeat is tracked as a
+	// row of its own in push_deliveries instead of a new column because the
+	// plan's additive attempt state needs a migration, which this ticket may
+	// not add; the unique key makes the bound hold across ticks and restarts.
+	pushRepeatSuffix = "#repeat"
+)
+
+// pushAttemptResult is what one POST means. category is the only text logged
+// (never the error, which can carry the endpoint URL).
+type pushAttemptResult struct {
+	category   string // sent, gone, refused, redirect, status, timeout, network, shutdown
+	status     int
+	retryAfter time.Duration
+}
+
+// repeatable is true for outcomes where it is unknown whether the alert
+// arrived: a dropped connection, a timeout, a 429 or a 5xx. Jay chose one
+// repeat for those (GYST-216); a refusal, a redirect or a gone device is final.
+func (r pushAttemptResult) repeatable() bool {
+	switch r.category {
+	case "timeout", "network":
+		return true
+	case "status":
+		return r.status == http.StatusTooManyRequests || r.status >= 500
+	}
+	return false
+}
+
+func (s *Service) pushAttempt(ctx context.Context, config PushConfig, subscription models.PushSubscription, payload []byte) pushAttemptResult {
+	timeout := s.pushAttemptTimeout
+	if timeout <= 0 {
+		timeout = pushAttemptTimeout
+	}
+	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// webpush-go pads the message buffer it is given in place, so devices sent
+	// at the same time must not share one slice (the race detector found it).
+	message := append([]byte(nil), payload...)
+	response, err := webpush.SendNotificationWithContext(attemptCtx, message, &webpush.Subscription{Endpoint: subscription.Endpoint, Keys: webpush.Keys{P256dh: subscription.P256DH, Auth: subscription.Auth}}, &webpush.Options{HTTPClient: pushClient, Subscriber: vapidSubscriber(config.Subscriber), VAPIDPublicKey: config.PublicKey, VAPIDPrivateKey: config.PrivateKey, TTL: 120})
+	if err != nil {
+		// The error text can carry the subscription endpoint URL, which is a
+		// capability URL: only a category leaves this function.
+		switch {
+		case ctx.Err() != nil:
+			return pushAttemptResult{category: "shutdown"}
+		case errors.Is(err, context.DeadlineExceeded):
+			return pushAttemptResult{category: "timeout"}
+		}
+		return pushAttemptResult{category: "network"}
+	}
+	defer response.Body.Close()
+	status := response.StatusCode
+	switch {
+	case status >= 200 && status < 300:
+		return pushAttemptResult{category: "sent", status: status}
+	case status == http.StatusGone || status == http.StatusNotFound:
+		return pushAttemptResult{category: "gone", status: status}
+	case status >= 300 && status < 400:
+		return pushAttemptResult{category: "redirect", status: status}
+	case !pushRetryable(status):
+		return pushAttemptResult{category: "refused", status: status}
+	}
+	result := pushAttemptResult{category: "status", status: status}
+	if seconds, err := strconv.Atoi(strings.TrimSpace(response.Header.Get("Retry-After"))); err == nil && seconds >= 0 {
+		result.retryAfter = time.Duration(seconds) * time.Second
+	}
+	return result
+}
+
+func logPushFailure(subscriptionID int64, result pushAttemptResult) {
+	attrs := []any{"event", "provider.failed", "provider", "webpush", "subscription_id", subscriptionID, "category", result.category}
+	if result.status != 0 {
+		attrs = append(attrs, "status", result.status)
+	}
+	slog.Warn("provider failure", attrs...)
+}
+
+// sendPrayerPush sends to every device at once (at most pushConcurrentSends in
+// flight) and returns when all have finished or stopped, so shutdown joins them.
 func (s *Service) sendPrayerPush(ctx context.Context, config PushConfig, date, prayer string) {
 	subscriptions, err := s.Repo.PushSubscriptions()
 	if err != nil {
 		return
 	}
 	payload := prayerPayload(date, prayer)
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, pushConcurrentSends)
 	for _, subscription := range subscriptions {
+		if ctx.Err() != nil {
+			break
+		}
 		claimed, err := s.Repo.ClaimPushDelivery(subscription.ID, date, prayer)
 		if err != nil || !claimed {
 			continue
 		}
-		response, err := webpush.SendNotificationWithContext(ctx, payload, &webpush.Subscription{Endpoint: subscription.Endpoint, Keys: webpush.Keys{P256dh: subscription.P256DH, Auth: subscription.Auth}}, &webpush.Options{Subscriber: vapidSubscriber(config.Subscriber), VAPIDPublicKey: config.PublicKey, VAPIDPrivateKey: config.PrivateKey, TTL: 120})
-		if err != nil {
-			// The error text can carry the subscription endpoint URL, which is
-			// a capability URL: log the subscription id only.
-			slog.Warn("provider failure", "event", "provider.failed", "provider", "webpush", "subscription_id", subscription.ID, "reason", "send failed")
-			_ = s.Repo.ReleasePushDelivery(subscription.ID, date, prayer)
-			continue
-		}
-		response.Body.Close()
-		if response.StatusCode == http.StatusGone || response.StatusCode == http.StatusNotFound {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func(subscription models.PushSubscription) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			// A panic in one device's send must not end the process or leave
+			// wg.Wait hanging; log the type only (the value can hold an endpoint).
+			defer func() {
+				if v := recover(); v != nil {
+					slog.Error("push send panicked", "event", "push.panic", "type", fmt.Sprintf("%T", v))
+				}
+			}()
+			s.sendPrayerPushTo(ctx, config, subscription, payload, date, prayer)
+		}(subscription)
+	}
+	wg.Wait()
+}
+
+// sendPrayerPushTo makes the first attempt (its claim row is already taken and
+// is never released: an interrupted attempt counts as made) and, when it is
+// unknown whether the alert arrived, at most one repeat with the same payload
+// tag. The repeat needs its own claim row, so a later tick or a restart cannot
+// make a third attempt.
+func (s *Service) sendPrayerPushTo(ctx context.Context, config PushConfig, subscription models.PushSubscription, payload []byte, date, prayer string) {
+	result := s.pushAttempt(ctx, config, subscription, payload)
+	for attempt := 1; ; attempt++ {
+		if result.category == "gone" {
 			_ = s.Repo.DeletePushSubscription(subscription.Endpoint)
 		}
-		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			slog.Warn("provider failure", "event", "provider.failed", "provider", "webpush", "subscription_id", subscription.ID, "status", response.StatusCode)
-			if pushRetryable(response.StatusCode) {
-				_ = s.Repo.ReleasePushDelivery(subscription.ID, date, prayer)
-			}
+		if result.category == "sent" {
+			return
 		}
+		logPushFailure(subscription.ID, result)
+		if attempt == 2 || !result.repeatable() || result.retryAfter > pushRepeatMaxWait {
+			return
+		}
+		wait := s.pushRepeatAfter
+		if wait <= 0 {
+			wait = pushRepeatDelay
+		}
+		if result.retryAfter > wait {
+			wait = result.retryAfter
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		claimed, err := s.Repo.ClaimPushDelivery(subscription.ID, date, prayer+pushRepeatSuffix)
+		if err != nil || !claimed {
+			return
+		}
+		result = s.pushAttempt(ctx, config, subscription, payload)
 	}
 }

@@ -241,3 +241,32 @@ func TestRecordAuditSurvivesCancelledContext(t *testing.T) {
 		t.Fatalf("rows = %d, want 1", n)
 	}
 }
+
+// GYST-278: a word that only contains a marker is stored as written.
+func TestSanitizeAuditDetailKeepsBenignWords(t *testing.T) {
+	for _, d := range []string{"secretary turn answered", "Secretary", "tokenizer=ready", "secretaries listed"} {
+		if got := sanitizeAuditDetail(d); got != d {
+			t.Errorf("%q became %q", d, got)
+		}
+	}
+}
+
+// GYST-278: real keys, alone or beside a benign word, are still redacted.
+func TestSanitizeAuditDetailStillRedactsRealKeys(t *testing.T) {
+	for _, d := range []string{"secret", "client_secret=x", "api_token", "secretary_token", "secretary secret", "tokenizer password"} {
+		if got := sanitizeAuditDetail(d); got != auditRedacted {
+			t.Errorf("%q became %q", d, got)
+		}
+	}
+}
+
+// GYST-278 (c3): a long opaque value is redacted by its shape even when no
+// marker word is present. The value is a fictional constant, not a real secret.
+func TestSanitizeAuditDetailRedactsSecretShapedValue(t *testing.T) {
+	const shaped = "Qk9HVVNmaWN0aW9uYWxWYWx1ZTEyMzQ1Njc4OTBhYmNkZWY"
+	for _, d := range []string{"note=" + shaped, shaped} {
+		if got := sanitizeAuditDetail(d); got != auditRedacted {
+			t.Errorf("%q became %q", d, got)
+		}
+	}
+}

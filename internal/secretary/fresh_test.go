@@ -466,6 +466,29 @@ func TestWaitBudgetSharedAcrossSources(t *testing.T) {
 	}
 }
 
+// GYST-170 c1: the wait clock is read while f.mu is held, in enterWait and in
+// leaveWait. A read before the lock can be older than the previous group's end.
+func TestWaitClockReadUnderLock(t *testing.T) {
+	f := budgetFreshener(t, 50*time.Millisecond, map[string]*slowSource{secretary.SourceCalendar: newSlow()})
+	var reads, unlocked atomic.Int64
+	secretary.SetWallClock(f, func() time.Time {
+		reads.Add(1)
+		if !secretary.LockHeld(f) {
+			unlocked.Add(1)
+		}
+		return time.Now() //gyst:instant test wall clock stand-in
+	})
+	if got := f.EnsureFresh(context.Background(), secretary.SourceCalendar)[secretary.SourceCalendar]; !got.Stale {
+		t.Fatalf("slow source did not time out: %+v", got)
+	}
+	if reads.Load() < 2 {
+		t.Errorf("clock read %d times, want enter and leave (2)", reads.Load())
+	}
+	if unlocked.Load() != 0 {
+		t.Errorf("%d clock reads happened without f.mu held", unlocked.Load())
+	}
+}
+
 // Overlapping callers share one deadline: A blocks at 0 and B at 300 ms with a
 // 600 ms budget, so B is done about 600 ms after A began, not 900 ms.
 func TestWaitBudgetOverlappingCallsShareOneDeadline(t *testing.T) {
