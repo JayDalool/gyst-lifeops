@@ -1525,7 +1525,7 @@ async function offlineBannerChecks() {
   r.sandbox.navigator.onLine = true; r.win.online(); await new Promise(x => setImmediate(x));
   assert.equal(r.banner.hidden, true, 'back online hides it');
   r = await run(false, 'notok');
-  assert.equal(r.banner.hidden, false, 'a non-OK probe answer shows the banner');
+  assert.equal(r.banner.hidden, true, 'a non-OK (503) probe answer still means reachable: no banner (GYST-346)');
   r = await run(false, 'hung');
   assert.equal(r.banner.hidden, true, 'a hung probe has not decided yet');
   const t = r.timers.find(x => x.ms >= 1000 && x.ms <= 10000);
