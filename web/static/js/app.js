@@ -569,13 +569,17 @@
   function initShellClearance() {
     var header = document.querySelector(".gyst-topbar");
     var nav = document.querySelector(".gyst-primary");
+    var bar = document.querySelector(".gyst-projects-subnav");
     if (!header || !nav || !("ResizeObserver" in window)) return;
     var observer = new ResizeObserver(function () {
+      // GYST-190: the Projects bar wraps to more rows at large text; the Galaxy stage must give back its real height (on body: the 52px fallback rule is on body.galaxy-page).
+      if (bar && document.body.classList.contains("galaxy-page")) document.body.style.setProperty("--gyst-subnav-clearance", Math.ceil(bar.getBoundingClientRect().height) + "px");
       document.documentElement.style.setProperty("--gyst-header-clearance", Math.ceil(header.getBoundingClientRect().height) + "px");
       document.documentElement.style.setProperty("--gyst-nav-clearance", (window.matchMedia("(min-width: 1024px)").matches ? 0 : Math.ceil(nav.getBoundingClientRect().height)) + "px");
     });
     observer.observe(header);
     observer.observe(nav);
+    if (bar) observer.observe(bar);
   }
 
   // §L check-off: animate on the current page, then submit the same form.
