@@ -397,3 +397,33 @@ var galaxySceneHashes = map[string]string{
 
 // app.js is shared by every page, so only initShellClearance is pinned (GYST-190), not the whole file.
 const initShellClearanceHash = "29db74d8119cb7e3841135efe044f0ec003140834abd0605893483f50264fd70"
+
+// GYST-347: the zoom/Reset column (top right) must never cover the "Locked" legend label. On phones the legend and status
+// are laid out in normal flow along the stage bottom, not pinned to a corner and not sized against a guessed button width.
+func TestGalaxyLegendStaysClearOfZoomButtons(t *testing.T) {
+	b, _ := os.ReadFile("../../web/static/css/ui-galaxy.css")
+	s := string(b)
+	i := strings.Index(s, "@media(max-width:767px) {")
+	if i < 0 {
+		t.Fatal("phone block is missing")
+	}
+	blk := s[i : i+strings.Index(s[i:], "\n}\n")]
+	for _, want := range []string{
+		".galaxy-stage { display:flex; flex-direction:column; justify-content:flex-end; }",
+		".galaxy-stage canvas { position:absolute; inset:0; }",
+		".galaxy-controls { top:12px; bottom:auto; right:12px; display:grid; grid-template-columns:auto auto;",
+		".galaxy-controls [data-galaxy-reset] { grid-column:1 / -1; }",
+		".galaxy-legend { position:relative;",
+		".galaxy-status { position:relative;",
+	} {
+		if !strings.Contains(blk, want) {
+			t.Errorf("phone block must contain %q", want)
+		}
+	}
+	if strings.Contains(blk, "flex-direction:column; align-items:flex-end; gap:6px") {
+		t.Error("phone controls must be a two-row block, not one tall column")
+	}
+	if strings.Contains(s, "6.5rem") || strings.Contains(blk, ".galaxy-legend { top:12px") {
+		t.Error("the legend must not be pinned to the top row or sized against an estimated button width")
+	}
+}

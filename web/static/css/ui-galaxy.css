@@ -63,9 +63,14 @@
  :root body.galaxy-page .galaxy-hub h1 { font-size:1.35rem; }
  :root body.galaxy-page .galaxy-actions { grid-column:1; grid-row:auto; gap:8px; }
  :root body.galaxy-page .galaxy-actions a { font-size:.75rem; padding:8px 10px; }
- :root body.galaxy-page .galaxy-controls { top:12px; bottom:auto; right:12px; flex-direction:column; align-items:flex-end; gap:6px; }
- :root body.galaxy-page .galaxy-status { left:12px; right:12px; bottom:12px; width:auto; transform:none; text-align:left; font-size:.75rem; }
- :root body.galaxy-page .galaxy-legend { top:12px; bottom:auto; left:12px; right:auto; }
+ /* GYST-347: two rows on phones, + and - side by side with Reset under them, so the column is about 65px shorter at 200% text and leaves the bottom status and legend stack clear of it. */
+ :root body.galaxy-page .galaxy-controls { top:12px; bottom:auto; right:12px; display:grid; grid-template-columns:auto auto; justify-content:end; justify-items:end; gap:6px; }
+ :root body.galaxy-page .galaxy-controls [data-galaxy-reset] { grid-column:1 / -1; }
+ /* GYST-347: on phones the status line and the legend are not pinned to a corner. The stage stacks them in normal flow along its bottom edge, so they cannot run under the zoom and Reset column at the top right, whatever the text size, and no button width is guessed. The canvas fills the stage from behind. */
+ :root body.galaxy-page .galaxy-stage { display:flex; flex-direction:column; justify-content:flex-end; }
+ :root body.galaxy-page .galaxy-stage canvas { position:absolute; inset:0; }
+ :root body.galaxy-page .galaxy-status { position:relative; z-index:2; left:auto; right:auto; bottom:auto; width:auto; margin:0 12px 6px; transform:none; text-align:left; font-size:.75rem; }
+ :root body.galaxy-page .galaxy-legend { position:relative; z-index:2; top:auto; bottom:auto; left:auto; right:auto; align-self:flex-start; flex-wrap:wrap; row-gap:2px; max-width:calc(100% - 24px); margin:0 12px 12px; }
  :root body.galaxy-page .galaxy-context { position:relative; inset:auto; width:auto; max-height:none; margin:12px var(--galaxy-gutter,12px); padding:16px; }
  :root body.galaxy-page .galaxy-context[hidden] { display:none; }
  :root body.galaxy-page .galaxy-context :is(button,.btn) { min-height:44px; min-width:44px; }
