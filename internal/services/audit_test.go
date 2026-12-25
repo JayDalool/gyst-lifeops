@@ -259,3 +259,14 @@ func TestSanitizeAuditDetailStillRedactsRealKeys(t *testing.T) {
 		}
 	}
 }
+
+// GYST-278 (c3): a long opaque value is redacted by its shape even when no
+// marker word is present. The value is a fictional constant, not a real secret.
+func TestSanitizeAuditDetailRedactsSecretShapedValue(t *testing.T) {
+	const shaped = "Qk9HVVNmaWN0aW9uYWxWYWx1ZTEyMzQ1Njc4OTBhYmNkZWY"
+	for _, d := range []string{"note=" + shaped, shaped} {
+		if got := sanitizeAuditDetail(d); got != auditRedacted {
+			t.Errorf("%q became %q", d, got)
+		}
+	}
+}
