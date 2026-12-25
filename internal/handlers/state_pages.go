@@ -129,7 +129,7 @@ var statePage = template.Must(template.New("state").Parse(`<!doctype html>
 <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
 <link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1">
 <link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">
-<link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-1">
+<link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-2">
 </head>
 <body class="gyst-statepage">
 <header class="gyst-state-top"><a class="gyst-brand" href="/today">GYST</a></header>

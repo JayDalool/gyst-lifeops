@@ -44,7 +44,7 @@ func TestLoginPageFollowsTheThemeAndHasNoInlineScript(t *testing.T) {
 	for _, want := range []string{
 		`<html lang="en" data-theme="light" data-gyst-theme="light">`,
 		`<meta name="theme-color" content="#F1EFF9" data-light="#F1EFF9" data-dark="#09080F">`,
-		`<link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-1">`,
+		`<link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-2">`,
 		`<script defer src="/static/js/signin.js?v=signin-2"></script>`,
 		`<h1 class="gyst-signin-title">Sign in</h1>`,
 		`<p class="gyst-signin-brand">GYST</p>`,
