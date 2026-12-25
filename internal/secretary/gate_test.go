@@ -517,3 +517,33 @@ func TestGuardNoHitOnSeededToolOutputs(t *testing.T) {
 		t.Errorf("the seeded outputs stopped the turn: %v", context.Cause(ctx))
 	}
 }
+
+// GYST-313: a withheld answer names the tool or request part and the guard's
+// kind, never the row's text, so the owner can find the row to fix.
+func TestWithheldNamesTheRowKindNotItsText(t *testing.T) {
+	e := secretarytest.New(t)
+	cat := catalogue(t, e)
+	secret := planted()["api_token"]
+	check := func(t *testing.T, err error, source string) {
+		t.Helper()
+		if !errors.Is(err, secretary.ErrWithheld) {
+			t.Fatalf("want ErrWithheld, got %v", err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, source) || !strings.Contains(msg, "api_token") {
+			t.Errorf("the sentence must name %q and the kind: %q", source, msg)
+		}
+		if strings.Contains(msg, secret) || strings.Contains(msg, "Synthetic") {
+			t.Errorf("the row text came back: %q", msg)
+		}
+	}
+	t.Run("tool", func(t *testing.T) {
+		hit := cat.GateTool(staticTool("get_day_brief", `{"events":[{"title":"Synthetic event `+secret+`"}]}`, nil))
+		_, err := hit.Run(context.Background(), json.RawMessage(`{}`))
+		check(t, err, "tool get_day_brief")
+	})
+	t.Run("day brief", func(t *testing.T) {
+		_, err := secretary.CheckRequest("rules", []byte(`{"events":[{"title":"Synthetic event `+secret+`"}]}`), nil)
+		check(t, err, "day brief")
+	})
+}
