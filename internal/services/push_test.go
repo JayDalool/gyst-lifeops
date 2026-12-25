@@ -71,6 +71,8 @@ func deliveries(t *testing.T, database *sql.DB, date, prayer string) int {
 // 06-21 and first lands inside its two minutes. Without the previous day's
 // schedule in the scan this test sees no Isha.
 func TestIshaAfterMidnightIsPushedOncePerDevice(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	s, database, cfg, posts := pushFixture(t, 2)
 	var ishaAt time.Time
 	for tick := winnipegTime(t, "2026-06-21 20:00"); !tick.After(winnipegTime(t, "2026-06-22 04:00")); tick = tick.Add(30 * time.Second) {
@@ -96,6 +98,7 @@ func TestIshaAfterMidnightIsPushedOncePerDevice(t *testing.T) {
 // t6 (c5): a restart at 00:21 is a new Service on the same database; the
 // stored claim keeps Isha from going out twice.
 func TestRestartAfterIshaDoesNotPushAgain(t *testing.T) {
+	t.Parallel()
 	s, database, cfg, posts := pushFixture(t, 2)
 	s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20"))
 	if posts.Load() != 2 {
@@ -111,6 +114,7 @@ func TestRestartAfterIshaDoesNotPushAgain(t *testing.T) {
 // t7 (c5): a scheduler that was stopped over Isha, first ticking at 00:23 or at
 // noon, sends nothing old.
 func TestNoOldIshaPushAfterALongStop(t *testing.T) {
+	t.Parallel()
 	s, _, cfg, posts := pushFixture(t, 2)
 	for _, at := range []string{"2026-06-22 00:23", "2026-06-22 12:00"} {
 		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, at))
@@ -123,6 +127,7 @@ func TestNoOldIshaPushAfterALongStop(t *testing.T) {
 // t12: if yesterday's schedule cannot be read, today's pushes still go and the
 // log line names no date, time or endpoint.
 func TestYesterdayScheduleFailureKeepsTodaysPushes(t *testing.T) {
+	t.Parallel()
 	buf := captureLog(t)
 	s, _, cfg, posts := pushFixture(t, 1)
 	s.pushScheduleFor = func(date time.Time) (models.PrayerSchedule, error) {
@@ -152,6 +157,7 @@ func TestYesterdayScheduleFailureKeepsTodaysPushes(t *testing.T) {
 // schedule alone) and is data: one line per prayer and date with its first and
 // last due tick and tick count.
 func TestPrayerPushGoldenOver2027(t *testing.T) {
+	t.Parallel()
 	golden, err := os.ReadFile("testdata/prayer_push_golden_2027.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +254,7 @@ func firstOf(m map[string]bool) string {
 // +180 both past midnight, yesterday's Maghrib must not push (it never did);
 // yesterday's Isha pushes once, under yesterday's date.
 func TestOnlyIshaIsCarriedFromYesterday(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	config, err := service.PrayerConfig()
 	if err != nil {
@@ -329,6 +336,7 @@ func vapidSub(t *testing.T, header string) string {
 // GYST-311 (a): a 403 is a refusal, not a passing fault. Over the four 30 s
 // ticks inside Isha's two minutes the device gets one send and keeps its claim.
 func TestForbiddenPushIsNotRetriedAndKeepsItsClaim(t *testing.T) {
+	t.Parallel()
 	s, database, cfg, posts, _, _ := statusFixture(t, http.StatusForbidden)
 	for i := 0; i < 4; i++ {
 		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20").Add(time.Duration(i)*30*time.Second))
@@ -346,6 +354,7 @@ func TestForbiddenPushIsNotRetriedAndKeepsItsClaim(t *testing.T) {
 
 // GYST-311 (b): the VAPID sub claim has exactly one mailto: prefix.
 func TestVapidSubjectHasOneMailto(t *testing.T) {
+	t.Parallel()
 	s, _, cfg, posts, auth, _ := statusFixture(t, http.StatusCreated)
 	s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20"))
 	if posts.Load() != 1 {
@@ -360,6 +369,7 @@ func TestVapidSubjectHasOneMailto(t *testing.T) {
 // but once (inside the first tick, not on each later one); a gone device is
 // still deleted.
 func TestPushRetryAndDeleteRulesStay(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
 		s, _, cfg, posts, _, _ := statusFixture(t, status)
 		s.pushRepeatAfter = time.Millisecond

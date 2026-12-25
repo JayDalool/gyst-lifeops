@@ -112,6 +112,8 @@ func keyNames(t *testing.T, dir string) []string {
 }
 
 func TestStoreOpenRoundTripAndNothingInTheDatabase(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	e := newCredEnv(t)
 	acct := connect(t, e, fakeRefresh)
 	ctx := context.Background()
@@ -154,6 +156,7 @@ func TestStoreOpenRoundTripAndNothingInTheDatabase(t *testing.T) {
 }
 
 func TestStoreRefusesBadInputAndRevokedGate(t *testing.T) {
+	t.Parallel()
 	e := newCredEnv(t)
 	ctx := context.Background()
 	acct, _ := NewAccountRef()
@@ -194,6 +197,7 @@ func TestStoreRefusesBadInputAndRevokedGate(t *testing.T) {
 }
 
 func TestOpenFailsClosedAndNeverMakesAKey(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(e *credEnv, path string){
 		"missing":     func(e *credEnv, p string) { os.Remove(p) },
 		"short":       func(e *credEnv, p string) { os.WriteFile(p, make([]byte, 31), 0o600) },
@@ -234,6 +238,7 @@ func TestOpenFailsClosedAndNeverMakesAKey(t *testing.T) {
 }
 
 func TestReconnectDeletesTheOldKeyAndRefreshKeepsTheKey(t *testing.T) {
+	t.Parallel()
 	e := newCredEnv(t)
 	ctx := context.Background()
 	acct := connect(t, e, fakeRefresh)
@@ -270,6 +275,7 @@ func TestReconnectDeletesTheOldKeyAndRefreshKeepsTheKey(t *testing.T) {
 }
 
 func TestRotateMovesToANewKeyAndDeletesTheOld(t *testing.T) {
+	t.Parallel()
 	e := newCredEnv(t)
 	ctx := context.Background()
 	acct := connect(t, e, fakeRefresh)
@@ -292,6 +298,7 @@ func TestRotateMovesToANewKeyAndDeletesTheOld(t *testing.T) {
 // Plan review C1: a backup taken before the revoke, restored after it, must not
 // open, even when it is restored over a later connect.
 func TestRestoreAfterRevokeCannotOpen(t *testing.T) {
+	t.Parallel()
 	e := newCredEnv(t)
 	ctx := context.Background()
 	acct := connect(t, e, fakeRefresh)
@@ -333,6 +340,7 @@ func TestRestoreAfterRevokeCannotOpen(t *testing.T) {
 }
 
 func TestRemoveKeyFilesOfIsByNameAndTouchesNothingElse(t *testing.T) {
+	t.Parallel()
 	e := newCredEnv(t)
 	connect(t, e, fakeRefresh)
 	if err := os.WriteFile(filepath.Join(e.dir, "google_calendar."+strings.Repeat("9", 32)+".key"), make([]byte, 32), 0o600); err != nil {
@@ -357,6 +365,7 @@ func TestRemoveKeyFilesOfIsByNameAndTouchesNothingElse(t *testing.T) {
 }
 
 func TestSweepDeletesRevokedListsOrphansAndMissing(t *testing.T) {
+	t.Parallel()
 	e := newCredEnv(t)
 	ctx := context.Background()
 	a1 := connect(t, e, fakeRefresh)
@@ -396,6 +405,7 @@ func TestSweepDeletesRevokedListsOrphansAndMissing(t *testing.T) {
 // the rest race freely with a jittered start. The old test counted which order
 // the scheduler happened to produce and failed when a loaded CI runner skewed it.
 func TestRefreshRevokeRace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	refreshFirst, revokeFirst, free := 0, 0, 0
 	// 200 rounds in the non-race job; under -race each round costs about 0.12 s of
@@ -527,6 +537,7 @@ func (e *credEnv) noPlaintextAnywhere(t *testing.T) {
 }
 
 func TestCrashPoints(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	reconnect := func(e *credEnv, acct string) func() error {
 		return func() error {
@@ -656,6 +667,7 @@ func (e *credEnv) second(t *testing.T) *CredentialStore {
 }
 
 func TestTwoStoresConnectAtOnceLeaveOneKeyAndOneRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for round := 0; round < twoStoreRounds; round++ {
 		e := newCredEnv(t)
@@ -701,6 +713,7 @@ func TestTwoStoresConnectAtOnceLeaveOneKeyAndOneRow(t *testing.T) {
 }
 
 func TestTwoStoresRefreshAtOnceExactlyOneWins(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for round := 0; round < twoStoreRounds; round++ {
 		e := newCredEnv(t)
@@ -750,6 +763,7 @@ func TestTwoStoresRefreshAtOnceExactlyOneWins(t *testing.T) {
 // K2 (K1 review LOW): a folder that can't be trusted is neither swept nor
 // emptied by a revoke.
 func TestSweepAndRemoveRefuseAnUntrustedFolder(t *testing.T) {
+	t.Parallel()
 	e := newCredEnv(t)
 	ctx := context.Background()
 	acct := connect(t, e, fakeRefresh)
