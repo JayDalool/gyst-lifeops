@@ -464,23 +464,6 @@ func TestStaleSkipFromTodayIsRefused(t *testing.T) {
 	}
 }
 
-// Deferred gap, pinned: the gym tracker lives on /health/training, not Today,
-// and this change guards Today's referer only. It still saves a stale day.
-// GYST-248 covers it; this test shows the current state.
-func TestHealthTrainingGymTrackerStaleDayIsDeferredGap(t *testing.T) {
-	h := testHandler(t)
-	pinClock(t, h, "2026-11-02T05:00:00Z")
-	rec := postFormFrom(t, h, "/trackers/gym/toggle", "/health/training",
-		url.Values{"log_date": {"2026-11-01"}})
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("gym tracker from health: status %d", rec.Code)
-	}
-	logs, err := h.Service.Repo.TrackerLogsBetween("2026-11-01", "2026-11-02")
-	if err != nil || len(logs) != 1 {
-		t.Fatalf("gym tracker from health should save today's guard-free path: %d logs, %v", len(logs), err)
-	}
-}
-
 // postFormFrom posts a form with a Referer path, as a page would.
 func postFormFrom(t *testing.T, h *Handler, path, referer string, values url.Values) *httptest.ResponseRecorder {
 	t.Helper()
@@ -606,11 +589,11 @@ func TestLauncherAssetVersionAndWorkerCacheAreBumped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(layout), "launcher.js?v=launcher-5\"") || !strings.Contains(string(layout), "launcher.js?v=launcher-6\"") {
-		t.Fatal("layout must load launcher.js?v=launcher-6")
+	if strings.Contains(string(layout), "launcher.js?v=launcher-6\"") || !strings.Contains(string(layout), "launcher.js?v=launcher-7\"") {
+		t.Fatal("layout must load launcher.js?v=launcher-7")
 	}
-	if strings.Contains(string(worker), "launcher.js?v=launcher-5\"") || !strings.Contains(string(worker), "launcher.js?v=launcher-6\"") {
-		t.Fatal("service worker shell list must carry launcher.js?v=launcher-6")
+	if strings.Contains(string(worker), "launcher.js?v=launcher-6\"") || !strings.Contains(string(worker), "launcher.js?v=launcher-7\"") {
+		t.Fatal("service worker shell list must carry launcher.js?v=launcher-7")
 	}
 	if strings.Contains(string(worker), "lifeops-shell-v95-") {
 		t.Fatal("service worker cache name must be bumped past v95")

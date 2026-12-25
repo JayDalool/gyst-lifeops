@@ -490,8 +490,31 @@
     }, 500);
   }
 
+  // GYST-248 c28: a refused stale-day tracker write used to say only "Could not
+  // save. Reverted.". This one stays until used and reloads the current page; it
+  // never replays the POST.
+  function showRefreshNotice() {
+    if (document.querySelector(".lifeops-toast.day-notice")) return;
+    var notice = document.createElement("div");
+    notice.className = "lifeops-toast day-notice is-visible";
+    notice.setAttribute("role", "status");
+    var text = document.createElement("span");
+    text.textContent = "The day changed, so this was not saved. Refresh to continue.";
+    var refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "btn sm";
+    refresh.textContent = "Refresh";
+    refresh.addEventListener("click", function () { window.location.reload(); });
+    notice.appendChild(text);
+    notice.appendChild(refresh);
+    document.body.appendChild(notice);
+  }
+
   function toggleTracker(button, form) {
     if (button.dataset.busy === "1") return;
+    // Before the optimistic change: on a page that rolled over, the app.js day
+    // check reloads it (or tells the owner a draft is open) instead of writing.
+    if (window.GystDay && window.GystDay.stale()) return;
     var previous = currentTrackerStatus(button);
     setTrackerStatus(button, nextTrackerStatus(button, previous));
     applyMissionSummary(missionFromDom());
@@ -500,6 +523,10 @@
     var body = new URLSearchParams();
     var dateInput = form.querySelector('input[name="log_date"]');
     if (dateInput) body.set("log_date", dateInput.value);
+    // The day this page was rendered for: the Training gym strip saves any day
+    // of its week, so the server needs this to tell a stale page (GYST-248 c27).
+    var renderDay = form.querySelector('input[name="render_day"]');
+    if (renderDay) body.set("render_day", renderDay.value);
 
     fetch(form.getAttribute("action"), {
       method: "POST",
@@ -510,6 +537,11 @@
       body: body.toString()
     })
       .then(function (response) {
+        if (response.status === 409) {
+          var stale = new Error("stale day");
+          stale.staleDay = true;
+          throw stale;
+        }
         if (!response.ok) throw new Error("request failed");
         return response.json();
       })
@@ -519,11 +551,12 @@
         button.dataset.busy = "";
         pulseSaved(button);
       })
-      .catch(function () {
+      .catch(function (error) {
         setTrackerStatus(button, previous);
         applyMissionSummary(missionFromDom());
         button.dataset.busy = "";
-        showToast("Could not save. Reverted.");
+        if (error && error.staleDay) showRefreshNotice();
+        else showToast("Could not save. Reverted.");
       });
   }
 
