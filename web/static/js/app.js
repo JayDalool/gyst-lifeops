@@ -770,7 +770,17 @@
   function initOfflineBanner() {
     var banner = document.querySelector("[data-gyst-offline]");
     if (!banner) return;
-    function sync() { banner.hidden = navigator.onLine !== false; }
+    // GYST-346: navigator.onLine is only "no network interface"; it reads false on some reachable setups
+    // (VPN, LAN-only), which showed this banner on a working page. It now shows only when the server
+    // itself cannot be reached.
+    var probe = 0;
+    function sync() {
+      var mine = ++probe;
+      if (navigator.onLine !== false) { banner.hidden = true; return; }
+      fetch("/healthz", {cache: "no-store"}).then(
+        function () { if (mine === probe) banner.hidden = true; },
+        function () { if (mine === probe) banner.hidden = false; });
+    }
     window.addEventListener("online", sync);
     window.addEventListener("offline", sync);
     window.addEventListener("pageshow", sync);
