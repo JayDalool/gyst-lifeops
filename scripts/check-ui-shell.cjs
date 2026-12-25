@@ -1491,4 +1491,32 @@ function chartLabelChecks() {
   const kept = Array.from(pick(xs, xs.map(() => 30), 340, 30), p => p.index);
   assert.ok(kept.includes(29) && !kept.includes(28), 'a label touching the last one is dropped');
 }
-(async()=>{await workerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();dayRolloverChecks();chartLabelChecks();await deviceAlertChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter, day reload, chart axis labels and device alerts passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
+// GYST-346: navigator.onLine alone showed "Offline - showing saved data" on a reachable page. The banner now
+// needs the server to fail a probe too. Fails on the old code (it showed on onLine=false with a working server).
+async function offlineBannerChecks() {
+  const code = fs.readFileSync('web/static/js/app.js', 'utf8');
+  async function run(onLine, serverUp) {
+    const banner = {hidden: true}, win = {}; let probes = 0;
+    const sandbox = {
+      document: {readyState: 'complete', body: {appendChild() {}}, createElement: () => ({children: [], attrs: {}, setAttribute() {}, appendChild() {}, addEventListener() {}}),
+        querySelector: sel => (sel === '[data-gyst-offline]' ? banner : null), querySelectorAll: () => [], addEventListener() {}},
+      navigator: {onLine}, location: {href: 'https://gyst.test/health/training'}, history: {state: null, replaceState() {}},
+      fetch: () => { probes++; return serverUp ? Promise.resolve({ok: true}) : Promise.reject(new Error('down')); },
+      setTimeout: () => 1, clearTimeout() {}, Intl, URL, Date,
+      addEventListener: (n, f) => { win[n] = f; },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(code, sandbox);
+    await new Promise(r => setImmediate(r));
+    return {banner, probes, win, sandbox};
+  }
+  let r = await run(true, true);
+  assert.equal(r.banner.hidden, true, 'online: no banner'); assert.equal(r.probes, 0, 'online: no probe');
+  r = await run(false, true);
+  assert.equal(r.banner.hidden, true, 'onLine false but the server answers: no banner');
+  r = await run(false, false);
+  assert.equal(r.banner.hidden, false, 'onLine false and the server unreachable: banner shows');
+  r.sandbox.navigator.onLine = true; r.win.online(); await new Promise(x => setImmediate(x));
+  assert.equal(r.banner.hidden, true, 'back online hides it');
+}
+(async()=>{await workerChecks();await offlineBannerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();dayRolloverChecks();chartLabelChecks();await deviceAlertChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter, day reload, chart axis labels and device alerts passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});
