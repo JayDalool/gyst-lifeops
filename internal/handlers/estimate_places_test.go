@@ -65,7 +65,11 @@ func TestEstimatePlanComparisonRendered(t *testing.T) {
 	h.Service.Clock = clock.Clock{Now: func() time.Time { return noon }, Loc: loc}
 	addEstimateMeal(t, h, "b", 1800)
 	h.Service.Clock = saved
-	if !strings.Contains(estGetPage(t, h, "/health/plan"), "Includes AI estimates on 1 of 1 days counted") {
-		t.Error("the plan comparison on the page is not labelled")
+	plan := estGetPage(t, h, "/health/plan")
+	// addEstimateMeal is fully AI, so both value notes show (GYST-333).
+	for _, want := range []string{"Calories include AI estimates on 1 of 1 days counted", "Protein includes AI estimates on 1 of 1 days counted"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("the plan comparison on the page lacks %q", want)
+		}
 	}
 }
