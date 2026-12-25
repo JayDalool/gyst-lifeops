@@ -9,6 +9,9 @@ import (
 )
 
 func TestHashPasswordUsesCost12(t *testing.T) {
+	if raceBuild {
+		t.Skip("bcrypt cost 12 is single-goroutine; the race detector adds nothing and ~7 s of -race time (GYST-329). Runs in the plain job.")
+	}
 	hash, err := HashPassword("fictional pass phrase")
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
@@ -32,6 +35,9 @@ func TestHashPasswordRejectsBlank(t *testing.T) {
 }
 
 func TestHashPasswordKeepsEdgeSpaces(t *testing.T) {
+	if raceBuild {
+		t.Skip("bcrypt cost 12 is single-goroutine; the race detector adds nothing and ~7 s of -race time (GYST-329). Runs in the plain job.")
+	}
 	hash, err := HashPassword(" edge spaces ")
 	if err != nil {
 		t.Fatal(err)

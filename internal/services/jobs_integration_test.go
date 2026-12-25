@@ -94,6 +94,8 @@ func noRun(context.Context, *repository.Job) error { return nil }
 // Registration: a kind may name an integration only when the engine has the
 // gate, and only one the gate knows. (Before K4 no kind could carry one.)
 func TestKindNamesOnlyAKnownIntegration(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	env := newJobsEnv(t)
 	bare := NewJobEngine(env.Repo, env.Mark, time.Now, time.Second)
 	k := JobKind{Name: "probe.read", Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: time.Minute, Run: noRun, Integration: "ia"}
@@ -114,6 +116,7 @@ func TestKindNamesOnlyAKnownIntegration(t *testing.T) {
 // The revoke ends the open jobs of its integration and no other. A running job
 // with a call in flight is left for lease recovery, which makes it unknown.
 func TestRevokeEndsOnlyItsJobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	x.kind(t, "probe.a_read", "ia", repository.ClassRead, noRun)
@@ -187,6 +190,7 @@ func TestRevokeEndsOnlyItsJobs(t *testing.T) {
 // A job made after the revoke (the next slot), and a job a restored database
 // brings back, are held at the next claim, and turning on again re-opens nothing.
 func TestClosedIntegrationHoldsLaterJobsAndTurnOnReopensNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	ran := 0
@@ -215,6 +219,7 @@ func TestClosedIntegrationHoldsLaterJobsAndTurnOnReopensNothing(t *testing.T) {
 // The gate commits every time. A failing or refused end of jobs leaves the
 // revoke unfinished (access stays off) and RetryPending finishes it.
 func TestRevokeCommitsWhenJobsCannotEnd(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	x.kind(t, "probe.a_read", "ia", repository.ClassRead, noRun)
@@ -248,6 +253,7 @@ func TestRevokeCommitsWhenJobsCannotEnd(t *testing.T) {
 // Gate check 3: a running job loses its work context when the gate closes, even
 // if the end of jobs failed, within one renewal.
 func TestRenewalStopsWhenGateCloses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 300*time.Millisecond, true)
 	started, done := make(chan struct{}), make(chan struct{})
@@ -297,6 +303,7 @@ func (a *holdAdapter) Query(context.Context, repository.Effect) (QueryAnswer, er
 }
 
 func TestPermitUseRefusesAfterRevoke(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, true)
 	ad := &holdAdapter{reached: make(chan struct{}), go_: make(chan struct{})}
@@ -321,6 +328,7 @@ func TestPermitUseRefusesAfterRevoke(t *testing.T) {
 // A second process: the revoke is made elsewhere (only the database row and the
 // marker exist here, no latch). Claim and Permit read them fresh.
 func TestSecondProcessSeesTheRevoke(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	x.kind(t, "probe.a_read", "ia", repository.ClassRead, noRun)
@@ -338,6 +346,7 @@ func TestSecondProcessSeesTheRevoke(t *testing.T) {
 
 // Training sync names Hevy (the one kind that carries an integration today).
 func TestTrainingStepNamesHevy(t *testing.T) {
+	t.Parallel()
 	x := newIntegEnv(t, time.Second, true)
 	x.Gate.known[IntegrationHevy] = true
 	if err := RegisterReconcileKinds(x.E, &fakeTraining{}, time.UTC); err != nil {
@@ -383,6 +392,7 @@ func (g *brokenGate) Revoked(ctx context.Context, n string) (bool, error) {
 // C4 / rework 1: a gate read that FAILS refuses the claim but ends nothing;
 // the jobs wait and run again once the read works. Only a real revoke ends them.
 func TestFailedGateReadEndsNothingAndRetries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	bg := &brokenGate{Integrations: x.Gate}
@@ -414,6 +424,7 @@ func TestFailedGateReadEndsNothingAndRetries(t *testing.T) {
 
 // C4: an unknown-effect job, a retry-waiting job and a held job.
 func TestRevokeWithUnknownRetryWaitingAndHeldJobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	x.kind(t, "probe.a_fx", "ia", repository.ClassEffect, nil)
@@ -461,6 +472,7 @@ func TestRevokeWithUnknownRetryWaitingAndHeldJobs(t *testing.T) {
 // C4: a request that ignores cancel. Its work never returns, so only the lost
 // renewal ends the job: out of 'running' by t+60 s on the fake clock.
 func TestRequestThatIgnoresCancelLeavesRunningWithin60s(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	release := make(chan struct{})
@@ -495,6 +507,7 @@ func TestRequestThatIgnoresCancelLeavesRunningWithin60s(t *testing.T) {
 // C4: the second process. This engine has no latch; the revoke is only in the
 // database row (and the marker). Permit.Use must still refuse.
 func TestSecondProcessPermitRefuses(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, true)
 	ad := &holdAdapter{reached: make(chan struct{}), go_: make(chan struct{})}
@@ -517,6 +530,7 @@ func TestSecondProcessPermitRefuses(t *testing.T) {
 
 // C4: a transport without an integration fails, at build and at request time.
 func TestTransportWithoutIntegrationFails(t *testing.T) {
+	t.Parallel()
 	x := newIntegEnv(t, time.Second, false)
 	p := Profile{Integration: "", Ops: HevyProfile().Ops}
 	tok := func(context.Context) (sealbox.Secret, error) {
@@ -556,6 +570,7 @@ func (a *queryAdapter) Query(context.Context, repository.Effect) (QueryAnswer, e
 }
 
 func TestReconcileUnknownAsksOnlyWhileOn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	ad := &queryAdapter{integ: "ia"}
@@ -593,6 +608,7 @@ func TestReconcileUnknownAsksOnlyWhileOn(t *testing.T) {
 // A gate read that fails for several renewals, then recovers, neither cancels
 // the running attempt nor counts a failure: the job completes with failures=0.
 func TestRenewalKeepsGoingThroughFailedGateReads(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 300*time.Millisecond, true) // renew every 100 ms
 	bg := &brokenGate{Integrations: x.Gate}
@@ -636,6 +652,7 @@ func (a *flipAdapter) Query(context.Context, repository.Effect) (QueryAnswer, er
 // GYST-286: a gate read that fails at the start of Process gives the claimed
 // job back to ready (due one tick later), counts no failure and runs nothing.
 func TestFailedGateReadAtStartReleasesJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	bg := &brokenGate{Integrations: x.Gate}
@@ -670,6 +687,7 @@ func TestFailedGateReadAtStartReleasesJob(t *testing.T) {
 // GYST-286: the same for the check between effects. The sent effect stays sent,
 // the planned rest stays planned, the job is ready and no failure is counted.
 func TestFailedGateReadBetweenEffectsReleasesJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	bg := &brokenGate{Integrations: x.Gate}

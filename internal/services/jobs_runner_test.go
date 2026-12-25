@@ -129,6 +129,8 @@ func (f *laneFixture) state(id int64) string {
 // c1: in every lane a job is claimed within 60 s of its time, once; the fake
 // clock moves in 5 s ticks.
 func TestJobLanesClaimWithin60s(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	f := newLaneFixture(t)
 	t0 := f.Clk.Now()
 	due := t0.Add(30 * time.Second)
@@ -170,6 +172,7 @@ func TestJobLanesClaimWithin60s(t *testing.T) {
 
 // c1: after downtime the jobs that came due meanwhile are claimed within 60 s of the start, once.
 func TestJobLanesAfterDowntime(t *testing.T) {
+	t.Parallel()
 	f := newLaneFixture(t)
 	due := f.Clk.Now().Add(-3 * time.Hour)
 	var ids []int64
@@ -192,6 +195,7 @@ func TestJobLanesAfterDowntime(t *testing.T) {
 
 // c1: the clock set back, then far ahead: no double run and no stuck lease.
 func TestJobClockSetBackAndAhead(t *testing.T) {
+	t.Parallel()
 	f := newLaneFixture(t)
 	t0 := f.Clk.Now()
 	id := f.enqueue(t, 1, "lane.normal", repository.LaneNormal, repository.ClassInternal, t0)
@@ -229,6 +233,7 @@ func TestJobClockSetBackAndAhead(t *testing.T) {
 // minutes. A critical effect job still goes out within 60 s of its time, on a
 // lane of its own, while the normal lane also keeps working.
 func TestJobCriticalLaneIgnoresBlockedAILane(t *testing.T) {
+	t.Parallel()
 	f := newLaneFixture(t)
 	t0 := f.Clk.Now()
 	for i := 0; i < 10; i++ {
@@ -265,6 +270,7 @@ func TestJobCriticalLaneIgnoresBlockedAILane(t *testing.T) {
 }
 
 // N11: a worker whose code ignores cancel is replaced once, counted; Close returns within the bound.
+// Not parallel (GYST-329): asserts a wall-clock bound (time.Since), which parallel load would break.
 func TestJobWorkerReplacedOnceAndCloseBounded(t *testing.T) {
 	f := newLaneFixture(t)
 	f.R.ReplaceAfter = 150 * time.Millisecond
@@ -285,6 +291,7 @@ func TestJobWorkerReplacedOnceAndCloseBounded(t *testing.T) {
 
 // A panic in a lane's job is a failure of that job and the worker goes on.
 func TestJobPanicInLaneKeepsWorkerAlive(t *testing.T) {
+	t.Parallel()
 	f := newLaneFixture(t)
 	f.E.Register(JobKind{Name: "lane.panic", Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: time.Minute, Run: func(context.Context, *repository.Job) error { panic("value") }})
 	t0 := f.Clk.Now()
@@ -303,6 +310,7 @@ func TestJobPanicInLaneKeepsWorkerAlive(t *testing.T) {
 // running when Close is called must finish before Close returns, so nothing
 // writes after the database is closed and its folder removed.
 func TestRunnerCloseWaitsForAnInFlightClaim(t *testing.T) {
+	t.Parallel()
 	f := newLaneFixture(t)
 	var started, finished atomic.Bool
 	if err := f.E.Register(JobKind{Name: "probe.slow", Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: time.Minute,
@@ -327,6 +335,7 @@ func TestRunnerCloseWaitsForAnInFlightClaim(t *testing.T) {
 }
 
 // A claim that never returns does not hang Close: it gives up at its bound.
+// Not parallel (GYST-329): asserts a wall-clock bound (time.Since), which parallel load would break.
 func TestRunnerCloseIsBoundedWhenAClaimIsStuck(t *testing.T) {
 	f := newLaneFixture(t)
 	f.enqueue(t, 1, "ai.blocked", repository.LaneAI, repository.ClassRead, f.Clk.Now())
