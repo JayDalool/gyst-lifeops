@@ -11,11 +11,15 @@ import (
 
 // ViewTurn is one line of the page.
 type ViewTurn struct {
-	Role    string // "user" or "assistant"
-	Text    string
-	Notice  bool   // a fixed sentence of the server, not the model's words
-	Looked  string // "Looked at: Tasks, Prayer times", replies only
-	LeftOut bool   // the reply left some items out
+	Role   string // "user" or "assistant"
+	Text   string
+	Notice bool   // a fixed sentence of the server, not the model's words
+	Looked string // "Looked at: Tasks, Prayer times", replies only
+	// Detail is display-only: for a withheld notice, which tool or request part
+	// and which guard kind held it (GYST-313). Built from stored names; never part
+	// of the notice text, the history sent to the AI, or a log.
+	Detail  string
+	LeftOut bool // the reply left some items out
 	Last    bool
 	// Cards are the proposals this reply made, from stored rows only (GYST-269).
 	Cards      []approvals.Card
@@ -66,6 +70,9 @@ func (s *Service) View() ([]ViewTurn, error) {
 		if secretary.Guard(r.Text) {
 			v.Text, v.Notice = HiddenText, true
 		}
+		if r.Role == "assistant" && v.Notice && r.Text == secretary.ErrWithheld.Error() {
+			v.Detail = withheldDetail(r)
+		}
 		if r.Role == "assistant" && !v.Notice {
 			v.Looked = lookedLine(r)
 			v.LeftOut = r.LeftOut > 0
@@ -79,6 +86,22 @@ func (s *Service) View() ([]ViewTurn, error) {
 		out[n-1].Last = true
 	}
 	return out, nil
+}
+
+func withheldDetail(r repository.AssistantTurn) string {
+	var by, kind string
+	for _, m := range r.LookedAt {
+		switch {
+		case strings.HasPrefix(m, markBy):
+			by = strings.TrimPrefix(m, markBy)
+		case strings.HasPrefix(m, markKind):
+			kind = strings.TrimPrefix(m, markKind)
+		}
+	}
+	if !markOK(by) || !markOK(kind) {
+		return ""
+	}
+	return "Withheld by " + by + ": " + kind + "."
 }
 
 func lookedLine(r repository.AssistantTurn) string {

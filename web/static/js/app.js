@@ -569,13 +569,17 @@
   function initShellClearance() {
     var header = document.querySelector(".gyst-topbar");
     var nav = document.querySelector(".gyst-primary");
+    var bar = document.querySelector(".gyst-projects-subnav");
     if (!header || !nav || !("ResizeObserver" in window)) return;
     var observer = new ResizeObserver(function () {
+      // GYST-190: the Projects bar wraps to more rows at large text; the Galaxy stage must give back its real height (on body: the 52px fallback rule is on body.galaxy-page).
+      if (bar && document.body.classList.contains("galaxy-page")) document.body.style.setProperty("--gyst-subnav-clearance", Math.ceil(bar.getBoundingClientRect().height) + "px");
       document.documentElement.style.setProperty("--gyst-header-clearance", Math.ceil(header.getBoundingClientRect().height) + "px");
       document.documentElement.style.setProperty("--gyst-nav-clearance", (window.matchMedia("(min-width: 1024px)").matches ? 0 : Math.ceil(nav.getBoundingClientRect().height)) + "px");
     });
     observer.observe(header);
     observer.observe(nav);
+    if (bar) observer.observe(bar);
   }
 
   // §L check-off: animate on the current page, then submit the same form.
@@ -666,11 +670,103 @@
       var d = appDay();
       return d ? d !== day : new Date().toDateString() !== loaded;
     }
-    function check() {
-      if (document.visibilityState === "visible" && changed()) location.reload();
+
+    // GYST-248 c25: a reload must never throw away typed text. An open sheet or
+    // dialog, or a field the person has changed, keeps the page and its values;
+    // the notice below tells them instead.
+    function hasDraft() {
+      if (document.querySelector("dialog[open]")) return true;
+      var fields = document.querySelectorAll("input, textarea");
+      for (var i = 0; i < fields.length; i++) {
+        var f = fields[i], type = (f.type || "text").toLowerCase();
+        if (type === "hidden" || type === "checkbox" || type === "radio" || type === "submit" || type === "button") continue;
+        if (f.closest && f.closest("dialog:not([open])")) continue;
+        if (f.value && f.value !== f.defaultValue) return true;
+      }
+      return false;
     }
-    document.addEventListener("visibilitychange", check);
-    window.addEventListener("pageshow", function (e) { if (e.persisted) check(); });
+    var notice = null;
+    function showNotice() {
+      if (notice || !document.createElement || !document.body) return;
+      notice = document.createElement("div");
+      notice.className = "lifeops-toast day-notice is-visible";
+      notice.setAttribute("role", "status");
+      var text = document.createElement("span");
+      text.textContent = "A new day has started. Finish what you are typing, then refresh.";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn sm";
+      btn.textContent = "Refresh";
+      btn.addEventListener("click", function () { location.reload(); });
+      notice.appendChild(text);
+      notice.appendChild(btn);
+      document.body.appendChild(notice);
+    }
+    // True when the day has rolled over and the page must not write: it
+    // reloads when nothing is being typed, otherwise it shows the notice.
+    function rollover() {
+      if (!changed()) return false;
+      if (hasDraft()) showNotice(); else location.reload();
+      return true;
+    }
+    // c21: also before a covered action submits, so a tap in the instant
+    // before the timer fires cannot save to the old day. Only forms that carry
+    // the rendered day's occurrence or log date are current-day actions;
+    // deliberately dated forms are left alone (c26). The server guard remains
+    // the backstop.
+    function guardSubmit(event) {
+      var form = event.target;
+      if (!form || !form.querySelector) return;
+      // The marker is not always a wrapper (Tasks carries it on an empty node), so
+      // "on this page" means inside the main region or the launcher.
+      if (!form.closest || !form.closest("main, [data-day-page], [data-command-palette]")) return;
+      if (!form.querySelector('input[name="occurrence_date"], input[name="log_date"]')) return;
+      if (!rollover()) return;
+      event.preventDefault();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    }
+    // Exposed for charts.js, whose tracker taps are fetches, not form submits.
+    window.GystDay = { stale: rollover };
+
+    var timer = 0;
+    // c21: a page left in the foreground rolls over at the server's instant
+    // without waiting for a visibility change. setTimeout caps near 24.8 days.
+    function arm() {
+      clearTimeout(timer);
+      if (isNaN(ends) || document.visibilityState !== "visible") return;
+      var wait = ends - Date.now();
+      if (wait <= 0) return;
+      timer = setTimeout(function () { check(); arm(); }, Math.min(wait + 250, 2147483647));
+    }
+    function check() {
+      if (document.visibilityState === "visible") rollover();
+    }
+    document.addEventListener("visibilitychange", function () { check(); arm(); });
+    window.addEventListener("pageshow", function (e) { if (e.persisted) { check(); arm(); } });
+    document.addEventListener("submit", guardSubmit, true);
+    // Only on the server's instant: the browser-zone fallback may disagree with
+    // the server's day by itself and would reload the fresh page in a loop.
+    if (!isNaN(ends)) check();
+    arm();
+  }
+
+  // GYST-248 c28: a form post refused for a stale day comes back with
+  // ?stale=day. The fresh page says so and drops the marker from the address,
+  // so a later refresh does not repeat the message.
+  function initStaleNotice() {
+    var u;
+    try { u = new URL(location.href); } catch (_) { return; }
+    if (u.searchParams.get("stale") !== "day") return;
+    try {
+      u.searchParams.delete("stale");
+      history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+    } catch (_) {}
+    if (!document.createElement || !document.body) return;
+    var el = document.createElement("div");
+    el.className = "lifeops-toast day-notice is-visible";
+    el.setAttribute("role", "status");
+    el.textContent = "The day changed, so nothing was saved. This page is up to date; try again.";
+    document.body.appendChild(el);
   }
 
   // Offline banner (VN-022, 13 §17): shown while the browser reports offline,
@@ -678,7 +774,17 @@
   function initOfflineBanner() {
     var banner = document.querySelector("[data-gyst-offline]");
     if (!banner) return;
-    function sync() { banner.hidden = navigator.onLine !== false; }
+    // GYST-346: navigator.onLine is only "no network interface"; it reads false on some reachable setups
+    // (VPN, LAN-only), which showed this banner on a working page. It now shows only when the server
+    // itself cannot be reached.
+    var probe = 0;
+    function sync() {
+      var mine = ++probe;
+      if (navigator.onLine !== false) { banner.hidden = true; return; }
+      fetch("/healthz", {cache: "no-store"}).then(
+        function () { if (mine === probe) banner.hidden = true; },
+        function () { if (mine === probe) banner.hidden = false; });
+    }
     window.addEventListener("online", sync);
     window.addEventListener("offline", sync);
     window.addEventListener("pageshow", sync);
@@ -688,6 +794,7 @@
   function init() {
     document.querySelectorAll("[data-map-v2]").forEach(function (m) { initMap(m); });
     initDayReload();
+    initStaleNotice();
     initMisc();
     initDeviceAlerts();
     initShellClearance();
