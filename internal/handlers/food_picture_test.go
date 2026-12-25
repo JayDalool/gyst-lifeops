@@ -116,7 +116,7 @@ func TestFoodPictureSearchRows(t *testing.T) {
 			Credit string `json:"credit"`
 		} `json:"picture"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &found); err != nil || len(found) != 3 {
+	if err := json.Unmarshal(w.Body.Bytes(), &found); err != nil || len(found) != 4 { // GYST-181: the weightless My food is now offered by the serving
 		t.Fatalf("find list %v err %v: %s", len(found), err, w.Body.String())
 	}
 	for _, f := range found {

@@ -86,7 +86,7 @@ func TestCameraRoundingGoldenTableServerSide(t *testing.T) {
 			return &v
 		})
 		ci := services.CameraItem{Name: row.Food, Grams: grams, Nutrients: posted}
-		if err := h.linkPrefill(&ci, "nf:"+strconv.FormatInt(f.ID, 10)); err != nil {
+		if err := h.linkPrefill(&ci, "nf:"+strconv.FormatInt(f.ID, 10), "", nil); err != nil {
 			t.Fatalf("%s at %s g: old-script request refused: %v", row.Food, row.GramsTyped, err)
 		}
 		if ci.FoodID == nil || ci.NutritionProv != "database" {

@@ -195,7 +195,7 @@ type healthFoodsData struct {
 
 func foodFormFrom(r *http.Request) services.HealthFoodForm {
 	return services.HealthFoodForm{Name: r.PostFormValue("name"), Serving: r.PostFormValue("serving"), Kcal: r.PostFormValue("kcal"), Protein: r.PostFormValue("protein"),
-		Carbs: r.PostFormValue("carbs"), Fat: r.PostFormValue("fat"), Fiber: r.PostFormValue("fiber"), Notes: r.PostFormValue("notes"), Active: r.PostFormValue("active") != "0"}
+		Carbs: r.PostFormValue("carbs"), Fat: r.PostFormValue("fat"), Fiber: r.PostFormValue("fiber"), ServingGrams: r.PostFormValue("serving_grams"), Basis: r.PostFormValue("basis"), Notes: r.PostFormValue("notes"), Active: r.PostFormValue("active") != "0"}
 }
 
 // healthFoods lists foods and adds one.

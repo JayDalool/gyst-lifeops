@@ -262,3 +262,36 @@ func TestChecklistToggleConcurrent(t *testing.T) {
 		t.Fatalf("items %+v", items)
 	}
 }
+
+// GYST-181: the weight and the per-100 g basis reach storage through the form
+// handler. The form field and its label are the screen slice; this pins the
+// server side with fictional values.
+func TestFoodsWeightStoredFromTheForm(t *testing.T) {
+	h := testHandler(t)
+	add := url.Values{"name": {"Test powder"}, "serving": {"1 scoop (30 g)"}, "serving_grams": {"40"}, "basis": {"per100"}, "kcal": {"250"}, "active": {"1"}}
+	if w := cfgPost(h, "/health/foods", add, "http://example.com"); w.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d %s", w.Code, w.Body.String())
+	}
+	foods, _ := h.Service.Repo.ListHealthFoods(true)
+	if len(foods) != 1 || foods[0].ServingGrams == nil || *foods[0].ServingGrams != 40 || *foods[0].Kcal != 100 {
+		t.Fatalf("stored %+v", foods)
+	}
+	id := idString(foods[0].ID)
+	// A weight-only edit leaves the values; a blank weight clears it to unknown.
+	if w := cfgPost(h, "/health/foods/"+id, url.Values{"name": {"Test powder"}, "kcal": {"100"}, "serving_grams": {"50"}, "active": {"1"}}, ""); w.Code != http.StatusSeeOther {
+		t.Fatalf("edit: %d", w.Code)
+	}
+	if f, _ := h.Service.Repo.GetHealthFood(foods[0].ID); *f.ServingGrams != 50 || *f.Kcal != 100 {
+		t.Fatalf("weight-only edit: %+v", f)
+	}
+	if w := cfgPost(h, "/health/foods/"+id, url.Values{"name": {"Test powder"}, "kcal": {"100"}, "serving_grams": {""}, "active": {"1"}}, ""); w.Code != http.StatusSeeOther {
+		t.Fatalf("clear: %d", w.Code)
+	}
+	if f, _ := h.Service.Repo.GetHealthFood(foods[0].ID); f.ServingGrams != nil {
+		t.Fatalf("a blank weight must be unknown, got %v", *f.ServingGrams)
+	}
+	bad := url.Values{"name": {"Test bad"}, "serving_grams": {"0"}, "active": {"1"}}
+	if w := cfgPost(h, "/health/foods", bad, "http://example.com"); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Weight is a number of grams from 1 to 5000") {
+		t.Fatalf("weight 0: %d", w.Code)
+	}
+}

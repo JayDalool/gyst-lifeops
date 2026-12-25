@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/services"
 )
 
 // GYST-180 (code review IN-C): every place that shows a food total carries its
@@ -67,5 +69,47 @@ func TestEstimatePlanComparisonRendered(t *testing.T) {
 	h.Service.Clock = saved
 	if !strings.Contains(estGetPage(t, h, "/health/plan"), "Includes AI estimates on 1 of 1 days counted") {
 		t.Error("the plan comparison on the page is not labelled")
+	}
+}
+
+// GYST-181 c6: My food rows (grams from a photo, and by the serving) sit beside
+// one AI-estimate row. Each place keeps its own label, and the label counts only
+// the AI row: a My food's numbers are the owner's, never an estimate. Fictional.
+func TestEstimateLabelsIgnoreMyFoodRows(t *testing.T) {
+	h, _ := diaryHandlerWithSyncedDay(t)
+	addEstimateMeal(t, h, "b", 200)
+	weighted := models.HealthFood{Name: "Test powder", Active: true, Kcal: estCP(100), ProteinG: estCP(20), ServingGrams: estCP(40)}
+	loose := models.HealthFood{Name: "Test loose", Active: true, Kcal: estCP(150), ProteinG: estCP(10)}
+	for _, f := range []*models.HealthFood{&weighted, &loose} {
+		if err := h.Service.Repo.CreateHealthFood(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := []services.CameraItem{
+		// AI grams accepted on a weighted My food: the grams are labelled in the review, not counted.
+		{Name: "Test powder", Grams: 40, AIEstGrams: estCP(40), Nutrients: models.Nutrients{Kcal: estCP(100), ProteinG: estCP(20)}, MyFood: &weighted},
+		{Name: "Test loose", Unit: "serving", Servings: 1, Nutrients: models.Nutrients{Kcal: estCP(150), ProteinG: estCP(10)}, MyFood: &loose},
+	}
+	if _, err := h.Service.AddCameraMeal(context.Background(), services.DiaryActor{}, services.CameraMeal{IdempotencyKey: strings.Repeat("c", 32), MealSlot: "lunch", Items: items}); err != nil {
+		t.Fatal(err)
+	}
+	const note = "Includes AI estimates: 1 item, about 200 kcal"
+	for _, c := range []struct{ page, name, from, to, want string }{
+		{"/health", "Eaten", `<div class="eaten">`, `<div class="burn">`, note},
+		{"/health", "Macros", `<h2 id="macros-title"`, `</section>`, note},
+		{"/health/nutrition", "Macros", `id="macro-estimate"`, "</p>", note},
+		{"/health/nutrition", "Diary", `id="diary-estimate"`, "</p>", note},
+		{"/health/nutrition", "Close the protein gap", `id="gap-title"`, `</section>`, "Today&#39;s food includes AI estimates: 1 item, about 200 kcal"},
+		{"/health/nutrition", "Last 7 days", `id="week-title"`, `</section>`, "Includes AI estimates on 1 of 7 days"},
+	} {
+		if s := betweenOn(t, c.page, estGetPage(t, h, c.page), c.from, c.to); !strings.Contains(s, c.want) {
+			t.Errorf("%s on %s changed with My food rows: lacks %q", c.name, c.page, c.want)
+		}
+	}
+	if s := betweenOn(t, "/health", estGetPage(t, h, "/health"), `<div class="bal">`, `</dl>`); !strings.Contains(s, "AI estimates included") {
+		t.Error("Balance lost its label")
+	}
+	if view := estTodayView(t, h); view.Estimated.Items != 1 {
+		t.Errorf("estimated items %d, want 1: My food rows are not estimates", view.Estimated.Items)
 	}
 }
