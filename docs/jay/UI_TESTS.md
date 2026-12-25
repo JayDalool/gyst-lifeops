@@ -1,3 +1,4 @@
+- [ ] GYST-333 · Plan > Cycle comparison: separate Calories and Protein AI notes, only where that value is AI; 390 and 1280 · /health/plan
 - [ ] GYST-267 · Ask Secretary about Gmail and Outlook; no Settings pointer · /assistant
 - [ ] GYST-323 · Settings > Secretary > Mail On/Off with password; ask about email, no card · /settings#secretary-mail
 - [ ] GYST-336 · Settings > Google Calendar header says Connected when connected · /settings#integrations

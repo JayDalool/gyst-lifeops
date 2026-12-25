@@ -25,8 +25,9 @@ type cycleComparison struct {
 	WeightStart, WeightEnd                 string
 	DaysUsed                               int
 	DaysText                               string
-	// EstimateNote is "Includes AI estimates on 2 of 5 days counted" (GYST-180).
-	EstimateNote string
+	// KcalEstimateNote and ProteinEstimateNote name the value and count only
+	// days whose own value includes an AI amount (GYST-333). Fibre is never AI.
+	KcalEstimateNote, ProteinEstimateNote string
 }
 
 type runningMean struct {
@@ -102,18 +103,22 @@ func buildCycleComparison(c models.HealthCycle, days []models.DayIntake, weights
 		}
 	}
 	var kcal, protein, fiber runningMean
-	estimated := 0
+	estKcal, estProtein := 0, 0
 	for _, d := range days {
 		if d.Date == today || !dayComplete(d, loc) {
 			continue
 		}
 		v.DaysUsed++
-		if d.Estimated.Items > 0 {
-			estimated++
+		if d.Estimated.Kcal != nil {
+			estKcal++
 		}
 		kcal.add(d.Counted.Kcal)
 		// A sum with a gap (an item without that nutrient) is partial: skip it.
 		if d.Missing.ProteinG == 0 {
+			// Same day set as the protein average, so the note's denominator matches it.
+			if d.Counted.ProteinG != nil && d.Estimated.ProteinG != nil {
+				estProtein++
+			}
 			protein.add(d.Counted.ProteinG)
 		}
 		if d.Missing.FiberG == 0 {
@@ -122,7 +127,8 @@ func buildCycleComparison(c models.HealthCycle, days []models.DayIntake, weights
 	}
 	// Protein and fibre average only the complete days that recorded them.
 	v.AvgKcal, v.AvgProtein, v.AvgFiber = kcal.text(" kcal", true), protein.text(" g", false), fiber.text(" g", false)
-	v.EstimateNote = estimateDaysNote(estimated, v.DaysUsed, "counted")
+	v.KcalEstimateNote = estimateValueDaysNote("Calories", estKcal, v.DaysUsed)
+	v.ProteinEstimateNote = estimateValueDaysNote("Protein", estProtein, protein.n)
 	switch v.DaysUsed {
 	case 0:
 		v.DaysText = "No complete days counted"
