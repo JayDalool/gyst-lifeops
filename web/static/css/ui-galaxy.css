@@ -65,7 +65,8 @@
  :root body.galaxy-page .galaxy-actions a { font-size:.75rem; padding:8px 10px; }
  :root body.galaxy-page .galaxy-controls { top:12px; bottom:auto; right:12px; flex-direction:column; align-items:flex-end; gap:6px; }
  :root body.galaxy-page .galaxy-status { left:12px; right:12px; bottom:12px; width:auto; transform:none; text-align:left; font-size:.75rem; }
- :root body.galaxy-page .galaxy-legend { top:12px; bottom:auto; left:12px; right:auto; }
+ /* GYST-347: the legend shares the top row with the zoom column on the right. At 200% text its one-line width ran under those buttons and hid "Locked". It now wraps inside the space left of the buttons (6.5rem tracks the button column as text grows). */
+ :root body.galaxy-page .galaxy-legend { top:12px; bottom:auto; left:12px; right:auto; flex-wrap:wrap; row-gap:2px; max-width:calc(100% - 32px - 6.5rem); }
  :root body.galaxy-page .galaxy-context { position:relative; inset:auto; width:auto; max-height:none; margin:12px var(--galaxy-gutter,12px); padding:16px; }
  :root body.galaxy-page .galaxy-context[hidden] { display:none; }
  :root body.galaxy-page .galaxy-context :is(button,.btn) { min-height:44px; min-width:44px; }

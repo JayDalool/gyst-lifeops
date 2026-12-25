@@ -397,3 +397,20 @@ var galaxySceneHashes = map[string]string{
 
 // app.js is shared by every page, so only initShellClearance is pinned (GYST-190), not the whole file.
 const initShellClearanceHash = "29db74d8119cb7e3841135efe044f0ec003140834abd0605893483f50264fd70"
+
+// GYST-347: at 200% text and 375 wide the zoom buttons covered the "Locked" legend label. On phones the legend must wrap
+// inside the room left of the button column instead of running under it.
+func TestGalaxyLegendStaysClearOfZoomButtons(t *testing.T) {
+	b, _ := os.ReadFile("../../web/static/css/ui-galaxy.css")
+	s := string(b)
+	i := strings.Index(s, ":root body.galaxy-page .galaxy-legend { top:12px;")
+	if i < 0 {
+		t.Fatal("phone legend rule is missing")
+	}
+	rule := s[i : i+strings.Index(s[i:], "}")]
+	for _, want := range []string{"flex-wrap:wrap", "max-width:calc(100% - 32px - 6.5rem)"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("phone legend rule must contain %q so the zoom buttons cannot cover Locked", want)
+		}
+	}
+}
