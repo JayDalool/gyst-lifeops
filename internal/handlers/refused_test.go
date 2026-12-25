@@ -152,3 +152,18 @@ func TestTaskWithoutRequiredProofIsRefusedWithAWayBack(t *testing.T) {
 		t.Fatalf("refused task changed: %+v", got)
 	}
 }
+
+// A page without the opt-in makes Chrome throw "ViewTransition opt-in disabled" when the
+// navigation starts on a page that has it (ui-components.css), so the refused page carries
+// the same rule and the same reduced-motion off switch (GYST-225).
+func TestRefusedPageOptsInToPageTransitions(t *testing.T) {
+	h := testHandler(t)
+	project, item := doneProjectWithMission(t, h)
+	rec := postRaw(h, fmt.Sprintf("/projects/%d/items/%d/complete", project.ID, item.ID), url.Values{})
+	flat := strings.Join(strings.Fields(rec.Body.String()), "")
+	for _, want := range []string{"@view-transition{navigation:auto;}", "@media(prefers-reduced-motion:reduce){@view-transition{navigation:none;}}"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("refused page lacks %s", want)
+		}
+	}
+}
