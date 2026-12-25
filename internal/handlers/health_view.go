@@ -186,6 +186,11 @@ func buildMacro(label string, consumed *float64, target float64, unit string) He
 			Unit: unit,
 		},
 	}
+	// Same small-value rule as the diary line: a real but tiny gram total must
+	// not round down to "0", which reads as "none".
+	if unit == "g" && consumed != nil && *consumed > 0 && *consumed < 0.05 {
+		macro.Consumed.Value = diaryGrams(consumed)
+	}
 	if !macro.Consumed.Present || !macro.Target.Present {
 		// Without both halves there is no meaningful bar or remainder. Showing
 		// a full bar for an unlogged morning would read as "nothing left".
