@@ -294,6 +294,29 @@ func TestRoadmapsBarFollowsPageHead(t *testing.T) {
 	}
 }
 
+// GYST-190: at 200% text on a short portrait phone (375x667, 320x568) the stage clipped zoom-out and Reset view.
+// The fix lives in one portrait-phone query; landscape (844x390) and 768px+ must keep the unchanged rules above it.
+func TestGalaxyShortPhoneKeepsControlsReachable(t *testing.T) {
+	b, _ := os.ReadFile("../../web/static/css/ui-galaxy.css")
+	s := string(b)
+	i := strings.Index(s, "@media (max-width:767px) and (orientation:portrait) {")
+	if i < 0 {
+		t.Fatal("short portrait phone query is missing")
+	}
+	blk := s[i : i+strings.Index(s[i:], "\n}\n")]
+	if !strings.Contains(blk, ".galaxy-screen { height:auto; min-height:max(calc(420px - var(--gyst-subnav-clearance,0px))") {
+		t.Error("screen must grow (height:auto) on portrait phones so a tall stage is not cut off")
+	}
+	if !strings.Contains(blk, "min-height:max(calc(280px - var(--gyst-subnav-clearance,0px)), 11rem)") {
+		t.Error("stage floor must scale with text size so the controls column fits")
+	}
+	// c2: the base 52px-clearance rules stay exactly as GYST-177 set them.
+	if !strings.Contains(s, "height:max(calc(420px - var(--gyst-subnav-clearance,0px)), calc(100svh - var(--gyst-header-clearance) - var(--gyst-nav-clearance) - var(--gyst-subnav-clearance,0px)));") ||
+		!strings.Contains(s, "min-height:calc(280px - var(--gyst-subnav-clearance,0px));") {
+		t.Error("base Galaxy stage rules must not change")
+	}
+}
+
 // GYST-177: the Galaxy bar is static and outside the stage; the stage gives back its height; scene code is untouched.
 func TestGalaxyProjectsBarRulesAndSceneFiles(t *testing.T) {
 	css, _ := os.ReadFile("../../web/static/css/ui-shell.css")
@@ -321,10 +344,39 @@ func TestGalaxyProjectsBarRulesAndSceneFiles(t *testing.T) {
 	if !strings.Contains(string(gcss), "min-height:calc(280px - var(--gyst-subnav-clearance,0px))") {
 		t.Fatal("stage floor must give the bar's height back too, or the stage overflows the screen on short viewports")
 	}
-	if strings.Count(s, "var(--gyst-subnav-clearance)") != 2 {
-		t.Fatal("both stage height lines (vh and dvh) must subtract the bar")
+	// GYST-190: the stage rule in ui-shell.css was dead (ui-galaxy.css out-ranks it); it must stay gone.
+	if strings.Contains(s, ".galaxy-stage { height") {
+		t.Fatal("ui-shell.css must not size the Galaxy stage; ui-galaxy.css does")
 	}
-	for _, f := range []string{"galaxy.js", "galaxy-camera.js", "galaxy-gestures.js", "app.js"} {
+	// GYST-190: the bar wraps at large text, so its real height is measured and written on body.
+	app, _ := os.ReadFile("../../web/static/js/app.js")
+	as := string(app)
+	fi := strings.Index(as, "  function initShellClearance() {")
+	if fi < 0 {
+		t.Fatal("initShellClearance is missing")
+	}
+	fe := strings.Index(as[fi:], "\n  }\n")
+	if fe < 0 {
+		t.Fatal("initShellClearance end not found")
+	}
+	fn := as[fi : fi+fe+5]
+	for _, w := range []string{
+		`document.querySelector(".gyst-projects-subnav")`,
+		`document.body.classList.contains("galaxy-page")`,
+		`document.body.style.setProperty("--gyst-subnav-clearance", Math.ceil(bar.getBoundingClientRect().height) + "px")`,
+		`observer.observe(bar)`,
+	} {
+		if !strings.Contains(fn, w) {
+			t.Errorf("initShellClearance must contain %s", w)
+		}
+	}
+	if !strings.Contains(as, "\n    initShellClearance();") {
+		t.Error("initShellClearance must still be called")
+	}
+	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(fn))); sum != initShellClearanceHash {
+		t.Errorf("initShellClearance changed (GYST-190 owns it): %s", sum)
+	}
+	for _, f := range []string{"galaxy.js", "galaxy-camera.js", "galaxy-gestures.js"} {
 		got, err := os.ReadFile("../../web/static/js/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -341,5 +393,7 @@ var galaxySceneHashes = map[string]string{
 	"galaxy.js":          "3dd964566261729bb157c7814065973f62bb126229b47d84697c8727e298541f",
 	"galaxy-camera.js":   "1560d2b97f6a34e03a3cf7a3b8212cdcadd8f70af8a83f202cd46fc3fecb05d9",
 	"galaxy-gestures.js": "b874c2b7cc445fa0f074873eaa75bb196d4b888f83dea0fb0b43444142b55fda",
-	"app.js":             "95088adbc8a3c2ea76128eec95663cced19c41a1405eb653e89c8860102b08b0",
 }
+
+// app.js is shared by every page, so only initShellClearance is pinned (GYST-190), not the whole file.
+const initShellClearanceHash = "29db74d8119cb7e3841135efe044f0ec003140834abd0605893483f50264fd70"

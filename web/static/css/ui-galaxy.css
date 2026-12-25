@@ -78,6 +78,11 @@
 :root body.galaxy-page .galaxy-screen { display:flex; flex-direction:column; height:max(calc(420px - var(--gyst-subnav-clearance,0px)), calc(100svh - var(--gyst-header-clearance) - var(--gyst-nav-clearance) - var(--gyst-subnav-clearance,0px))); }
 :root body.galaxy-page .galaxy-screen > .galaxy-hub { flex:none; }
 :root body.galaxy-page .galaxy-screen > .galaxy-stage { flex:1 1 auto; width:auto; height:auto; min-height:calc(280px - var(--gyst-subnav-clearance,0px)); max-height:none; margin:0 var(--galaxy-gutter,0px) var(--galaxy-gutter,0px); border-radius:var(--galaxy-radius,0); box-shadow:var(--galaxy-shadow, inset 0 0 120px rgba(20,47,89,.28)); }
+/* GYST-190: on a short portrait phone at large text the hub and bar leave the stage less than its controls need, and the stage clips them (overflow hidden). Below 768px in portrait the screen may grow past the viewport and the stage floor scales with text size (rem), so zoom-out and Reset view stay reachable by scrolling, as on master. Landscape and 768px+ are untouched on purpose (844x390 keeps its 52px clearance). At normal text the rem floor is below the 280px floor, so nothing changes there. */
+@media (max-width:767px) and (orientation:portrait) {
+ :root body.galaxy-page .galaxy-screen { height:auto; min-height:max(calc(420px - var(--gyst-subnav-clearance,0px)), calc(100svh - var(--gyst-header-clearance) - var(--gyst-nav-clearance) - var(--gyst-subnav-clearance,0px))); }
+ :root body.galaxy-page .galaxy-screen > .galaxy-stage { min-height:max(calc(280px - var(--gyst-subnav-clearance,0px)), 11rem); }
+}
 :root[data-gyst-theme="light"] body.galaxy-page {
   --galaxy-page-bg: var(--gyst-bg); --galaxy-hub-bg: transparent; --galaxy-hub-text: var(--gyst-text); --galaxy-hub-muted: var(--gyst-text-secondary); --galaxy-action-text: var(--gyst-blue);
   --galaxy-gutter: max(16px,var(--gyst-safe-left)); --galaxy-radius: var(--gyst-radius-xl); --galaxy-shadow: var(--gyst-shadow-raised);

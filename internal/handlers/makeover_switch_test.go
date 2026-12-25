@@ -595,8 +595,8 @@ func TestScriptsReadOnlyKnownCustomProperties(t *testing.T) {
 	want := map[string][]string{
 		// Reads: the six chart colours. Write: --value, a number for the old progress orb.
 		"charts.js": {"--chart-text", "--chart-muted", "--chart-border", "--chart-cyan", "--chart-blue", "--chart-purple", "--value"},
-		// Writes: the two shell clearances, measured in px. Reads: --vn-base, twice, for the checklist progress.
-		"app.js":              {"--gyst-header-clearance", "--gyst-nav-clearance", "--vn-base", "--vn-base"},
+		// Writes: the three shell clearances, measured in px. Reads: --vn-base, twice, for the checklist progress.
+		"app.js":              {"--gyst-subnav-clearance", "--gyst-header-clearance", "--gyst-nav-clearance", "--vn-base", "--vn-base"},
 		"completion-toast.js": {"--vn-base"},
 	}
 	entries, err := os.ReadDir("../../web/static/js")
@@ -787,7 +787,7 @@ func TestMakeoverAssetVersions(t *testing.T) {
 	for _, a := range []string{
 		"/static/css/styles.css?v=aurora-1.failtoast-1.daynotice-1", "/static/css/ui-tokens.css?v=aurora-2", "/static/css/ui-accents.css?v=aurora-1",
 		"/static/css/ui-pins.css?v=aurora-1", "/static/css/ui-health-v3.css?v=hv3-16",
-		"/static/css/ui-galaxy.css?v=galaxywin-4", geistURL,
+		"/static/css/ui-galaxy.css?v=galaxywin-5", geistURL,
 	} {
 		if !strings.Contains(layout, `"`+a+`"`) {
 			t.Errorf("layout.html does not load %s", a)
