@@ -1495,20 +1495,24 @@ function chartLabelChecks() {
 // needs the server to fail a probe too. Fails on the old code (it showed on onLine=false with a working server).
 async function offlineBannerChecks() {
   const code = fs.readFileSync('web/static/js/app.js', 'utf8');
+  // serverUp: true (200), false (rejects), 'notok' (503), 'hung' (never settles; a late settle is released by hit.release()).
   async function run(onLine, serverUp) {
-    const banner = {hidden: true}, win = {}; let probes = 0;
+    const banner = {hidden: true}, win = {}; let probes = 0; const calls = [], timers = []; let release = null;
     const sandbox = {
       document: {readyState: 'complete', body: {appendChild() {}}, createElement: () => ({children: [], attrs: {}, setAttribute() {}, appendChild() {}, addEventListener() {}}),
         querySelector: sel => (sel === '[data-gyst-offline]' ? banner : null), querySelectorAll: () => [], addEventListener() {}},
       navigator: {onLine}, location: {href: 'https://gyst.test/health/training'}, history: {state: null, replaceState() {}},
-      fetch: () => { probes++; return serverUp ? Promise.resolve({ok: true}) : Promise.reject(new Error('down')); },
-      setTimeout: () => 1, clearTimeout() {}, Intl, URL, Date,
+      fetch: (url, opts) => { probes++; calls.push([url, opts]);
+        if (serverUp === 'hung') return new Promise((res, rej) => { release = () => rej(new Error('late')); });
+        if (serverUp === 'notok') return Promise.resolve({ok: false, status: 503});
+        return serverUp ? Promise.resolve({ok: true}) : Promise.reject(new Error('down')); },
+      setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length; }, clearTimeout() {}, Intl, URL, Date,
       addEventListener: (n, f) => { win[n] = f; },
     };
     sandbox.window = sandbox;
     vm.runInNewContext(code, sandbox);
     await new Promise(r => setImmediate(r));
-    return {banner, probes, win, sandbox};
+    return {banner, probes, win, sandbox, calls, timers, late: () => release && release()};
   }
   let r = await run(true, true);
   assert.equal(r.banner.hidden, true, 'online: no banner'); assert.equal(r.probes, 0, 'online: no probe');
@@ -1516,7 +1520,22 @@ async function offlineBannerChecks() {
   assert.equal(r.banner.hidden, true, 'onLine false but the server answers: no banner');
   r = await run(false, false);
   assert.equal(r.banner.hidden, false, 'onLine false and the server unreachable: banner shows');
+  assert.equal(r.calls[0][0], '/healthz', 'the probe asks /healthz');
+  assert.equal(r.calls[0][1] && r.calls[0][1].cache, 'no-store', 'the probe is cache no-store');
   r.sandbox.navigator.onLine = true; r.win.online(); await new Promise(x => setImmediate(x));
   assert.equal(r.banner.hidden, true, 'back online hides it');
+  r = await run(false, 'notok');
+  assert.equal(r.banner.hidden, false, 'a non-OK probe answer shows the banner');
+  r = await run(false, 'hung');
+  assert.equal(r.banner.hidden, true, 'a hung probe has not decided yet');
+  const t = r.timers.find(x => x.ms >= 1000 && x.ms <= 10000);
+  assert.ok(t, 'a hung probe gets a timeout of 1-10 seconds');
+  t.f(); await new Promise(x => setImmediate(x));
+  assert.equal(r.banner.hidden, false, 'a hung probe shows the banner after the timeout');
+  // A late probe result must not undo or redo what the online event decided.
+  r.sandbox.navigator.onLine = true; r.win.online(); await new Promise(x => setImmediate(x));
+  assert.equal(r.banner.hidden, true, 'online hides it after a timeout');
+  r.late(); await new Promise(x => setImmediate(x));
+  assert.equal(r.banner.hidden, true, 'a late probe failure does not re-show the banner after online');
 }
 (async()=>{await workerChecks();await offlineBannerChecks();signinChecks();tapTargetChecks();themeChecks();keyboardChecks();allPagesChecks();motionChecks();toastChecks();await failureToastChecks();overlayChecks();launcherChecks();await launcherRaceChecks();dayReloadChecks();dayRolloverChecks();chartLabelChecks();await deviceAlertChecks();console.log('UI shell: private/offline cache policy, 44px tap targets, appearance setting, motion preference, completion toast, overlay helpers, launcher, All pages filter, day reload, chart axis labels and device alerts passed, and the offline page and show-password script are inert');})().catch(error=>{console.error(error);process.exitCode=1;});

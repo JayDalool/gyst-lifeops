@@ -781,9 +781,15 @@
     function sync() {
       var mine = ++probe;
       if (navigator.onLine !== false) { banner.hidden = true; return; }
-      fetch("/healthz", {cache: "no-store"}).then(
-        function () { if (mine === probe) banner.hidden = true; },
-        function () { if (mine === probe) banner.hidden = false; });
+      // GYST-350: a hung server must not keep the banner hidden until the browser's own long fetch timeout;
+      // no answer in 3 s, or a non-OK answer, counts as unreachable.
+      var done = false;
+      function settle(up) { if (done) return; done = true; if (mine === probe) banner.hidden = up; }
+      var ctl = typeof AbortController === "function" ? new AbortController() : null;
+      setTimeout(function () { settle(false); if (ctl) ctl.abort(); }, 3000);
+      fetch("/healthz", ctl ? {cache: "no-store", signal: ctl.signal} : {cache: "no-store"}).then(
+        function (res) { settle(!!(res && res.ok)); },
+        function () { settle(false); });
     }
     window.addEventListener("online", sync);
     window.addEventListener("offline", sync);
