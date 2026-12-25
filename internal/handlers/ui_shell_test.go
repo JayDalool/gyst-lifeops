@@ -294,6 +294,29 @@ func TestRoadmapsBarFollowsPageHead(t *testing.T) {
 	}
 }
 
+// GYST-190: at 200% text on a short portrait phone (375x667, 320x568) the stage clipped zoom-out and Reset view.
+// The fix lives in one portrait-phone query; landscape (844x390) and 768px+ must keep the unchanged rules above it.
+func TestGalaxyShortPhoneKeepsControlsReachable(t *testing.T) {
+	b, _ := os.ReadFile("../../web/static/css/ui-galaxy.css")
+	s := string(b)
+	i := strings.Index(s, "@media (max-width:767px) and (orientation:portrait) {")
+	if i < 0 {
+		t.Fatal("short portrait phone query is missing")
+	}
+	blk := s[i : i+strings.Index(s[i:], "\n}\n")]
+	if !strings.Contains(blk, ".galaxy-screen { height:auto; min-height:max(calc(420px - var(--gyst-subnav-clearance,0px))") {
+		t.Error("screen must grow (height:auto) on portrait phones so a tall stage is not cut off")
+	}
+	if !strings.Contains(blk, "min-height:max(calc(280px - var(--gyst-subnav-clearance,0px)), 11rem)") {
+		t.Error("stage floor must scale with text size so the controls column fits")
+	}
+	// c2: the base 52px-clearance rules stay exactly as GYST-177 set them.
+	if !strings.Contains(s, "height:max(calc(420px - var(--gyst-subnav-clearance,0px)), calc(100svh - var(--gyst-header-clearance) - var(--gyst-nav-clearance) - var(--gyst-subnav-clearance,0px)));") ||
+		!strings.Contains(s, "min-height:calc(280px - var(--gyst-subnav-clearance,0px));") {
+		t.Error("base Galaxy stage rules must not change")
+	}
+}
+
 // GYST-177: the Galaxy bar is static and outside the stage; the stage gives back its height; scene code is untouched.
 func TestGalaxyProjectsBarRulesAndSceneFiles(t *testing.T) {
 	css, _ := os.ReadFile("../../web/static/css/ui-shell.css")
