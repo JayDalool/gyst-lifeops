@@ -200,3 +200,38 @@ func TestScriptedGuardHelpersSeeViolations(t *testing.T) {
 		t.Fatal("an untagged file reported a build line")
 	}
 }
+
+// GYST-323: the synthetic mail source exists only in the scripted build. These
+// names must appear in no Go file that the plain build compiles, so no route,
+// handler or tool list of a normal build can reach the fixture. The fixture
+// file itself must carry exactly the devscripted tag. The scan reads syntax
+// trees, so a comment that names one is not a hit.
+func TestScriptedMailFixtureIsOnlyInTaggedFiles(t *testing.T) {
+	root := filepath.Join("..", "..")
+	names := map[string]bool{"devScriptedMail": true, "newDevScriptedMail": true, "UseDevScriptedMail": true}
+	rootFiles, _ := filepath.Glob(filepath.Join(root, "*.go"))
+	found := 0
+	for _, p := range append(goFiles(t, root, "cmd", "internal", "scripts"), rootFiles...) {
+		f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", p, err)
+		}
+		hit := false
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && names[id.Name] {
+				hit = true
+			}
+			return true
+		})
+		if !hit {
+			continue
+		}
+		found++
+		if !onlyWithTag(buildLine(t, p)) {
+			t.Errorf("%s names the scripted mail fixture but is not built only with -tags devscripted", p)
+		}
+	}
+	if found == 0 {
+		t.Error("no file names the scripted mail fixture; the guard would pass vacuously")
+	}
+}

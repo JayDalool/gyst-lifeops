@@ -209,6 +209,19 @@
       {{if .Secretary.On}}<button class="btn danger" type="submit" name="action" value="off">Turn off</button>{{else}}<button class="btn" type="submit" name="action" value="on">Turn on</button>{{end}}
     </div>
   </form>
+  {{if .Secretary.MailShown}}
+  <div class="mt-16" id="secretary-mail" data-secretary-mail-state="{{if .Secretary.MailOn}}on{{else}}off{{end}}">
+    <h3 class="section-title">Mail</h3>
+    <p class="meta measure mt-8">When you ask the Secretary about your email, it reads the sender, subject, time and read state of up to 50 of the latest Inbox messages. It reads them only when you ask about email. They are sent to the AI provider to answer you, and to nobody else. Message text is never read or stored. Turning mail off deletes the stored headers. To disconnect mail, use <a href="/settings#integrations">Integrations</a>.</p>
+    <p class="mt-8"><b>{{if .Secretary.MailOn}}On{{else}}Off{{end}}</b>{{if not .Secretary.MailConnected}} <span class="meta">· mail is not connected</span>{{end}}</p>
+    <form class="form-stack mt-16" method="post" action="/settings/secretary-mail" autocomplete="off">
+      <label class="field"><span>Your GYST password</span><input name="password" type="password" autocomplete="current-password" required><small>Required to turn mail on or off.</small></label>
+      <div class="form-row">
+        {{if .Secretary.MailOn}}<button class="btn danger" type="submit" name="action" value="off">Turn mail off</button>{{else}}<button class="btn" type="submit" name="action" value="on">Turn mail on</button>{{end}}
+      </div>
+    </form>
+  </div>
+  {{end}}
 </section>
 
 {{if .Integrations.Rows}}

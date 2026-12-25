@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -267,5 +268,112 @@ func TestOnlyIshaIsCarriedFromYesterday(t *testing.T) {
 	due := duePrayers(isha.At, yesterday, today)
 	if len(due) != 1 || due[0] != (duePrayer{Date: "2026-06-21", Name: "Isha"}) {
 		t.Fatalf("yesterday's Isha: %v, want one Isha under 2026-06-21", due)
+	}
+}
+
+// statusFixture is pushFixture with one device whose server answers a settable
+// status and keeps the last VAPID Authorization header (GYST-311).
+func statusFixture(t *testing.T, status int) (*Service, *sql.DB, PushConfig, *atomic.Int64, *atomic.Value, *atomic.Int64) {
+	t.Helper()
+	s, database := testServiceDB(t)
+	var posts, code atomic.Int64
+	code.Store(int64(status))
+	var auth atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		auth.Store(r.Header.Get("Authorization"))
+		w.WriteHeader(int(code.Load()))
+	}))
+	t.Cleanup(srv.Close)
+	priv, pub, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSecret := make([]byte, 16)
+	rand.Read(authSecret)
+	if err := s.Repo.UpsertPushSubscription(models.PushSubscription{
+		Endpoint: srv.URL + "/fictional-device",
+		P256DH:   base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
+		Auth:     base64.RawURLEncoding.EncodeToString(authSecret),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return s, database, PushConfig{PublicKey: pub, PrivateKey: priv, Subscriber: "mailto:a@example.test"}, &posts, &auth, &code
+}
+
+// vapidSub reads the "sub" claim out of a "vapid t=<jwt>, k=<key>" header.
+func vapidSub(t *testing.T, header string) string {
+	t.Helper()
+	token := strings.TrimPrefix(strings.SplitN(header, ",", 2)[0], "vapid t=")
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a VAPID token: %q", header)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims struct {
+		Sub string `json:"sub"`
+	}
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		t.Fatal(err)
+	}
+	return claims.Sub
+}
+
+// GYST-311 (a): a 403 is a refusal, not a passing fault. Over the four 30 s
+// ticks inside Isha's two minutes the device gets one send and keeps its claim.
+func TestForbiddenPushIsNotRetriedAndKeepsItsClaim(t *testing.T) {
+	s, database, cfg, posts, _, _ := statusFixture(t, http.StatusForbidden)
+	for i := 0; i < 4; i++ {
+		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20").Add(time.Duration(i)*30*time.Second))
+	}
+	if posts.Load() != 1 {
+		t.Fatalf("%d sends for a 403 device over four ticks, want 1", posts.Load())
+	}
+	if got := deliveries(t, database, "2026-06-21", "Isha"); got != 1 {
+		t.Fatalf("claim rows = %d, want 1 (kept)", got)
+	}
+	if subs, _ := s.Repo.PushSubscriptions(); len(subs) != 1 {
+		t.Fatal("a 403 must not delete the subscription")
+	}
+}
+
+// GYST-311 (b): the VAPID sub claim has exactly one mailto: prefix.
+func TestVapidSubjectHasOneMailto(t *testing.T) {
+	s, _, cfg, posts, auth, _ := statusFixture(t, http.StatusCreated)
+	s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20"))
+	if posts.Load() != 1 {
+		t.Fatalf("%d sends, want 1", posts.Load())
+	}
+	if got := vapidSub(t, auth.Load().(string)); got != "mailto:a@example.test" {
+		t.Fatalf("sub = %q, want mailto:a@example.test", got)
+	}
+}
+
+// GYST-311 guard, narrowed by GYST-216: transient statuses are still sent again,
+// but once (inside the first tick, not on each later one); a gone device is
+// still deleted.
+func TestPushRetryAndDeleteRulesStay(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway} {
+		s, _, cfg, posts, _, _ := statusFixture(t, status)
+		s.pushRepeatAfter = time.Millisecond
+		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20"))
+		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:21"))
+		if posts.Load() != 2 {
+			t.Fatalf("status %d: %d sends over two ticks, want 2 (one repeat)", status, posts.Load())
+		}
+	}
+	for _, status := range []int{http.StatusNotFound, http.StatusGone} {
+		s, _, cfg, _, _, _ := statusFixture(t, status)
+		s.sendDuePrayerPushes(context.Background(), cfg, winnipegTime(t, "2026-06-22 00:20"))
+		if subs, _ := s.Repo.PushSubscriptions(); len(subs) != 0 {
+			t.Fatalf("status %d: subscription kept, want deleted", status)
+		}
 	}
 }

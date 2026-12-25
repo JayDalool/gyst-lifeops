@@ -26,6 +26,10 @@ var allowlist = []string{
 	"get_day_brief", "list_tasks", "list_projects", "get_prayer_times", "get_courses",
 	// Labels and one state word per connected account, nothing else (GYST-270).
 	"get_connected_accounts",
+	// Sender, subject, time and read state of the latest Inbox messages, under the
+	// owner's standing authorization (GYST-323). Offered only when Deps.MailList is
+	// set: the handler does that for a mail question while the mail switch is On.
+	"list_mail",
 	// The only two tools that can lead to a write, and only after Jay taps
 	// Confirm (GYST-269). Offered only when Deps.Proposer is set.
 	"propose_task", "propose_project",
@@ -35,7 +39,7 @@ var allowlist = []string{
 }
 
 // builders produce the specs. A later chunk adds its builder here (see doc.go).
-var builders = []func(*Catalogue) []ToolSpec{healthBuilder, coreBuilder, accountsBuilder, proposeBuilder}
+var builders = []func(*Catalogue) []ToolSpec{healthBuilder, coreBuilder, accountsBuilder, mailListBuilder, proposeBuilder}
 
 // hevyBacked are the Health tools that read the Hevy copy. On the Secretary's
 // path (and only there) they declare SourceHevy, so a direct workout question
@@ -158,7 +162,8 @@ func asObject(v any) (map[string]any, error) {
 // depth and whatever Go type produced it: values under "title" (TitleCap), under
 // "name" and "exercise" and the strings of an "exercises" list (NameCap). Every
 // other string only loses its hidden characters, as a backstop for a field the
-// key list does not know.
+// key list does not know. Keys are not cleaned: result keys are fixed literals
+// (doc.go Rules, GYST-170), so a data-keyed map would pass through uncleaned.
 func cleanNames(m map[string]any) {
 	for k, v := range m {
 		m[k] = cleanValue(k, v)
@@ -220,6 +225,11 @@ type Deps struct {
 	// propose tools are not offered, so a Catalogue built for a GET or for
 	// another agent stays read-only.
 	Proposer Proposer
+	// MailList reads the stored mail headers for list_mail (GYST-323); nil means the
+	// tool is not offered. MailOn is checked again inside list_mail's Run, before
+	// any read, so a switch turned Off during a turn reads nothing.
+	MailList MailLister
+	MailOn   func() bool
 	// MailPropose offers propose_mail (GYST-322). False until a transport exists.
 	MailPropose bool
 }

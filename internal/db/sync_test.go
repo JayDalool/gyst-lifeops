@@ -70,7 +70,7 @@ func TestSyncDBIsSeparateAndPrivate(t *testing.T) {
 		rows.Scan(&s)
 		names = append(names, s)
 	}
-	if got := strings.Join(names, ","); got != "calendar_events,calendar_sync,mail_sync,schema_migrations" {
+	if got := strings.Join(names, ","); got != "calendar_events,calendar_sync,mail_ai_switch,mail_headers,mail_sync,schema_migrations" {
 		t.Errorf("tables %s", got)
 	}
 }
@@ -237,5 +237,61 @@ func TestMailSyncTableMigratesFreshAndFromTheCalendarEra(t *testing.T) {
 	fresh := mustSyncOpen(t, syncPath(t))
 	if err := fresh.QueryRow(`SELECT count(*) FROM mail_sync`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("fresh file: %d %v", n, err)
+	}
+}
+
+// GYST-323: the table holds exactly the owner's header fields and the keys the
+// schema needs, in sync.db and nowhere else. The field list is pending the
+// owner's confirmation; changing it is a new numbered migration and a new test.
+func TestMailHeadersTableHoldsOnlyTheHeaderFields(t *testing.T) {
+	d := mustSyncOpen(t, syncPath(t))
+	rows, err := d.Query(`SELECT name FROM pragma_table_info('mail_headers') ORDER BY cid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var n string
+		rows.Scan(&n)
+		cols = append(cols, n)
+	}
+	if got := strings.Join(cols, ","); got != "integration,account_ref,position,received_at,sender,subject,unread" {
+		t.Errorf("mail_headers columns %s", got)
+	}
+	for _, c := range cols {
+		for _, bad := range []string{"body", "summary", "snippet", "content", "to", "cc", "bcc", "message_id", "attachment", "thread"} {
+			if c == bad || (len(bad) > 3 && strings.Contains(c, bad)) {
+				t.Errorf("column %s looks like %s", c, bad)
+			}
+		}
+	}
+	if _, err := d.Exec(`INSERT INTO mail_headers VALUES ('zoho_mail', 'r', 1, '2026-12-22T10:00:00.000000000Z', 'pat@example.com', 'Synthetic', 1)`); err != nil {
+		t.Fatalf("a valid row was refused: %v", err)
+	}
+	for name, q := range map[string]string{
+		"position 0":  `INSERT INTO mail_headers VALUES ('zoho_mail', 'r', 0, 't', 's', 'x', 1)`,
+		"position 51": `INSERT INTO mail_headers VALUES ('zoho_mail', 'r', 51, 't', 's', 'x', 1)`,
+		"bad unread":  `INSERT INTO mail_headers VALUES ('zoho_mail', 'r', 2, 't', 's', 'x', 2)`,
+		"no sender":   `INSERT INTO mail_headers (integration, account_ref, position, received_at, subject, unread) VALUES ('zoho_mail', 'r', 3, 't', 'x', 1)`,
+	} {
+		if _, err := d.Exec(q); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// The table is not in the main database: no migration of lifeops.db names it.
+	main, err := filepath.Glob("../../migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range main {
+		b, _ := os.ReadFile(f)
+		if strings.Contains(string(b), "mail_headers") || strings.Contains(string(b), "mail_ai_switch") {
+			t.Errorf("%s creates a mail table in lifeops.db", f)
+		}
+	}
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM schema_migrations WHERE filename = '20261225100000_mail_headers.sql'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("migration not recorded: %d %v", n, err)
 	}
 }

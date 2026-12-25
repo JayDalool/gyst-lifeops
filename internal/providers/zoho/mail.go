@@ -1,8 +1,11 @@
 // Package zoho reads the company Zoho Mail box (GYST-308). It is a reader on a
 // given *http.Client and never sees a credential: the client is the services
 // scoped client, whose profile allows exactly these GETs (accounts, folders,
-// the message list) and adds the bearer header itself. It sends nothing, and it
-// decodes no sender, subject, snippet or address: a list page is only counted.
+// the message list) and adds the bearer header itself. It sends nothing. Count
+// decodes no field of a message: a list page is only counted. Headers (GYST-323,
+// ADR 0017 section 9) decodes exactly four fields and drops every other one at
+// decode: sender, subject, received time and read state. No body, snippet,
+// recipient, attachment or message id is ever decoded.
 package zoho
 
 import (
@@ -16,6 +19,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"lifeops-tracker/internal/clock"
 )
 
 // The caps of one read: 15 s a call and 1 MiB an answer. Zoho lists at most 200
@@ -151,6 +158,119 @@ func (m *Mail) Count(ctx context.Context, accountID, folderID, status string, st
 		}
 	}
 	return len(rows), nil
+}
+
+// Header is the four fields the owner allowed (GYST-323). The field list is
+// pending the owner's confirmation; a change is a new decision, not a quiet edit.
+type Header struct {
+	Sender, Subject string
+	Received        time.Time
+	Unread          bool
+}
+
+// HeaderLimit is the most messages one Headers call returns.
+const HeaderLimit = 50
+
+// Rune caps applied while decoding, so nothing longer is ever held in memory.
+const (
+	SenderCap  = 160
+	SubjectCap = 120
+)
+
+// Headers returns the latest messages of one folder, newest first (one GET,
+// status=all, start 1). The row struct below names the only four provider fields
+// that are decoded; encoding/json drops the rest (summary, toAddress, ccAddress,
+// messageId, ...) without keeping them. A row whose time is unusable is skipped.
+//
+// Zoho's list shape, from its List emails page: sender is the display name,
+// fromAddress the address, receivedTime milliseconds since the epoch as a
+// string, status "0" for unread and "1" for read. The synthetic fixture in
+// mail_test.go pins this reading; it has not been checked against a live mailbox.
+func (m *Mail) Headers(ctx context.Context, accountID, folderID string, limit int) ([]Header, error) {
+	if !idPattern.MatchString(accountID) || !idPattern.MatchString(folderID) || limit < 1 || limit > HeaderLimit {
+		return nil, ErrBadAnswer
+	}
+	q := url.Values{}
+	q.Set("folderId", folderID)
+	q.Set("start", "1")
+	q.Set("limit", strconv.Itoa(limit))
+	q.Set("status", "all")
+	env, err := m.get(ctx, base+"/api/accounts/"+accountID+"/messages/view?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Sender       string          `json:"sender"`
+		FromAddress  string          `json:"fromAddress"`
+		Subject      string          `json:"subject"`
+		ReceivedTime json.RawMessage `json:"receivedTime"`
+		Status       json.RawMessage `json:"status"`
+	}
+	out := []Header{}
+	if len(env.Data) == 0 || string(env.Data) == "null" {
+		return out, nil
+	}
+	if json.Unmarshal(env.Data, &rows) != nil {
+		return nil, ErrBadAnswer
+	}
+	for _, r := range rows {
+		ms, err := strconv.ParseInt(strings.Trim(string(r.ReceivedTime), `"`), 10, 64)
+		if err != nil || ms <= 0 {
+			continue
+		}
+		name, addr := cleanField(r.Sender, SenderCap), cleanField(r.FromAddress, SenderCap)
+		sender := name
+		switch {
+		case name == "":
+			sender = addr
+		case addr != "" && addr != name:
+			sender = cleanField(name+" <"+addr+">", SenderCap)
+		}
+		out = append(out, Header{
+			Sender:   sender,
+			Subject:  cleanField(r.Subject, SubjectCap),
+			Received: epoch.Add(time.Duration(ms) * time.Millisecond),
+			Unread:   strings.Trim(string(r.Status), `"`) == "0",
+		})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// epoch is the zero of Zoho's receivedTime. The clock package bans time.Unix and
+// time.UnixMilli outside itself, so the instant is built from it by addition.
+var epoch, _ = clock.ParseInstant("1970-01-01T00:00:00.000000000Z")
+
+// cleanField drops invalid UTF-8, control and invisible format characters, turns
+// every whitespace run into one space and caps the result at max runes (the last
+// is an ellipsis when it cuts). The Secretary cleans again on the way out; this
+// keeps the stored copy plain too.
+func cleanField(s string, max int) string {
+	var b strings.Builder
+	space := true
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		switch {
+		case r == utf8.RuneError && size == 1, unicode.Is(unicode.Cf, r):
+			continue
+		case unicode.IsSpace(r) || unicode.IsControl(r):
+			if !space {
+				b.WriteByte(' ')
+				space = true
+			}
+		default:
+			b.WriteRune(r)
+			space = false
+		}
+	}
+	text := strings.TrimRight(b.String(), " ")
+	if utf8.RuneCountInString(text) <= max {
+		return text
+	}
+	return strings.TrimRight(string([]rune(text)[:max-1]), " ") + "…"
 }
 
 // idOf accepts an id written as a string or as a number and refuses anything

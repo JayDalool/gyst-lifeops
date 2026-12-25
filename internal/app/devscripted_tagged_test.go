@@ -45,7 +45,7 @@ func TestScriptedBuildSharedMeterRefusesEveryAISend(t *testing.T) {
 	}
 	ledger := spendmeter.NewLedger(database, clock.System())
 	shared := &spendmeter.Meter{Ledger: ledger}
-	if err := wireDevScripted(Config{DevScripted: "1"}, &handlers.Handler{}, shared, ledger, nil); err != nil {
+	if err := wireDevScripted(Config{DevScripted: "1"}, &handlers.Handler{}, shared, ledger, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -65,7 +65,7 @@ func TestScriptedBuildSharedMeterRefusesEveryAISend(t *testing.T) {
 // left as it was.
 func TestScriptedBuildWithSwitchUnsetLeavesTheMeterAlone(t *testing.T) {
 	shared := &spendmeter.Meter{}
-	if err := wireDevScripted(Config{}, &handlers.Handler{}, shared, nil, nil); err != nil || shared.Next != nil {
+	if err := wireDevScripted(Config{}, &handlers.Handler{}, shared, nil, nil, nil); err != nil || shared.Next != nil {
 		t.Fatalf("err %v, Next %v", err, shared.Next)
 	}
 }

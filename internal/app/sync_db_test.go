@@ -79,7 +79,7 @@ func TestSyncDBIsSeparateAndPrivate(t *testing.T) {
 		t.Fatalf("sync.db: %v %v", fi, err)
 	}
 	var n int
-	if err := a.syncDB.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 2 {
+	if err := a.syncDB.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 3 { // calendar, mail count, mail headers (GYST-323)
 		t.Errorf("sync.db schema_migrations: %d %v", n, err)
 	}
 	if err := a.DB.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name LIKE 'calendar_%'`).Scan(&n); err != nil || n != 0 {

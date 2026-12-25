@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,5 +72,165 @@ func TestMailStorePurgesByAccountAndByIntegration(t *testing.T) {
 	keys, _ = s.Keys(ctx)
 	if len(keys) != 1 || keys[0].Integration != "google_mail" {
 		t.Errorf("keys %v", keys)
+	}
+}
+
+func mailRows(n int) []MailHeader {
+	var rows []MailHeader
+	for i := 0; i < n; i++ {
+		rows = append(rows, MailHeader{Sender: "pat@example.com", Subject: "Synthetic subject", Received: t0.Add(-time.Duration(i) * time.Minute), Unread: i%2 == 0})
+	}
+	return rows
+}
+
+// GYST-323: a missing row, and any value but 1, reads Off; On is explicit.
+func TestMailSwitchFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	if on, err := s.MailSwitchOn(ctx); on || err != nil {
+		t.Fatalf("missing row: %v %v", on, err)
+	}
+	if _, has, _ := s.MailSwitchRow(ctx); has {
+		t.Error("a row exists before any write")
+	}
+	if err := s.SetMailSwitch(ctx, true, t0); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.MailSwitchOn(ctx); !on {
+		t.Error("not On")
+	}
+	// The table refuses a value that is not 0 or 1.
+	if _, err := s.db.Exec(`UPDATE mail_ai_switch SET on_flag = 2`); err == nil {
+		t.Error("a switch value of 2 was stored")
+	}
+	if _, err := s.db.Exec(`INSERT INTO mail_ai_switch (id, on_flag, changed_at) VALUES (2, 1, 'x')`); err == nil {
+		t.Error("a second switch row was stored")
+	}
+}
+
+// A first connect seeds On; an existing row, On or Off, is never changed by it.
+func TestSeedMailSwitchOnNeverOverwrites(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	if err := s.SeedMailSwitchOn(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.MailSwitchOn(ctx); !on {
+		t.Fatal("not seeded On")
+	}
+	if err := s.SetMailSwitch(ctx, false, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SeedMailSwitchOn(ctx, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if on, has, _ := s.MailSwitchRow(ctx); on || !has {
+		t.Errorf("an explicit Off was overwritten: %v %v", on, has)
+	}
+}
+
+func TestReplaceSnapshotStoresHeadersOnlyWhenOnAndCapsAt50(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	// Off (no row): the count is stored, the headers are not, whatever is passed.
+	if err := s.ReplaceSnapshot(ctx, "zoho_mail", "ref", 3, false, mailRows(5), t0); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 100, false); len(rows) != 0 {
+		t.Fatalf("%d headers stored while Off", len(rows))
+	}
+	if c, ok, _ := s.Count(ctx, "zoho_mail", "ref"); !ok || c.Unread != 3 {
+		t.Fatalf("count %+v", c)
+	}
+	s.SetMailSwitch(ctx, true, t0)
+	if err := s.ReplaceSnapshot(ctx, "zoho_mail", "ref", 3, false, mailRows(60), t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 100, false)
+	if len(rows) != MailHeaderCap {
+		t.Fatalf("%d rows, want %d", len(rows), MailHeaderCap)
+	}
+	if !rows[0].Received.After(rows[1].Received) || !rows[0].Unread || rows[0].Sender != "pat@example.com" {
+		t.Errorf("rows %+v %+v", rows[0], rows[1])
+	}
+	if un, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 100, true); len(un) != 25 {
+		t.Errorf("%d unread rows", len(un))
+	}
+	if lim, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 5, false); len(lim) != 5 {
+		t.Errorf("limit gave %d", len(lim))
+	}
+	// A replace swaps the whole set: two rows now, not 52. nil leaves them alone.
+	s.ReplaceSnapshot(ctx, "zoho_mail", "ref", 1, false, mailRows(2), t0.Add(2*time.Minute))
+	if rows, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 100, false); len(rows) != 2 {
+		t.Errorf("%d rows after a replace", len(rows))
+	}
+	s.ReplaceSnapshot(ctx, "zoho_mail", "ref", 1, false, nil, t0.Add(3*time.Minute))
+	if rows, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 100, false); len(rows) != 2 {
+		t.Errorf("a nil snapshot changed the rows: %d", len(rows))
+	}
+	// Off deletes the headers and keeps the count.
+	s.SetMailSwitch(ctx, false, t0.Add(4*time.Minute))
+	if rows, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 100, false); len(rows) != 0 {
+		t.Errorf("%d rows after Off", len(rows))
+	}
+	if _, ok, _ := s.Count(ctx, "zoho_mail", "ref"); !ok {
+		t.Error("Off removed the count")
+	}
+}
+
+func TestMailPurgeAndKeysCoverHeadersToo(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	s.SetMailSwitch(ctx, true, t0)
+	for _, k := range []MailKey{{"zoho_mail", "a"}, {"zoho_mail", "b"}, {"google_mail", "a"}} {
+		if err := s.ReplaceSnapshot(ctx, k.Integration, k.AccountRef, 1, false, mailRows(2), t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A header-only orphan: no count row.
+	if _, err := s.db.Exec(`INSERT INTO mail_headers VALUES ('zoho_mail', 'orphan', 1, '2026-12-22T10:00:00.000000000Z', 'a', 'b', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _ := s.Keys(ctx); len(keys) != 4 {
+		t.Fatalf("keys %v", keys)
+	}
+	s.PurgeAccount(ctx, "zoho_mail", "a")
+	s.PurgeAccount(ctx, "zoho_mail", "orphan")
+	if rows, _ := s.ListHeaders(ctx, "zoho_mail", "a", 10, false); len(rows) != 0 {
+		t.Error("headers survived PurgeAccount")
+	}
+	if rows, _ := s.ListHeaders(ctx, "zoho_mail", "b", 10, false); len(rows) != 2 {
+		t.Error("another account lost headers")
+	}
+	s.PurgeIntegration(ctx, "zoho_mail")
+	for _, ref := range []string{"b"} {
+		if rows, _ := s.ListHeaders(ctx, "zoho_mail", ref, 10, false); len(rows) != 0 {
+			t.Error("headers survived PurgeIntegration")
+		}
+	}
+	if rows, _ := s.ListHeaders(ctx, "google_mail", "a", 10, false); len(rows) != 2 {
+		t.Error("PurgeIntegration reached another integration")
+	}
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM mail_ai_switch`).Scan(&n)
+	if n != 1 {
+		t.Error("a purge removed the switch row")
+	}
+}
+
+// GYST-323 security review: the sender and subject caps hold at store time, in
+// runes, whatever the reader passed.
+func TestReplaceSnapshotCapsSenderAndSubjectInRunes(t *testing.T) {
+	ctx := context.Background()
+	s := newMailStore(t)
+	s.SetMailSwitch(ctx, true, t0)
+	long := func(n int) string { return strings.Repeat("é", n) } // two bytes per rune
+	row := MailHeader{Sender: long(MailSenderCap + 40), Subject: long(MailSubjectCap + 40), Received: t0}
+	if err := s.ReplaceSnapshot(ctx, "zoho_mail", "ref", 0, false, []MailHeader{row}, t0); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.ListHeaders(ctx, "zoho_mail", "ref", 10, false)
+	if len(rows) != 1 || len([]rune(rows[0].Sender)) != MailSenderCap || len([]rune(rows[0].Subject)) != MailSubjectCap {
+		t.Fatalf("caps not applied: %+v", rows)
 	}
 }

@@ -466,15 +466,9 @@ proposal system.
   addresses a day, counted from approval rows and a keyed hash of each
   address, so no address is stored in the clear for counting).
 
-### 9. Gmail content to the AI stays off
+### 9. Mail headers reach the AI under the owner's standing authorization
 
-Until the owner decides data residency, nothing read from Gmail reaches the
-model: no subject, sender, body, snippet or attachment, and no Gmail reader is
-wired into the Secretary's catalogue. It is a code constant, not a setting. A
-test asserts the catalogue has no Gmail-backed reader. Calendar titles may
-reach the model as untrusted text through the existing Envelope and S16 guard
-path (lane C). Provider caches go in `data/sync.db` per ADR 0002 and 19A C5 and
-M8; lane C creates it.
+Owner ruling 2026-12-22 (option B, both mailboxes; standing authorization). For each connected mailbox (Zoho now, Gmail when its reader is built), GYST stores the sender, subject, received time and read state of the latest Inbox messages in data/sync.db on the GYST server (ADR 0002), and nothing else: no body, snippet, recipient, attachment or provider message id. The reader decodes only those four fields; no content endpoint is in a scoped profile. The owner's standing authorization lets the Secretary send them to the AI provider only to answer his own question about email, while the Settings mail switch is on; there is no per-question confirmation. Off reads nothing and deletes the stored headers; disconnect, reconnect, revoke and sweep purge them. A reply built from mail is never re-sent to the model. The day brief carries the unread count only. Tests pin each rule (GYST-323). Calendar titles may reach the model as untrusted text through the existing Envelope and S16 guard path (lane C). Provider caches go in `data/sync.db` per ADR 0002 and 19A C5 and M8; lane C creates it.
 
 ### 10. Preview for the owner
 
@@ -628,7 +622,7 @@ Rejected:
   memory. The preview may read client pairs from a Jay-only `0600` file, and
   nothing else does. The merged migration's comment ("OAuth client secret has
   no kind") stays as written; this ADR adds the kind in a sibling table.
-- **19A D2 and S3: held back for Gmail** (section 9).
+- **19A D2 and S3: followed for mail headers only**, under the owner's standing authorization and the Settings mail switch (section 9); bodies stay off.
 - **19A M16: its premise does not hold for a plain Google account** (next
   section).
 

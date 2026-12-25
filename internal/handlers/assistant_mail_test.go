@@ -58,7 +58,7 @@ func TestSecretaryMailIsWiredFromTheStoredCountOnly(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/assistant", nil)
 	wire := func() secretary.Deps {
 		var d secretary.Deps
-		f.h.wireConnected(req, &d)
+		f.h.wireConnected(req, &d, "")
 		return d
 	}
 
