@@ -55,6 +55,26 @@ func TestRecoveryBoundaryIsPinned(t *testing.T) {
 			t.Errorf("port %d is %q, want %q", i, p[1], want[i])
 		}
 	}
+	// The public address Jay chose: the recovery port is never published on every
+	// interface. Checked on its own so the failure names the cause.
+	published8082 := 0
+	for _, p := range ports {
+		if strings.HasSuffix(p[1], ":8082") {
+			published8082++
+		}
+		if strings.HasPrefix(p[1], "0.0.0.0:") || strings.HasPrefix(p[1], "[::]:") || strings.HasPrefix(p[1], ":") {
+			t.Errorf("recovery port published on every interface: %q", p[1])
+		}
+	}
+	if published8082 != 2 {
+		t.Errorf("8082 is published %d times, want 2 (loopback and tailnet)", published8082)
+	}
+	for _, bad := range []string{"0.0.0.0:", "[::]:"} {
+		if strings.Contains(text, `"`+bad) {
+			t.Errorf("compose publishes a port on %s", bad)
+		}
+	}
+
 	caddy := serviceBlock(t, text, "caddy", "")
 	cports := regexp.MustCompile(`(?m)^[ \t]+- "([^"]*:\d+)"[ \t]*$`).FindAllStringSubmatch(caddy, -1)
 	if len(cports) != 1 || !strings.HasPrefix(cports[0][1], "${GYST_TAILNET_IP:?") || !strings.HasSuffix(cports[0][1], ":3443:443") {
