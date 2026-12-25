@@ -114,9 +114,9 @@ func TestPruneRemovesOver365Days(t *testing.T) {
 	repo := r.env.Svc.Repo
 	now := r.env.Svc.Now()
 	oldID, _ := repo.AddAssistantQuestion("old", now.AddDate(-1, 0, -2))
-	_ = repo.AddAssistantReply(oldID, "old reply", "answer", nil, 0, now.AddDate(-1, 0, -2))
+	_ = repo.AddAssistantReply(oldID, "old reply", "answer", nil, 0, false, now.AddDate(-1, 0, -2))
 	newID, _ := repo.AddAssistantQuestion("recent", now.AddDate(0, 0, -30))
-	_ = repo.AddAssistantReply(newID, "recent reply", "answer", nil, 0, now.AddDate(0, 0, -30))
+	_ = repo.AddAssistantReply(newID, "recent reply", "answer", nil, 0, false, now.AddDate(0, 0, -30))
 	before := secretarytest.DumpTables(t, r.env.DB)
 	if n, err := r.svc.Prune(); err != nil || n != 0 { // the first look only sets the mark
 		t.Fatalf("first look pruned %d, err %v", n, err)
@@ -138,7 +138,7 @@ func TestPruneSkipsOnClockJump(t *testing.T) {
 	r := newRig(t, text("ok"))
 	repo := r.env.Svc.Repo
 	id, _ := repo.AddAssistantQuestion("recent", r.env.Svc.Now())
-	_ = repo.AddAssistantReply(id, "reply", "answer", nil, 0, r.env.Svc.Now())
+	_ = repo.AddAssistantReply(id, "reply", "answer", nil, 0, false, r.env.Svc.Now())
 	if _, err := r.svc.Prune(); err != nil {
 		t.Fatal(err)
 	}

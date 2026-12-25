@@ -610,7 +610,7 @@ func TestQuestionIDNotReusedAfterClear(t *testing.T) {
 	if b <= a {
 		t.Fatalf("id %d reused after Clear (was %d)", b, a)
 	}
-	if err := repo.AddAssistantReply(a, "stale", "answer", nil, 0, r.env.Svc.Now()); err == nil {
+	if err := repo.AddAssistantReply(a, "stale", "answer", nil, 0, false, r.env.Svc.Now()); err == nil {
 		t.Fatal("a reply for a cleared question was saved")
 	}
 }

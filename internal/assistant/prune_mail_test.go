@@ -21,7 +21,7 @@ func TestPruneMailKeepsRepliesFor48Hours(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.AddAssistantReply(id, q+" reply", "answer", looked, 0, at); err != nil {
+		if err := repo.AddAssistantReply(id, q+" reply", "answer", looked, 0, false, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -50,7 +50,7 @@ func TestPruneMailSkipsOnClockJump(t *testing.T) {
 	r := newRig(t, text("ok"))
 	repo := r.env.Svc.Repo
 	id, _ := repo.AddAssistantQuestion("mail", r.env.Svc.Now())
-	_ = repo.AddAssistantReply(id, "reply", "answer", []string{"list_mail"}, 0, r.env.Svc.Now())
+	_ = repo.AddAssistantReply(id, "reply", "answer", []string{"list_mail"}, 0, false, r.env.Svc.Now())
 	if _, err := r.svc.PruneMail(); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestMailPruneDoesNotHideAClockJumpFromTheDailyPrune(t *testing.T) {
 	r := newRig(t, text("ok"))
 	repo := r.env.Svc.Repo
 	id, _ := repo.AddAssistantQuestion("plain", r.env.Svc.Now().AddDate(0, 0, -200))
-	_ = repo.AddAssistantReply(id, "reply", "answer", []string{"list_tasks"}, 0, r.env.Svc.Now().AddDate(0, 0, -200))
+	_ = repo.AddAssistantReply(id, "reply", "answer", []string{"list_tasks"}, 0, false, r.env.Svc.Now().AddDate(0, 0, -200))
 	if _, err := r.svc.Prune(); err != nil { // daily mark
 		t.Fatal(err)
 	}
