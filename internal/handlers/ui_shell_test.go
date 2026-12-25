@@ -411,12 +411,17 @@ func TestGalaxyLegendStaysClearOfZoomButtons(t *testing.T) {
 	for _, want := range []string{
 		".galaxy-stage { display:flex; flex-direction:column; justify-content:flex-end; }",
 		".galaxy-stage canvas { position:absolute; inset:0; }",
+		".galaxy-controls { top:12px; bottom:auto; right:12px; display:grid; grid-template-columns:auto auto;",
+		".galaxy-controls [data-galaxy-reset] { grid-column:1 / -1; }",
 		".galaxy-legend { position:relative;",
 		".galaxy-status { position:relative;",
 	} {
 		if !strings.Contains(blk, want) {
 			t.Errorf("phone block must contain %q", want)
 		}
+	}
+	if strings.Contains(blk, "flex-direction:column; align-items:flex-end; gap:6px") {
+		t.Error("phone controls must be a two-row block, not one tall column")
 	}
 	if strings.Contains(s, "6.5rem") || strings.Contains(blk, ".galaxy-legend { top:12px") {
 		t.Error("the legend must not be pinned to the top row or sized against an estimated button width")

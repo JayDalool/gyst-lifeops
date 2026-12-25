@@ -63,7 +63,9 @@
  :root body.galaxy-page .galaxy-hub h1 { font-size:1.35rem; }
  :root body.galaxy-page .galaxy-actions { grid-column:1; grid-row:auto; gap:8px; }
  :root body.galaxy-page .galaxy-actions a { font-size:.75rem; padding:8px 10px; }
- :root body.galaxy-page .galaxy-controls { top:12px; bottom:auto; right:12px; flex-direction:column; align-items:flex-end; gap:6px; }
+ /* GYST-347: two rows on phones, + and - side by side with Reset under them, so the column is about 65px shorter at 200% text and leaves the bottom status and legend stack clear of it. */
+ :root body.galaxy-page .galaxy-controls { top:12px; bottom:auto; right:12px; display:grid; grid-template-columns:auto auto; justify-content:end; justify-items:end; gap:6px; }
+ :root body.galaxy-page .galaxy-controls [data-galaxy-reset] { grid-column:1 / -1; }
  /* GYST-347: on phones the status line and the legend are not pinned to a corner. The stage stacks them in normal flow along its bottom edge, so they cannot run under the zoom and Reset column at the top right, whatever the text size, and no button width is guessed. The canvas fills the stage from behind. */
  :root body.galaxy-page .galaxy-stage { display:flex; flex-direction:column; justify-content:flex-end; }
  :root body.galaxy-page .galaxy-stage canvas { position:absolute; inset:0; }
