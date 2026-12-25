@@ -116,6 +116,7 @@ leaves its spend row. The review
 screen shows the result; saving a reviewed meal is described in
 `docs/HEALTH_CORE.md` ("Photo meals").
 
+- Review screen (GYST-193): a nutrient the owner types keeps its exact text when the portion or grams return to where it was typed, and a small positive value keeps two significant digits (0.028), never 0; the server saves what is posted.
 - `POST /health/nutrition/photo/foods` is the review's catalogue search for Swap
   and Add. It needs a session; a cross-site request gets 403; the answer is
   `Cache-Control: no-store`; any method but POST gets 405 with `Allow: POST`.
