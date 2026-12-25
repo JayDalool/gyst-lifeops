@@ -1,3 +1,10 @@
+# GYST-219: the whole root data folder (database, the AI settings key) and
+# key-like files anywhere are never committed; CI runs scripts/check-no-key-files.sh.
+/data/
+*.key
+*.pem
+*.p12
+*.pfx
 data/*.db
 data/*.db-shm
 data/*.db-wal
