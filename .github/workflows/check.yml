@@ -188,3 +188,43 @@ jobs:
 
       - name: Caddy cache headers
         run: sh scripts/check-caddy-cache.sh
+
+  # GYST-111: the image must start as the fixed non-root UID 10001. Runs the image
+  # with --user 10001:10001 and a synthetic, empty data dir: no env, no secrets, no
+  # ports, no network. A normal job, not a required check (Jay, answer 109).
+  image-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --build-arg GIT_COMMIT="$GITHUB_SHA" -t gyst-smoke .
+
+      - name: Start as UID 10001 on an empty data dir
+        run: |
+          set -eu
+          mkdir smoke-data
+          sudo chown 10001:10001 smoke-data
+          chmod 700 smoke-data
+          docker run -d --name "gyst-smoke-$GITHUB_RUN_ID" --network none \
+            --user 10001:10001 -e DB_PATH=/app/data/lifeops.db \
+            -v "$PWD/smoke-data:/app/data" gyst-smoke
+
+      - name: The process runs as 10001 and is healthy
+        run: |
+          set -eu
+          c="gyst-smoke-$GITHUB_RUN_ID"
+          # Read-only: asks the running container, changes nothing.
+          [ "$(docker exec "$c" id -u)" = "10001" ]
+          [ "$(docker exec "$c" id -g)" = "10001" ]
+          ok=""
+          for i in $(seq 1 30); do
+            if docker exec "$c" /app/lifeops healthcheck; then ok=1; break; fi
+            sleep 2
+          done
+          [ -n "$ok" ] || { docker logs "$c"; exit 1; }
+
+      - name: Remove the container
+        if: always()
+        run: docker rm -f "gyst-smoke-$GITHUB_RUN_ID" || true
