@@ -21,6 +21,11 @@ services:
       start_period: 30s
     volumes:
       - ./data:/app/data
+    # GYST-230: the recovery listener (sign-in off only) is reachable only through
+    # these two publishes: loopback, and the Tailscale address. Never 0.0.0.0.
+    ports:
+      - "127.0.0.1:${GYST_RECOVERY_PORT:-18082}:8082"
+      - "${GYST_TAILNET_IP:?Set GYST_TAILNET_IP to this host's Tailscale IPv4 address}:3444:8082"
     environment:
       - HEVY_API_KEY=${HEVY_API_KEY:-}
       - HEALTH_AI_PROVIDER=${HEALTH_AI_PROVIDER:-}
@@ -34,6 +39,8 @@ services:
       - GYST_N8N_URL=${GYST_N8N_URL:-}
       - GYST_PASSWORD_HASH=${GYST_PASSWORD_HASH:-}
       - GYST_AUTH_DISABLED=${GYST_AUTH_DISABLED:-}
+      - GYST_RECOVERY_ADDR=:8082
+      - GYST_TAILNET_IP=${GYST_TAILNET_IP:-}
       - GYST_LAB_VOICE=${GYST_LAB_VOICE:-}
       - GYST_TIMEZONE=${GYST_TIMEZONE:-}
       - ALLOW_PUBLIC_CALENDAR_FEEDS=${ALLOW_PUBLIC_CALENDAR_FEEDS:-}

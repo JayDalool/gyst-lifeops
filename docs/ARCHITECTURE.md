@@ -362,7 +362,9 @@ attacker a fresh budget. This is accepted for a single process.
 2. Use the tailnet URL. It has its own buckets and its own (host-only) cookie.
 3. Restart the container (resets all throttle state; needs host access).
 4. `GYST_AUTH_DISABLED=1` is the emergency hatch (see
-   `docs/tasks/A4-application-auth.md`). Unset it immediately afterwards.
+   `docs/tasks/A4-application-auth.md`; pages are then answered only on the
+   recovery listener, see `docs/runbooks/auth-disabled-recovery.md`). Unset it
+   immediately afterwards.
 
 There is no bypass: no IP allowlist, header, cookie, query parameter or
 tailnet exemption.

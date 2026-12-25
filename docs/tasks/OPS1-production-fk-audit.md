@@ -53,7 +53,8 @@ Also required before the auth commits can be deployed:
 
 1. `go run ./cmd/passwordhash` → set `GYST_PASSWORD_HASH` in `.env`.
    **Verify login works before closing the session you deploy from.**
-   `GYST_AUTH_DISABLED=1` is the escape hatch.
+   `GYST_AUTH_DISABLED=1` is the escape hatch (recovery listener only,
+   `docs/runbooks/auth-disabled-recovery.md`).
 2. Enable Tailscale HTTPS — unblocks [A2](A2-trusted-tls.md) and therefore M3.
 
 ## What is now live that was not before

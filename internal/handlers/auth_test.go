@@ -398,11 +398,8 @@ func TestAuthDisabledEscapeHatch(t *testing.T) {
 	h := authHandler(t)
 	h.AuthDisabled = true
 
-	request := httptest.NewRequest(http.MethodGet, "/today", nil)
-	recorder := httptest.NewRecorder()
-	h.Authenticated().ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
+	// GYST-230: pages are answered only on the recovery listener.
+	if recorder := recov(h, http.MethodGet, "/today", "localhost", "", nil); recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 with auth disabled", recorder.Code)
 	}
 }

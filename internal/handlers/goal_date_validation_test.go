@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +77,23 @@ func TestNewGoalEmptyDatesStillAccepted(t *testing.T) {
 	entries, _ := h.Service.Repo.GoalProgressEntries(goals[0].Goal.ID)
 	if len(entries) != 1 || entries[0].EntryDate != "2026-07-15" {
 		t.Fatalf("entries = %#v", entries)
+	}
+}
+
+// GYST-230 (from GYST-228, Jay's Q386): a goal whose end date equals its start date is valid, on create
+// and on edit. Only an end date before the start is refused.
+func TestGoalEqualStartAndEndAccepted(t *testing.T) {
+	h := testHandler(t)
+	pinClock(t, h, "2026-07-16T04:30:00Z")
+	if rec := postForm(t, h, "/goals/new", goalCreateValues("2026-09-01", "2026-09-01")); rec.Code != http.StatusSeeOther {
+		t.Fatalf("create: status %d: %s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/goals/1/edit", strings.NewReader(url.Values{
+		"title": {"Read"}, "type": {"yearly"}, "target_value": {"10"},
+		"start_date": {"2026-09-01"}, "end_date": {"2026-09-01"},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if _, err := goalEditFromRequest(req); err != nil {
+		t.Fatalf("edit: equal dates refused: %v", err)
 	}
 }

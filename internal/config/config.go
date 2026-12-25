@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -113,6 +115,13 @@ type Config struct {
 	PasswordHash string
 	// AuthDisabled bypasses session enforcement entirely. Emergency use only.
 	AuthDisabled bool
+	// RecoveryAddr is the second listener that answers pages while sign-in is
+	// off (GYST-230). TailnetIP (100.64.0.0/10) is the host's Tailscale address
+	// the recovery publish is reached by; empty means loopback names only. Both
+	// are read on every start but validated and used only when AuthDisabled, so
+	// with sign-in on no value of either can change start-up.
+	RecoveryAddr string
+	TailnetIP    string
 	// LabVoice (GYST_LAB_VOICE, exactly "1") turns on the VX-1 lab page
 	// /lab/voice and its files under /static/lab/ (served from web/lab_static/) (GYST-293). Off by default.
 	LabVoice bool
@@ -187,6 +196,21 @@ func (l *loader) secret(name string) string {
 
 func (l *loader) trimmedSecret(name string) string {
 	return strings.TrimSpace(l.secret(name))
+}
+
+// DefaultRecoveryAddr is the recovery listener's bind when sign-in is off and
+// GYST_RECOVERY_ADDR is unset: loopback only.
+const DefaultRecoveryAddr = "127.0.0.1:8082"
+
+var tailnetRange = netip.MustParsePrefix("100.64.0.0/10")
+
+// RecoveryHosts are the Host names the recovery listener answers, besides the
+// loopback names: the Tailscale address when one is set (GYST-230).
+func (c Config) RecoveryHosts() []string {
+	if c.TailnetIP == "" {
+		return nil
+	}
+	return []string{c.TailnetIP}
 }
 
 // ErrPort is returned by ListenPort for a PORT outside 1 to 65535 or not a number.
@@ -264,6 +288,23 @@ func Load(args []string, getenv func(string) string, readFile func(string) ([]by
 	// ParseBool treats an unset or invalid value as false.
 	c.AllowPublicFeeds, _ = strconv.ParseBool(getenv("ALLOW_PUBLIC_CALENDAR_FEEDS"))
 	c.AuthDisabled = getenv("GYST_AUTH_DISABLED") == "1"
+	recoveryAddr := strings.TrimSpace(getenv("GYST_RECOVERY_ADDR"))
+	tailnetIP := strings.TrimSpace(getenv("GYST_TAILNET_IP"))
+	if c.AuthDisabled {
+		if recoveryAddr == "" {
+			recoveryAddr = DefaultRecoveryAddr
+		}
+		if _, _, err := net.SplitHostPort(recoveryAddr); err != nil {
+			return Config{}, errors.New("GYST_RECOVERY_ADDR must be host:port")
+		}
+		if tailnetIP != "" {
+			ip, err := netip.ParseAddr(tailnetIP)
+			if err != nil || !ip.Is4() || !tailnetRange.Contains(ip) {
+				return Config{}, errors.New("GYST_TAILNET_IP must be one Tailscale IPv4 address in 100.64.0.0/10")
+			}
+		}
+		c.RecoveryAddr, c.TailnetIP = recoveryAddr, tailnetIP
+	}
 	c.LabVoice = getenv("GYST_LAB_VOICE") == "1"
 	c.Timezone = getenv("GYST_TIMEZONE")
 	c.DevScripted = getenv(DevScriptedEnv)
@@ -417,6 +458,7 @@ func (c Config) Summary() []string {
 		"seed on empty database: " + onOff(c.LoadSeed),
 		"ALLOW_PUBLIC_CALENDAR_FEEDS: " + onOff(c.AllowPublicFeeds),
 		"GYST_AUTH_DISABLED: " + onOff(c.AuthDisabled),
+		"recovery listener: " + recoverySummary(c),
 		"GYST_LAB_VOICE: " + onOff(c.LabVoice),
 		DevScriptedEnv + ": " + onOff(c.DevScriptedOn()),
 		"HEALTH_AI_PROVIDER: " + aiProvider,
@@ -467,4 +509,14 @@ func validOAuthBaseURL(raw string) bool {
 		return false
 	}
 	return (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" && !u.ForceQuery && u.Opaque == ""
+}
+
+func recoverySummary(c Config) string {
+	if !c.AuthDisabled {
+		return "off"
+	}
+	if c.TailnetIP == "" {
+		return c.RecoveryAddr + " (loopback names only; tailnet off)"
+	}
+	return c.RecoveryAddr + " (loopback and tailnet)"
 }

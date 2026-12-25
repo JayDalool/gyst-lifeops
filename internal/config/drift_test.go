@@ -69,7 +69,7 @@ func isDevOnly(name string) bool {
 // variable Load reads is either forwarded as ${NAME:-}, fixed on purpose, or
 // (the NAME_FILE forms) explicitly not forwarded and said so in .env.example.
 func TestComposeAndExampleMatchTheVariablesLoadReads(t *testing.T) {
-	fixed := map[string]string{"PORT": "8080", "DB_PATH": "/app/data/lifeops.db"}
+	fixed := map[string]string{"PORT": "8080", "DB_PATH": "/app/data/lifeops.db", "GYST_RECOVERY_ADDR": ":8082"}
 	compose := composeApp(t)
 	example, err := os.ReadFile("../../.env.example")
 	if err != nil {
