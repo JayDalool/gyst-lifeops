@@ -134,3 +134,43 @@ func TestHeapStaysUnderBudget(t *testing.T) {
 		t.Fatalf("HeapInuse = %d MiB, budget 16 MiB", m.HeapInuse>>20)
 	}
 }
+
+// oversizeRefused serves a syntactically valid JSON answer of size bytes (the
+// closing brace is the last byte), so only the size cap can refuse it: with
+// the cap removed the decoder would accept it. GYST-259 c1.
+func oversizeRefused(t *testing.T, name string, size int) {
+	t.Helper()
+	for _, tc := range fetchCases(t) {
+		if tc.name != name {
+			continue
+		}
+		body := &countingBody{prefix: tc.prefix, suffix: tc.suffix, max: size}
+		err := tc.fetch(clientFor(body))
+		if err == nil || err.Error() != "unreadable answer" {
+			t.Fatalf("%s: %d byte answer err = %v, want unreadable answer", name, size, err)
+		}
+		if body.read > answerLimit+1 {
+			t.Fatalf("%s: read %d bytes, limit+1 = %d", name, body.read, answerLimit+1)
+		}
+	}
+}
+
+// Exercises the cap check in providers.go send() (cappedBody, providers.go:173)
+// as reached by the answer reader at github.go:78.
+func TestOversizeBodyIsRefusedGitHub(t *testing.T) { oversizeRefused(t, "github", 2*answerLimit) }
+
+// Same cap, reached by the answer reader at slack.go:72.
+func TestOversizeBodyIsRefusedSlack(t *testing.T) { oversizeRefused(t, "slack", 2*answerLimit) }
+
+// Same cap, reached by the answer reader at jira.go:77.
+func TestOversizeBodyIsRefusedJira(t *testing.T) { oversizeRefused(t, "jira", 2*answerLimit) }
+
+// GYST-259 c3: the 16 MiB heap budget test above passes even with no cap
+// (a 4 MiB body is small). This one fails without the cap: a 4 MiB valid
+// answer, 4x the 1 MiB answerLimit, must be refused after at most limit+1
+// bytes are read.
+func TestOverBudgetBodyIsRefused(t *testing.T) {
+	for _, name := range []string{"github", "slack", "jira"} {
+		t.Run(name, func(t *testing.T) { oversizeRefused(t, name, 4<<20) })
+	}
+}
