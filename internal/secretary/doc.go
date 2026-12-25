@@ -21,6 +21,12 @@
 //   - Free text written by someone else (an event title, a mail subject, a
 //     name) leaves this package inside an Envelope after Clean. Task, project,
 //     course and workout titles are Jay's own and are cleaned and capped.
+//   - Keys in a tool result are fixed snake_case words written in code, never
+//     data (no name, title, date or any text from Jay, a provider or another
+//     person). A reader that groups by data returns a list of objects such as
+//     {"group": name}. cleanNames cleans values only and relies on this; a
+//     reader that must key by data first adds key cleaning with a fixed
+//     collision rule (GYST-170).
 //   - Logs hold the source, the outcome and the duration. Never a title, a name
 //     or a tool result.
 //   - The guard withholds keys, codes and ID numbers it recognises (see "The

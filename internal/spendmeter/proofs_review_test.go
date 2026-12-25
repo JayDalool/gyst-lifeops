@@ -366,6 +366,14 @@ func (s *h2Server) serve(conn net.Conn, firstRequest string, first *atomic.Bool)
 				case "goaway":
 					ga := make([]byte, 8) // last stream 0: nothing was processed
 					conn.Write(h2Frame(7, 0, 0, ga))
+					// GYST-340: closing here, with the client's request body
+					// still in flight, reset the connection; a client write that
+					// lost that race failed with "broken pipe" before it could
+					// read the GOAWAY and replay. Read until the request is
+					// complete (END_STREAM), then close.
+					if flags&1 == 0 {
+						drainTo(conn, stream)
+					}
 					return
 				}
 			}
@@ -377,6 +385,24 @@ func (s *h2Server) serve(conn net.Conn, firstRequest string, first *atomic.Bool)
 			if flags&1 != 0 && handled[stream] {
 				s.reply(conn, stream)
 			}
+		}
+	}
+}
+
+// drainTo reads and discards frames until the client has finished sending the
+// given stream.
+func drainTo(conn net.Conn, stream uint32) {
+	hdr := make([]byte, 9)
+	for {
+		if _, err := io.ReadFull(conn, hdr); err != nil {
+			return
+		}
+		n := int(hdr[0])<<16 | int(hdr[1])<<8 | int(hdr[2])
+		if _, err := io.CopyN(io.Discard, conn, int64(n)); err != nil {
+			return
+		}
+		if binary.BigEndian.Uint32(hdr[5:])&0x7fffffff == stream && (hdr[3] == 0 || hdr[3] == 1) && hdr[4]&1 != 0 {
+			return
 		}
 	}
 }

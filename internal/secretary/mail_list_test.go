@@ -181,3 +181,14 @@ func TestListMailTaintsTheTurn(t *testing.T) {
 		t.Fatalf("the proposer was not told the turn is tainted: %v", p.proposed)
 	}
 }
+
+// GYST-267: a tool description must never tell the model to point Jay at a setting.
+func TestNoToolDescriptionMentionsASetting(t *testing.T) {
+	e := secretarytest.New(t)
+	cat := listCatalogue(t, e, &fakeLister{}, func() bool { return true }, nil)
+	for _, tool := range cat.Tools() {
+		if strings.Contains(strings.ToLower(tool.Description), "setting") {
+			t.Errorf("%s description mentions a setting: %q", tool.Name, tool.Description)
+		}
+	}
+}

@@ -5,11 +5,20 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"lifeops-tracker/internal/clock"
 )
 
 // GYST-073: /learn is an alias of the course list handler and /courses keeps working.
 func TestLearnAlias(t *testing.T) {
 	h := testHandler(t)
+	// GYST-341: the offline banner inside <main> prints "Loaded HH:MM" from the
+	// app clock, so two renders straddling a minute (slow -race) differed. A
+	// fixed clock makes both renders identical.
+	loc := h.Service.Location()
+	noon := time.Date(2026, 12, 2, 12, 0, 0, 0, loc)
+	h.Service.Clock = clock.Clock{Now: func() time.Time { return noon }, Loc: loc}
 	get := func(path string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -26,6 +35,10 @@ func TestLearnAlias(t *testing.T) {
 		i := strings.Index(b, "<main ")
 		j := strings.Index(b, "</main>")
 		return b[i:j]
+	}
+	// Proves the fixed clock is in effect; removing it makes this fail.
+	if !strings.Contains(main(learn.Body.String()), "Loaded 12:00") {
+		t.Fatal("banner time is not the fixed clock")
 	}
 	if main(learn.Body.String()) != main(courses.Body.String()) {
 		t.Fatal("/learn content differs from /courses")
