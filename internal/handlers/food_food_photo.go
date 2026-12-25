@@ -134,11 +134,12 @@ func (h *Handler) myFoodPhoto(w http.ResponseWriter, r *http.Request, rawID stri
 	}
 	f, err := h.Service.Repo.GetHealthFood(id)
 	if err != nil || !f.Active {
+		// no-store before any write, also on the 500 path (GYST-245 security finding).
+		w.Header().Set("Cache-Control", "no-store")
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			serverError(w, err)
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
 		notFound(w, r)
 		return
 	}

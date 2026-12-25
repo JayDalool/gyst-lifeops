@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"lifeops-tracker/internal/clock"
+	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 )
 
@@ -121,8 +122,23 @@ func (s *Service) RemoveFoodPhoto(ctx context.Context, actor DiaryActor, key rep
 	return tx.Commit()
 }
 
-// AuditMyFoodPhotoRemoved records that making a My food Inactive deleted its
-// photo (UpdateHealthFood does the delete).
-func (s *Service) AuditMyFoodPhotoRemoved(ctx context.Context, actor DiaryActor, id int64) {
-	s.auditDiary(ctx, actor, AuditActionNutritionFoodPhotoRemove, photoAuditTarget(MyFoodPhotoKey(id)), "photo removed: made inactive")
+// photoRemovedAudit is the audit row of a photo that making a food Inactive
+// deletes. The repository writes it in the delete's own transaction (GYST-245),
+// so it is built lazily: a food with no photo needs no valid actor.
+func (s *Service) photoRemovedAudit(actor DiaryActor, target string) repository.PhotoRemovedAudit {
+	return func() (repository.AuditEvent, error) {
+		e := actor.event(AuditActionNutritionFoodPhotoRemove, target, "photo removed: made inactive", AuditOutcomeSuccess)
+		if err := validateAudit(e); err != nil {
+			return e, err
+		}
+		e.Detail = sanitizeAuditDetail(e.Detail)
+		e.At = clock.FormatInstant(s.Now())
+		return e, nil
+	}
+}
+
+// UpdateMyFoodAudited saves a My food; when Inactive deletes its photo, the
+// audit row commits or rolls back with that delete.
+func (s *Service) UpdateMyFoodAudited(actor DiaryActor, f models.HealthFood) error {
+	return s.Repo.UpdateHealthFoodAudited(f, s.photoRemovedAudit(actor, photoAuditTarget(MyFoodPhotoKey(f.ID))))
 }

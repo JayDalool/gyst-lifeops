@@ -64,6 +64,9 @@ type SavedFoodWrite struct {
 	Archived       bool // the Status the owner chose
 	NewVersion     bool // name or a value changed
 	CheckName      bool // a rename, or Inactive made Active
+	// AuditPhotoRemoved, when set, writes the audit row of a photo that Inactive
+	// deleted inside the same transaction (GYST-245): a failure rolls it all back.
+	AuditPhotoRemoved PhotoRemovedAudit
 }
 
 // foodNameKey mirrors services.NormalizeFoodName (the repository cannot import
@@ -108,8 +111,23 @@ func (r *Repository) UpdateSavedFood(ctx context.Context, w SavedFoodWrite, at s
 		// again restores nothing (GYST-245, Jay's answer Q1). Both branches below
 		// archive, so it is done once here.
 		if archivedAt != "" && cur.ArchivedAt == "" {
-			if _, err := conn.ExecContext(ctx, `DELETE FROM nutrition_food_photos WHERE provider = 'user' AND provider_id = ?`, cur.ProviderID); err != nil {
+			res, err := conn.ExecContext(ctx, `DELETE FROM nutrition_food_photos WHERE provider = 'user' AND provider_id = ?`, cur.ProviderID)
+			if err != nil {
 				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n > 0 && w.AuditPhotoRemoved != nil {
+				e, err := w.AuditPhotoRemoved()
+				if err != nil {
+					return err
+				}
+				if _, err := conn.ExecContext(ctx, `INSERT INTO audit_events
+		(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					e.At, e.ActorType, e.ActorRef, e.Ingress, e.Action, e.TargetRef, e.Outcome, e.Detail, e.RequestID); err != nil {
+					return err
+				}
 			}
 		}
 		if !w.NewVersion {

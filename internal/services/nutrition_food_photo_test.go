@@ -211,3 +211,68 @@ func TestSetFoodPhotoAuditFailureRollsBack(t *testing.T) {
 		t.Fatal("photo must roll back with the failed audit row")
 	}
 }
+
+// GYST-245 security finding: the removal audit row of an Inactive change commits
+// with the photo delete. A failed audit write must keep the photo and fail the
+// save, for a saved food (both branches) and a My food.
+func TestInactiveAuditFailureKeepsPhoto(t *testing.T) {
+	bad := DiaryActor{Ref: "bad ref\n"} // a control character fails validateAudit
+	for _, withValueChange := range []bool{false, true} {
+		s, _ := savedSvc(t)
+		f := savedFood(t, s, "photo:aa", "Test goulash", "ai_estimate", zAll, models.Nutrients{Kcal: cp(200)})
+		key := repository.FoodKey{Provider: "user", ProviderID: f.ProviderID}
+		if err := s.SetFoodPhoto(context.Background(), DiaryActor{}, key, photoBytes(t, 5), ""); err != nil {
+			t.Fatal(err)
+		}
+		in := post(f)
+		in.Active = "0"
+		if withValueChange {
+			in.Kcal = "210"
+		}
+		if _, err := s.EditSavedFood(context.Background(), bad, f.ID, in); !errors.Is(err, ErrAuditInvalid) {
+			t.Fatalf("valueChange=%v: want ErrAuditInvalid, got %v", withValueChange, err)
+		}
+		if photoRows(t, s) != 1 {
+			t.Fatalf("valueChange=%v: photo deleted although its audit row failed", withValueChange)
+		}
+		cur, err := s.Repo.GetSavedFood(f.ID)
+		if err != nil || cur.ArchivedAt != "" || cur.SupersededAt != "" {
+			t.Fatalf("valueChange=%v: the status change must roll back too: %+v %v", withValueChange, cur, err)
+		}
+	}
+
+	s, _ := savedSvc(t)
+	mineNew := models.HealthFood{Name: "Test shake", Serving: "1 bottle", Kcal: cp(180), Active: true}
+	if err := s.Repo.CreateHealthFood(&mineNew); err != nil {
+		t.Fatal(err)
+	}
+	id := mineNew.ID
+	key := MyFoodPhotoKey(id)
+	if err := s.SetFoodPhoto(context.Background(), DiaryActor{}, key, photoBytes(t, 5), ""); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := s.Repo.GetHealthFood(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine.Active = false
+	if err := s.UpdateMyFoodAudited(bad, mine); !errors.Is(err, ErrAuditInvalid) {
+		t.Fatalf("my food: want ErrAuditInvalid, got %v", err)
+	}
+	if photoRows(t, s) != 1 {
+		t.Fatal("my food: photo deleted although its audit row failed")
+	}
+	if got, _ := s.Repo.GetHealthFood(id); !got.Active {
+		t.Fatal("my food: still Active expected after the rollback")
+	}
+	// With a valid actor the delete and its row land together.
+	if err := s.UpdateMyFoodAudited(DiaryActor{}, mine); err != nil {
+		t.Fatal(err)
+	}
+	if photoRows(t, s) != 0 {
+		t.Fatal("my food: photo must be deleted with Inactive")
+	}
+	if a := photoAudits(t, s); len(a) != 2 || a[0].Action != "nutrition.food.photo.remove" {
+		t.Fatalf("my food: want a remove audit row, got %+v", a)
+	}
+}

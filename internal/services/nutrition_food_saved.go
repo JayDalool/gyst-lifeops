@@ -195,15 +195,9 @@ func (s *Service) EditSavedFood(ctx context.Context, actor DiaryActor, urlID int
 		NewVersion: renamed || changed[0] || changed[1] || changed[2] || changed[3] || changed[4],
 		CheckName:  renamed || (row.ArchivedAt != "" && !archived),
 	}
-	// Inactive deletes the photo inside UpdateSavedFood; remember whether one
-	// existed so the removal is audited like a tapped Remove (GYST-245).
-	hadPhoto := false
-	if archived && !w.WasArchived {
-		k := repository.FoodKey{Provider: row.Provider, ProviderID: row.ProviderID}
-		if v, perr := s.Repo.FoodPhotoVersions(ctx, []repository.FoodKey{k}); perr == nil {
-			_, hadPhoto = v[k]
-		}
-	}
+	// Inactive deletes the photo inside UpdateSavedFood, which writes the removal
+	// audit row in the same transaction like a tapped Remove (GYST-245).
+	w.AuditPhotoRemoved = s.photoRemovedAudit(actor, "saved_food")
 	out, err := s.Repo.UpdateSavedFood(ctx, w, clock.FormatInstant(s.Now()))
 	switch {
 	case errors.Is(err, repository.ErrSavedFoodNameTaken):
@@ -217,9 +211,6 @@ func (s *Service) EditSavedFood(ctx context.Context, actor DiaryActor, urlID int
 	target := "food:" + strconv.FormatInt(out.ID, 10)
 	if w.NewVersion {
 		s.auditDiary(ctx, actor, AuditActionNutritionFoodUpdate, target, "saved food changed")
-	}
-	if hadPhoto && err == nil {
-		s.auditDiary(ctx, actor, AuditActionNutritionFoodPhotoRemove, "saved_food", "photo removed: made inactive")
 	}
 	if archived != w.WasArchived {
 		detail := "saved food made active"

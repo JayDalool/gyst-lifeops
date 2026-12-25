@@ -319,3 +319,21 @@ func bombPNG() []byte {
 	chunk("IDAT", []byte{0})
 	return b.Bytes()
 }
+
+// GYST-245 security finding: a failed My food lookup on the photo route is a
+// 500, and it must still say no-store (a photo route is never cached).
+func TestMyFoodPhotoServerErrorIsNoStore(t *testing.T) {
+	p := newPhotoRig(t)
+	if _, err := p.db.Exec(`ALTER TABLE health_foods RENAME TO health_foods_gone`); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{p.myURL(), p.myURL() + "/remove"} {
+		rec := p.do(uploadReq(t, path, genPNG(t, 50, 50), nil))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("%s: want 500, got %d", path, rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control %q, want no-store", path, got)
+		}
+	}
+}
