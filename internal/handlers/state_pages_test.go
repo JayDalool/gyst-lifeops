@@ -544,6 +544,13 @@ func TestOfflinePageIsInert(t *testing.T) {
 			t.Errorf("OFFLINE has href=%q: only the empty one (Try again) is allowed", href[1])
 		}
 	}
+	// GYST-225: the same page-transition opt-in as ui-components.css, with reduced motion turning it off.
+	flat := strings.Join(strings.Fields(page), "")
+	for _, want := range []string{"@view-transition{navigation:auto", "@media(prefers-reduced-motion:reduce){@view-transition{navigation:none"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("OFFLINE lacks %s", want)
+		}
+	}
 	for _, want := range []string{`<h1>You are offline</h1>`, `<a href="">Try again</a>`, `prefers-color-scheme:dark`, `<svg `} {
 		if !strings.Contains(page, want) {
 			t.Errorf("OFFLINE lacks %s", want)
