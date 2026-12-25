@@ -195,6 +195,9 @@ func (s *Service) EditSavedFood(ctx context.Context, actor DiaryActor, urlID int
 		NewVersion: renamed || changed[0] || changed[1] || changed[2] || changed[3] || changed[4],
 		CheckName:  renamed || (row.ArchivedAt != "" && !archived),
 	}
+	// Inactive deletes the photo inside UpdateSavedFood, which writes the removal
+	// audit row in the same transaction like a tapped Remove (GYST-245).
+	w.AuditPhotoRemoved = s.photoRemovedAudit(actor, "saved_food")
 	out, err := s.Repo.UpdateSavedFood(ctx, w, clock.FormatInstant(s.Now()))
 	switch {
 	case errors.Is(err, repository.ErrSavedFoodNameTaken):

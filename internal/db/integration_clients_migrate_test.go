@@ -586,6 +586,10 @@ var laterMigrations = map[string]struct {
 		newObjects: []string{"table mail_send_addresses", "index mail_send_addresses_first"},
 		newColumns: map[string][]string{"approval_requests": {"send_after", "attempt_at"}},
 	},
+	// GYST-245: a new table and one trigger on health_foods; no column added.
+	"20261226120000_nutrition_food_photos.sql": {
+		newObjects: []string{"table nutrition_food_photos", "trigger trg_health_foods_delete_photo"},
+	},
 }
 
 type colInfo struct {

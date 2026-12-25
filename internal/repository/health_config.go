@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"strconv"
 
 	"lifeops-tracker/internal/models"
 )
@@ -121,8 +122,45 @@ func (r *Repository) CreateHealthFood(f *models.HealthFood) error {
 }
 
 func (r *Repository) UpdateHealthFood(f models.HealthFood) error {
-	return affectedOne(r.db.Exec(`UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ID))
+	return r.UpdateHealthFoodAudited(f, nil)
+}
+
+// PhotoRemovedAudit builds the audit row for a photo an Inactive change
+// deleted. It runs only when a photo was deleted, so a food without one needs
+// no valid actor.
+type PhotoRemovedAudit func() (AuditEvent, error)
+
+// UpdateHealthFoodAudited is UpdateHealthFood plus the audit row of a deleted
+// photo, written in the same transaction: a failed audit write rolls the delete
+// back and returns the error (GYST-245 security finding; the rows of upload,
+// replace and remove already commit together).
+func (r *Repository) UpdateHealthFoodAudited(f models.HealthFood, audit PhotoRemovedAudit) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := affectedOne(tx.Exec(`UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ID)); err != nil {
+		return err
+	}
+	// Inactive deletes the photo for good, with the status change (GYST-245 Q1).
+	if !f.Active {
+		deleted, err := DeleteFoodPhotoTx(tx, FoodKey{Provider: "user", ProviderID: "health_food:" + strconv.FormatInt(f.ID, 10)})
+		if err != nil {
+			return err
+		}
+		if deleted && audit != nil {
+			e, err := audit()
+			if err != nil {
+				return err
+			}
+			if err := r.InsertAuditEventTx(tx, e); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 // affectedOne turns "no row matched" into sql.ErrNoRows.

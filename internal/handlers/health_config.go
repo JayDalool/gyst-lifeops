@@ -267,7 +267,9 @@ func (h *Handler) healthFood(w http.ResponseWriter, r *http.Request, rawID strin
 		food, err := services.ParseHealthFood(data.Form)
 		if err == nil {
 			food.ID = id
-			err = h.Service.Repo.UpdateHealthFood(food)
+			// Inactive deletes the photo and writes its audit row in one transaction
+			// (GYST-245 Q1); a failed audit write keeps the photo.
+			err = h.Service.UpdateMyFoodAudited(diaryActor(r), food)
 		}
 		var invalid *services.HealthValidationError
 		switch {
