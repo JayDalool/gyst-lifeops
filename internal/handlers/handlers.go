@@ -3115,6 +3115,7 @@ func (h *Handler) pageTemplate(page string) (*template.Template, error) {
 		"niceDate":       niceDate,
 		"niceDateTime":   h.niceDateTime,
 		"niceNumber":     niceNumber,
+		"diaryGrams":     diaryGrams,
 		"healthTab":      healthTab,
 		"coachEnabled":   func() bool { return h.coach() != nil },
 		"allPagesLabel":  func() string { return allPagesLabel },
