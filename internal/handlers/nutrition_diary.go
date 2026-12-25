@@ -134,6 +134,19 @@ func foodUnit(f models.NutritionFood) (unit, name, def string) {
 	return "serving", "servings", "1"
 }
 
+// diaryGrams formats a stored gram value for the diary line. A tiny positive
+// value must not round down to "0" (that reads as "none"), so it shows "<0.1".
+// nil stays empty so a missing value shows nothing.
+func diaryGrams(p *float64) string {
+	if p == nil {
+		return ""
+	}
+	if *p > 0 && *p < 0.05 {
+		return "<0.1"
+	}
+	return strconv.FormatFloat(math.Round(*p*10)/10, 'f', -1, 64)
+}
+
 func diaryAmountText(it models.DiaryItem) (shown, plain string) {
 	plain = niceNumber(it.Amount)
 	switch {
@@ -220,13 +233,7 @@ func (h *Handler) fillDiary(r *http.Request, data *nutritionData) string {
 			if it.Kcal != nil {
 				v.Kcal = formatThousands(*it.Kcal)
 			}
-			gram := func(p *float64) string {
-				if p == nil {
-					return ""
-				}
-				return strconv.FormatFloat(math.Round(*p*10)/10, 'f', -1, 64)
-			}
-			v.Protein, v.Carbs, v.Fat = gram(it.ProteinG), gram(it.CarbsG), gram(it.FatG)
+			v.Protein, v.Carbs, v.Fat = diaryGrams(it.ProteinG), diaryGrams(it.CarbsG), diaryGrams(it.FatG)
 			var missing []string
 			for _, f := range []struct {
 				name string
