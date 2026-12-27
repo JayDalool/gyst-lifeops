@@ -575,6 +575,15 @@
         // page's hidden template (aria-hidden already, so the name is read once).
         // No match, or no template, leaves the row without a tile, never broken.
         var tile = foodTile(m.picture && m.picture.icon);
+        // GYST-242: a photo goes over the icon. Only a same-origin path, built with
+        // createElement (never innerHTML), so a bad src can't become markup.
+        var src = m.picture && m.picture.src;
+        if (tile && typeof src === 'string' && /^\/(?![\/\\])[^\\\s]*$/.test(src)) {
+          var img = document.createElement('img');
+          img.src = src; img.alt = ''; img.width = 40; img.height = 40;
+          img.loading = 'lazy'; img.decoding = 'async';
+          tile.appendChild(img);
+        }
         if (tile) b.appendChild(tile);
         var copy = el('span', 'hv3-cam-copy');
         copy.appendChild(el('span', 'hv3-strong', m.name));

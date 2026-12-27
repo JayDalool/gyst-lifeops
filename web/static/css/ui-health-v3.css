@@ -311,6 +311,9 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
    drawing, so colour is never the only signal. The colour tokens are in ui-tokens.css and apply only here. */
 .hv3-food-pic { --pic: var(--vn-food-other); display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--vn-r-md); color: var(--pic); background: color-mix(in srgb, var(--pic) 14%, var(--vn-surface)); }
 .hv3-food-pic .vn-icon { width: 20px; height: 20px; }
+/* GYST-242: an own or product photo covers the icon in the same cell, so the tile stays 40x40 and a failed image shows the icon. */
+.hv3-food-pic > * { grid-area: 1 / 1; }
+.hv3-food-pic img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .hv3-food-pic[data-group="fruit"] { --pic: var(--vn-food-fruit); }
 .hv3-food-pic[data-group="vegetable"] { --pic: var(--vn-food-vegetable); }
 .hv3-food-pic[data-group="meat"] { --pic: var(--vn-food-meat); }

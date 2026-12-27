@@ -47,6 +47,8 @@ type MailSource interface {
 
 type Handler struct {
 	Service *services.Service
+	// pictures are the optional photo readers behind the food tile (GYST-242).
+	pictures pictureSources
 	// OAuth is the Google and Zoho connect flow (GYST-291). Nil in tests that
 	// don't use it and when GYST_OAUTH_BASE_URL is unset: Connect is then off.
 	OAuth *services.OAuthConnector

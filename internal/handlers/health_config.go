@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -229,13 +231,32 @@ func (h *Handler) healthFoods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Foods = foods
-	data.Pictures = make(map[int64]foodPicture, len(foods))
-	for _, f := range foods {
-		data.Pictures[f.ID] = otherPicture()
-	}
 	if data.Saved, err = h.savedFoodRows(); err != nil {
 		serverError(w, err)
 		return
+	}
+	// One picture read for typed and saved foods together (GYST-242).
+	var keys []repository.FoodKey
+	healthKey := func(id int64) repository.FoodKey {
+		return repository.FoodKey{Provider: "user", ProviderID: "health_food:" + strconv.FormatInt(id, 10)}
+	}
+	for _, f := range foods {
+		keys = append(keys, healthKey(f.ID))
+	}
+	for _, sv := range data.Saved {
+		if sv.hasKey {
+			keys = append(keys, sv.key)
+		}
+	}
+	pics := h.foodPictures(r.Context(), keys)
+	data.Pictures = make(map[int64]foodPicture, len(foods))
+	for _, f := range foods {
+		data.Pictures[f.ID] = pics.of(healthKey(f.ID))
+	}
+	for i := range data.Saved {
+		if data.Saved[i].hasKey {
+			data.Saved[i].Picture = pics.of(data.Saved[i].key)
+		}
 	}
 	if status != http.StatusOK {
 		w.WriteHeader(status)

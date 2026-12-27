@@ -9,8 +9,7 @@ import (
 
 // foodPicture is the one picture of a food row: GYST-242's contract. Icon is
 // the sprite symbol of the food's category and is never empty. Src and Credit
-// stay empty until GYST-244/245 fill a real picture; the page and the camera
-// JSON already have the slot, so they need no rename then.
+// are set only by foodPictureSet.of from a same-origin photo source.
 type foodPicture struct {
 	Icon   string `json:"icon"`
 	Src    string `json:"src,omitempty"`
@@ -38,38 +37,101 @@ func pictureForGroup(group string) foodPicture {
 // photo foods and camera items that point at no catalogue row.
 func otherPicture() foodPicture { return pictureForGroup("") }
 
-// foodPictureSet answers "which picture for this food" for one page, from one
-// batched read.
-type foodPictureSet struct{ groups map[repository.FoodKey]string }
+// productPicture is a product photo with the credit its source asks for.
+type productPicture struct{ Src, Credit string }
 
-// of is the picture of a catalogue food. A food with no stored group is "other".
-func (s foodPictureSet) of(k repository.FoodKey) foodPicture {
-	return pictureForGroup(s.groups[k])
+// pictureSources are the optional photo readers behind the one picture order
+// (GYST-242). Each takes the page's keys in one call and returns what it has.
+// own stays nil until GYST-245 plugs in its photo read; product stays nil
+// until GYST-244. groups nil means Repo.FoodGroups.
+type pictureSources struct {
+	groups  func(ctx context.Context, keys []repository.FoodKey) (map[repository.FoodKey]string, error)
+	own     func(ctx context.Context, keys []repository.FoodKey) (map[repository.FoodKey]string, error)
+	product func(ctx context.Context, keys []repository.FoodKey) (map[repository.FoodKey]productPicture, error)
 }
 
-// foodPictures reads the groups of keys in one batched read per page. A failed
-// read is logged and the rows draw "other": a decorative icon must never take a
-// diary or search page down.
+// sameOriginPath reports whether src is a path on this site. CSP allows
+// img-src 'self' only; anything else (an outside URL, "//host", "/\host",
+// "javascript:") is dropped so the icon shows instead of a broken image.
+func sameOriginPath(src string) bool {
+	if len(src) < 1 || src[0] != '/' || (len(src) > 1 && (src[1] == '/' || src[1] == '\\')) {
+		return false
+	}
+	for _, c := range src {
+		if c == '\\' || c <= ' ' || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// foodPictureSet answers "which picture for this food" for one page, from one
+// batched read per source.
+type foodPictureSet struct {
+	groups  map[repository.FoodKey]string
+	own     map[repository.FoodKey]string
+	product map[repository.FoodKey]productPicture
+}
+
+// of is the one picture order: the food's own photo, else its product photo
+// (with credit), else the category icon. Icon and Group are always set, so the
+// icon sits under any photo. A food with no stored group is "other".
+func (s foodPictureSet) of(k repository.FoodKey) foodPicture {
+	pic := pictureForGroup(s.groups[k])
+	if src := s.own[k]; sameOriginPath(src) {
+		pic.Src = src
+	} else if p := s.product[k]; sameOriginPath(p.Src) {
+		pic.Src, pic.Credit = p.Src, p.Credit
+	}
+	return pic
+}
+
+// foodPictures reads each source at most once for the page's keys. A failed
+// read is logged (no food names) and that tier is skipped: a decorative picture
+// must never take a diary or search page down.
 func (h *Handler) foodPictures(ctx context.Context, keys []repository.FoodKey) foodPictureSet {
-	var want []repository.FoodKey
+	var all, catalogue []repository.FoodKey
 	seen := map[repository.FoodKey]bool{}
 	for _, k := range keys {
-		if k.Provider == "" || k.Provider == "user" || seen[k] { // My foods have no group
+		if k.Provider == "" || k.ProviderID == "" || seen[k] {
 			continue
 		}
 		seen[k] = true
-		want = append(want, k)
+		all = append(all, k)
+		if k.Provider != "user" { // My foods have no group
+			catalogue = append(catalogue, k)
+		}
 	}
-	set := foodPictureSet{groups: map[repository.FoodKey]string{}}
-	if len(want) == 0 {
+	set := foodPictureSet{}
+	if len(all) == 0 {
 		return set
 	}
-	groups, err := h.Service.Repo.FoodGroups(ctx, want)
-	if err != nil {
-		h.log().Error("food groups not loaded; rows show the other icon", "err", err)
-		return set
+	if len(catalogue) > 0 {
+		groups := h.pictures.groups
+		if groups == nil {
+			groups = h.Service.Repo.FoodGroups
+		}
+		g, err := groups(ctx, catalogue)
+		if err != nil {
+			h.log().Error("food groups not loaded; rows show the other icon", "err", err)
+		} else {
+			set.groups = g
+		}
 	}
-	set.groups = groups
+	if h.pictures.own != nil {
+		if o, err := h.pictures.own(ctx, all); err != nil {
+			h.log().Error("own food photos not loaded; rows show the icon", "err", err)
+		} else {
+			set.own = o
+		}
+	}
+	if h.pictures.product != nil {
+		if p, err := h.pictures.product(ctx, all); err != nil {
+			h.log().Error("product food photos not loaded; rows show the icon", "err", err)
+		} else {
+			set.product = p
+		}
+	}
 	return set
 }
 
@@ -87,10 +149,11 @@ func (h *Handler) foodKeysByID(ctx context.Context, ids []int64) map[int64]repos
 	return keys
 }
 
-// foodKeyOf is the catalogue key of a search result; ok is false for My foods
-// ("hf:" refs) and saved user foods, which have no group.
+// foodKeyOf is the key of a search result. My foods ("user", "health_food:<id>")
+// and saved photo foods ("user", "photo:...") have no group but can have an own
+// photo, so they get a key too; ok is false only for an empty key.
 func foodKeyOf(provider, providerID string) (repository.FoodKey, bool) {
-	if provider == "" || provider == "user" || providerID == "" {
+	if provider == "" || providerID == "" {
 		return repository.FoodKey{}, false
 	}
 	return repository.FoodKey{Provider: provider, ProviderID: providerID}, true
