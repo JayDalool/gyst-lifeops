@@ -751,7 +751,7 @@ func TestLoginTemplateFollowsTheTheme(t *testing.T) {
 		`<link rel="stylesheet" href="/static/css/ui-tokens.css?v=`,
 		`<link rel="stylesheet" href="/static/css/ui-accents.css?v=`,
 		`<link rel="stylesheet" href="/static/css/ui-components.css?v=`,
-		`<link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-1">`,
+		`<link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-2">`,
 		`<form class="gyst-signin-col" method="post" action="/login" autocomplete="on">`,
 		`name="password"`, `type="password"`, `autocomplete="current-password"`,
 		`{{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}`,

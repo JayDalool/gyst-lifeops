@@ -11,6 +11,7 @@ import (
 // lock, and the next write on the pool persists. Fictional data only.
 
 func TestCancelledDiaryWriteLeavesNoLockAndNextWritePersists(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	kcal := 250.0
 	food := catalogueFood(t, s, "lock-oats", "Test oats", &kcal, nil, nil)
@@ -36,6 +37,7 @@ func TestCancelledDiaryWriteLeavesNoLockAndNextWritePersists(t *testing.T) {
 }
 
 func TestCancelledCameraSaveLeavesNoLockAndNextSavePersists(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

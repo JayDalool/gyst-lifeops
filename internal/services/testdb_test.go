@@ -246,6 +246,7 @@ func hasProbe(t *testing.T, database *sql.DB) bool {
 
 // A copy records every migration file in schema_migrations.
 func TestTemplateCopyIsFullyMigrated(t *testing.T) {
+	t.Parallel()
 	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	defer database.Close()
 	files, err := migrationFiles(testMigrationsDir())
@@ -264,6 +265,7 @@ func TestTemplateCopyIsFullyMigrated(t *testing.T) {
 // copy and to every later copy, and the template's bytes never change. The
 // positive control shows the check would see a shared file.
 func TestTemplateCopiesAreIndependent(t *testing.T) {
+	t.Parallel()
 	pathA := filepath.Join(t.TempDir(), "lifeops.db")
 	pathB := filepath.Join(t.TempDir(), "lifeops.db")
 	a := migratedDBAt(t, pathA)
@@ -301,6 +303,7 @@ func TestTemplateCopiesAreIndependent(t *testing.T) {
 // template is refused, with the missing migration named, instead of being
 // migrated again. The real template is the positive control.
 func TestTemplateRejectsIncompleteTemplate(t *testing.T) {
+	t.Parallel()
 	data, migrations, err := migratedTemplate(t)
 	if err != nil {
 		t.Fatal(err)
@@ -349,6 +352,7 @@ func TestTemplateRejectsIncompleteTemplate(t *testing.T) {
 // once the bytes are read, and also when the build fails, so a test binary
 // killed later leaves no template behind.
 func TestTemplateIsDeletedOnceRead(t *testing.T) {
+	t.Parallel()
 	t.Run("shared template", func(t *testing.T) {
 		if _, _, err := migratedTemplate(t); err != nil {
 			t.Fatal(err)

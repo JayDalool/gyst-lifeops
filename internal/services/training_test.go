@@ -17,6 +17,7 @@ func (f *trainingFixture) Fetch(context.Context) ([]models.TrainingEntry, error)
 	return []models.TrainingEntry{{ID: "one", Kind: "routine", Title: "Real cached title"}}, nil
 }
 func TestTrainingFailurePreservesSnapshot(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	now := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
 	s.Now = func() time.Time { return now }

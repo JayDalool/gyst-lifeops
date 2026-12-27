@@ -151,6 +151,8 @@ func (c *calEnv) refreshRows(t *testing.T) int {
 func (c *calEnv) expire() { c.now = c.now.Add(2 * time.Hour) }
 
 func TestCalendarProfileAllowsOnlyThePrimaryEventsRead(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	_, m := newGateEnv(t, GatedIntegrations...)
 	hits := 0
 	next := rtFunc(func(r *http.Request) (*http.Response, error) {
@@ -225,6 +227,7 @@ func TestCalendarProfileAllowsOnlyThePrimaryEventsRead(t *testing.T) {
 }
 
 func TestCalendarSyncUsesTheConnectorsCredentialSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -266,6 +269,7 @@ func TestCalendarSyncUsesTheConnectorsCredentialSource(t *testing.T) {
 }
 
 func TestCalendarSyncFiveHundredSetsUnreachableOnThatAccountOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -291,6 +295,7 @@ func TestCalendarSyncFiveHundredSetsUnreachableOnThatAccountOnly(t *testing.T) {
 // 429 keeps the rows and synced-at, sets provider_unreachable, and the next tick
 // retries. A later good sync sets ok with one integration.refresh row.
 func TestCalendarSyncAny403Or429IsUnreachable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		status int
@@ -341,6 +346,7 @@ func TestCalendarSyncAny403Or429IsUnreachable(t *testing.T) {
 // A 401 on the events call drops the cached short-lived credential, so the next
 // tick renews it with a token call.
 func TestCalendarSync401DropsTheCachedAccessCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -361,6 +367,7 @@ func TestCalendarSync401DropsTheCachedAccessCredential(t *testing.T) {
 // Edit (b), oauth_exchange.go accessFor: a refresh answer that lists the granted
 // scopes is checked; one that does not is not "missing".
 func TestRefreshRechecksTheGrantedScopes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -449,6 +456,7 @@ func TestRefreshRechecksTheGrantedScopes(t *testing.T) {
 }
 
 func TestZohoUnreportedNoteSurvivesARefreshWithoutScopes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.idp.omitScope = true
@@ -472,6 +480,7 @@ func TestZohoUnreportedNoteSurvivesARefreshWithoutScopes(t *testing.T) {
 // Test button, edit (c), oauth_probe.go: a 403 or 429 is provider unreachable
 // with a retry, never scope_missing; 401 is still reconnect.
 func TestTestButton403Or429IsUnreachableNeverScopeMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, status := range []int{403, 429} {
 		c := newCalEnv(t)
@@ -508,6 +517,7 @@ func TestTestButton403Or429IsUnreachableNeverScopeMissing(t *testing.T) {
 }
 
 func TestCalendarTimesUseThePinnedZone(t *testing.T) {
+	t.Parallel()
 	loc, err := clock.Load("America/Winnipeg")
 	if err != nil {
 		t.Fatal(err)
@@ -565,6 +575,7 @@ func TestCalendarTimesUseThePinnedZone(t *testing.T) {
 }
 
 func TestCapTitleKeepsValidUTF8Within1KiB(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("é", 700) // 1400 bytes
 	got := capTitle(long)
 	if len(got) > 1024 || !strings.HasPrefix(long, got) || strings.ToValidUTF8(got, "") != got {
@@ -578,6 +589,7 @@ func TestCapTitleKeepsValidUTF8Within1KiB(t *testing.T) {
 // Nothing secret or personal reaches a log line, an audit row, the saved rows or
 // the sync.db file bytes, on success and on every failure.
 func TestCalendarSyncLeaksNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	huge := `{"items":[{"id":"e","summary":"` + strings.Repeat("a", 2<<20) + `"}]}`
 	manyPages := func(f *calendarFake) {} // set below
@@ -632,6 +644,7 @@ func TestCalendarSyncLeaksNothing(t *testing.T) {
 // Only 10 pages of 250: a window that still has a page token after the cap is
 // refused whole and keeps the old rows.
 func TestCalendarSyncTooManyPagesKeepsOldRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -651,6 +664,7 @@ func TestCalendarSyncTooManyPagesKeepsOldRows(t *testing.T) {
 
 // Edit (a), oauth_connect.go: Disconnect and reconnect purge by account_ref.
 func TestDisconnectPurgesThatAccountRef(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -683,6 +697,7 @@ func TestDisconnectPurgesThatAccountRef(t *testing.T) {
 }
 
 func TestReconnectPurgesTheRefsRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -711,6 +726,7 @@ func TestReconnectPurgesTheRefsRows(t *testing.T) {
 }
 
 func TestSweepPurgesOrphanRefs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -731,6 +747,7 @@ func TestSweepPurgesOrphanRefs(t *testing.T) {
 // A revoked grant's rows go on the next sweep, though no job runner (and so no
 // end-of-jobs hook) ever existed.
 func TestSweepPurgesRevokedGrantWithoutTheHook(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -754,6 +771,7 @@ func TestSweepPurgesRevokedGrantWithoutTheHook(t *testing.T) {
 
 // A sync in flight when Disconnect purges writes nothing for that ref afterwards.
 func TestSyncInFlightWhenDisconnectedWritesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.connectMain(t, addrA)
@@ -779,6 +797,7 @@ func TestSyncInFlightWhenDisconnectedWritesNothing(t *testing.T) {
 }
 
 func TestCalendarSyncDoesNothingWhenNotConnectedOrOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	c.syncer.Sync(ctx)
@@ -797,6 +816,7 @@ func TestCalendarSyncDoesNothingWhenNotConnectedOrOff(t *testing.T) {
 }
 
 func TestEnqueueCalendarSyncDedupesPerQuarterHour(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	c := newCalEnv(t)
 	now := time.Date(2026, 12, 22, 10, 3, 0, 0, time.UTC)

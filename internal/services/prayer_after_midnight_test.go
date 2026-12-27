@@ -8,6 +8,7 @@ import (
 // t2 (c2): between midnight and a summer Isha, Isha is the next prayer and not
 // "tomorrow"; once it passes, Fajr is next. 2026-06-21 Isha is 00:20 on 06-22.
 func TestNextPrayerIshaAfterMidnight(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	cases := []struct {
 		now, name, at string
@@ -40,6 +41,7 @@ func TestNextPrayerIshaAfterMidnight(t *testing.T) {
 // t11: with Isha +120 and Fajr -120 yesterday's Isha (02:20) comes after
 // today's Fajr (00:42); next prayer at 01:00 is still that Isha.
 func TestNextPrayerWideAdjustmentsAndCarryWindow(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	for key, value := range map[string]string{"prayer.adjust.isha": "120", "prayer.adjust.fajr": "-120"} {
 		if err := service.Repo.SetSetting(key, value); err != nil {
@@ -63,6 +65,7 @@ func TestNextPrayerWideAdjustmentsAndCarryWindow(t *testing.T) {
 
 // t13: yesterday is the calendar day before, also on a DST-change day.
 func TestYesterdayOnDSTChangeDay(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	loc := service.Location()
 	// 2026-03-08 spring forward in a zone with DST (the app zone has none since
@@ -84,6 +87,7 @@ func TestYesterdayOnDSTChangeDay(t *testing.T) {
 // c3: only a time on a later day is "after midnight"; a Fajr pulled before the
 // schedule's own midnight is not.
 func TestFajrBeforeMidnightIsNotNextDay(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	config, err := service.PrayerConfig()
 	if err != nil {

@@ -61,6 +61,7 @@ func (m *mailEnv) allHeaderKeys(t *testing.T) int {
 // With the switch On a sync stores the four fields of each message and nothing
 // else; the sync.db file holds no marker from a field that is not allowed.
 func TestMailSyncStoresOnlyTheFourHeaderFieldsWhenOn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t) // a first connect writes On
@@ -93,6 +94,7 @@ func TestMailSyncStoresOnlyTheFourHeaderFieldsWhenOn(t *testing.T) {
 // header at all and stores none. Without the gate in read() the all-status list
 // would be requested and the rows stored.
 func TestMailSwitchOffReadsNoHeaders(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, name := range []string{"explicit off", "missing row"} {
 		t.Run(name, func(t *testing.T) {
@@ -131,6 +133,7 @@ func TestMailSwitchOffReadsNoHeaders(t *testing.T) {
 // Off deletes every stored header at once and keeps the count; the next sync
 // stores the count only; On queues a sync and the headers come back.
 func TestMailSwitchOffPurgesAndOnReturns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -169,6 +172,7 @@ func TestMailSwitchOffPurgesAndOnReturns(t *testing.T) {
 
 // A failed read keeps the old rows; at most 50 rows are kept.
 func TestMailHeaderReadFailureKeepsOldRowsAndCapIs50(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -188,6 +192,7 @@ func TestMailHeaderReadFailureKeepsOldRowsAndCapIs50(t *testing.T) {
 // A first connect writes On with one audit row; a reconnect or a later connect
 // never overwrites an explicit Off.
 func TestMailFirstConnectWritesOnAndReconnectKeepsOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	if m.syncer.MailSwitch(ctx) {
@@ -228,6 +233,7 @@ func TestMailFirstConnectWritesOnAndReconnectKeepsOff(t *testing.T) {
 // Disconnect, reconnect, revoke and sweep each leave zero headers and zero count
 // rows for that account.
 func TestMailHeadersPurgedOnDisconnectReconnectRevokeAndSweep(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	synced := func(m *mailEnv) {
 		m.tick()
@@ -290,6 +296,7 @@ func TestMailHeadersPurgedOnDisconnectReconnectRevokeAndSweep(t *testing.T) {
 
 // Nothing of a header reaches a log line or an audit row, switch On or not.
 func TestMailHeadersReachNoLogOrAudit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)

@@ -24,6 +24,7 @@ import (
 // any path that stops, skips or delays the loop over the rest. Time is a
 // controlled value passed to the scheduler, not the wall clock. Synthetic data.
 func TestPrayerAlertReachesOtherDevicesWhenOneDeviceIsOff(t *testing.T) {
+	t.Parallel()
 	s, _ := testServiceDB(t)
 	priv, pub, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
