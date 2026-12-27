@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/url"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"lifeops-tracker/internal/clock"
+	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
 )
 
@@ -20,11 +24,16 @@ import (
 var picImg = regexp.MustCompile(`<img [^>]*>`)
 
 type fakePics struct {
-	ownCalls, productCalls int
-	ownErr                 error
+	ownCalls, productCalls, groupCalls int
+	ownErr                             error
 }
 
 func (f *fakePics) install(h *Handler) {
+	// Counts the real group read, so the one-read-per-page rule covers all three sources.
+	h.pictures.groups = func(ctx context.Context, keys []repository.FoodKey) (map[repository.FoodKey]string, error) {
+		f.groupCalls++
+		return h.Service.Repo.FoodGroups(ctx, keys)
+	}
 	h.pictures.own = func(_ context.Context, keys []repository.FoodKey) (map[repository.FoodKey]string, error) {
 		f.ownCalls++
 		if f.ownErr != nil {
@@ -86,7 +95,7 @@ func TestFoodPictureOrder(t *testing.T) {
 
 func TestFoodPictureSrcSameOriginOnly(t *testing.T) {
 	k := repository.FoodKey{Provider: "user", ProviderID: "photo:x"}
-	for _, bad := range []string{"https://elsewhere.example/a.png", "//elsewhere.example/a.png", `/\elsewhere.example/a.png`, "javascript:alert(1)", "", "/a b.png", "a.png"} {
+	for _, bad := range []string{"https://elsewhere.example/a.png", "//elsewhere.example/a.png", `/\elsewhere.example/a.png`, "javascript:alert(1)", "", "/a b.png", "a.png", "/a\tb.png", "/a\nb.png", `/a\b.png`} {
 		s := foodPictureSet{own: map[repository.FoodKey]string{k: bad}}
 		if p := s.of(k); p.Src != "" || p.Icon == "" {
 			t.Errorf("%q kept: %+v", bad, p)
@@ -132,18 +141,19 @@ func TestFoodPictureOnEverySurface(t *testing.T) {
 	page := itemsDo(h, "GET", "/health/nutrition?q=zqo", nil, nil).Body.String()
 	check(page, `id="add-food"`, "Zqo pear", true)
 	check(page, `id="add-food"`, "Zqo porridge", true)
-	if f.ownCalls != 1 || f.productCalls != 1 {
-		t.Errorf("search read own %d, product %d times", f.ownCalls, f.productCalls)
+	if f.ownCalls != 1 || f.productCalls != 1 || f.groupCalls != 1 {
+		t.Errorf("search read own %d, product %d, groups %d times", f.ownCalls, f.productCalls, f.groupCalls)
 	}
 	if got := strip(page); got != plain["search"] {
 		t.Error("search row text changed with sources")
 	}
-	f.ownCalls, f.productCalls = 0, 0
+	f.ownCalls, f.productCalls, f.groupCalls = 0, 0, 0
 	foods := itemsDo(h, "GET", "/health/foods", nil, nil).Body.String()
 	check(foods, `id="foods-title"`, "Zqo porridge", true)
 	check(foods, `id="saved-title"`, "Zqo photo stew", true)
-	if f.ownCalls != 1 || f.productCalls != 1 {
-		t.Errorf("My foods read own %d, product %d times", f.ownCalls, f.productCalls)
+	// My foods rows have no catalogue group, so the group read may be skipped but never repeated.
+	if f.ownCalls != 1 || f.productCalls != 1 || f.groupCalls > 1 {
+		t.Errorf("My foods read own %d, product %d, groups %d times", f.ownCalls, f.productCalls, f.groupCalls)
 	}
 	if got := strip(foods); got != plain["foods"] {
 		t.Error("My foods row text changed with sources")
@@ -154,14 +164,14 @@ func TestFoodPictureOnEverySurface(t *testing.T) {
 	if rec := itemsDo(h, "POST", "/health/nutrition/items", form, nil); rec.Code != 303 {
 		t.Fatalf("add: %d", rec.Code)
 	}
-	f.ownCalls, f.productCalls = 0, 0
+	f.ownCalls, f.productCalls, f.groupCalls = 0, 0, 0
 	diary := itemsDo(h, "GET", "/health/nutrition", nil, nil).Body.String()
 	check(diary, `id="diary"`, "Zqo pear", true)
-	if f.ownCalls != 1 || f.productCalls != 1 {
-		t.Errorf("diary read own %d, product %d times", f.ownCalls, f.productCalls)
+	if f.ownCalls != 1 || f.productCalls != 1 || f.groupCalls != 1 {
+		t.Errorf("diary read own %d, product %d, groups %d times", f.ownCalls, f.productCalls, f.groupCalls)
 	}
 	// Camera find list: JSON carries src only where a source has one.
-	f.ownCalls, f.productCalls = 0, 0
+	f.ownCalls, f.productCalls, f.groupCalls = 0, 0, 0
 	w := foodsPost(h, `{"q":"zqo"}`, nil)
 	var found []struct {
 		Name    string `json:"name"`
@@ -178,8 +188,43 @@ func TestFoodPictureOnEverySurface(t *testing.T) {
 			t.Errorf("%s: no src", m.Name)
 		}
 	}
-	if f.ownCalls != 1 || f.productCalls != 1 {
-		t.Errorf("find list read own %d, product %d times", f.ownCalls, f.productCalls)
+	if f.ownCalls != 1 || f.productCalls != 1 || f.groupCalls != 1 {
+		t.Errorf("find list read own %d, product %d, groups %d times", f.ownCalls, f.productCalls, f.groupCalls)
+	}
+}
+
+// A photo that arrives after a diary item was logged still shows on that item
+// when the food has since been edited: the picture is keyed by (provider,
+// provider_id), not by the food version the item points at.
+func TestFoodPictureLaterPhotoOnOldVersion(t *testing.T) {
+	h := testHandler(t)
+	seedGrouped(t, h, "usda_fdc", "9701", "Zql cheese", "fndds:Cheese")
+	_, foodID, key := itemsSearch(t, h, "zql cheese")
+	form := url.Values{"food_ref": {foodID}, "key": {key}, "amount": {"100"}, "slot": {"lunch"}, "q": {"zql cheese"}}
+	if rec := itemsDo(h, "POST", "/health/nutrition/items", form, nil); rec.Code != 303 {
+		t.Fatalf("add: %d", rec.Code)
+	}
+	// The food is edited (a new version); the diary item stays on version 1.
+	k := 130.0
+	if _, err := h.Service.Repo.ApplyNutritionFoodBatch(t.Context(), []models.NutritionFood{{
+		Provider: "usda_fdc", ProviderID: "9701", Name: "Zql cheese", NormalizedName: "zql cheese", Basis: "per_100g",
+		Nutrients: models.Nutrients{Kcal: &k, ProteinG: gramsPtr(1)}, DataProvenance: "database", DatasetVersion: "fdc-test2", FoodGroup: "fndds:Cheese",
+	}}, clock.FormatInstant(h.Service.Now())); err != nil {
+		t.Fatal(err)
+	}
+	// Only now does a photo source exist.
+	before := itemsDo(h, "GET", "/health/nutrition", nil, nil).Body.String()
+	if picImg.MatchString(rowFor(t, rowsAfter(before, `id="diary"`), "Zql cheese")) {
+		t.Fatal("an img before any photo source exists")
+	}
+	(&fakePics{}).install(h)
+	diary := itemsDo(h, "GET", "/health/nutrition", nil, nil).Body.String()
+	row := rowFor(t, rowsAfter(diary, `id="diary"`), "Zql cheese")
+	if imgs := picImg.FindAllString(row, -1); len(imgs) != 1 || !strings.Contains(imgs[0], `src="/static/zq/product.png"`) {
+		t.Errorf("diary row on the old version: imgs %v", imgs)
+	}
+	if got := iconOf(t, row); got != "milk" {
+		t.Errorf("icon under the photo: %s", got)
 	}
 }
 
@@ -207,6 +252,9 @@ func TestFoodPictureAriaWithPhoto(t *testing.T) {
 func TestFoodPictureSourceErrorFallsBack(t *testing.T) {
 	h := testHandler(t)
 	itemsAddFood(t, h, "Zqe porridge", viewFloat(150))
+	zFood(t, h, "photo:e9", "Zqe photo stew", "user", "", zN(120, 8, 10, 4))
+	var logs bytes.Buffer
+	h.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	(&fakePics{ownErr: errors.New("boom")}).install(h)
 	rec := itemsDo(h, "GET", "/health/foods", nil, nil)
 	if rec.Code != 200 {
@@ -218,6 +266,17 @@ func TestFoodPictureSourceErrorFallsBack(t *testing.T) {
 	}
 	if picImg.MatchString(body) {
 		t.Error("an img after a failed read")
+	}
+	// The log line says what failed but holds no food name and no provider id
+	// (photo:... or health_food:N), which can identify what a person ate.
+	out := logs.String()
+	if n := strings.Count(out, "own food photos not loaded"); n != 1 {
+		t.Errorf("%d source-error lines: %s", n, out)
+	}
+	for _, bad := range []string{"Zqe", "zqe", "photo:", "health_food"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("log holds %q: %s", bad, out)
+		}
 	}
 }
 
@@ -243,7 +302,7 @@ func TestCameraFindListPhotoOverlay(t *testing.T) {
 			} `json:"imgs"`
 		} `json:"rows"`
 	}
-	if err := json.Unmarshal(raw, &got); err != nil || len(got.Rows) != 3 {
+	if err := json.Unmarshal(raw, &got); err != nil || len(got.Rows) != 6 {
 		t.Fatalf("%v\n%s", err, raw)
 	}
 	for i, r := range got.Rows {

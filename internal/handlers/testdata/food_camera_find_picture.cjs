@@ -1,7 +1,8 @@
 // GYST-242: runs the REAL web/static/js/food-camera.js on a tiny fake page and
-// prints what the camera find list draws for three fictional results: a
-// same-origin photo, an outside photo URL and no picture. A Go test checks that
-// only the first gets an <img>, and that every row keeps its category tile.
+// prints what the camera find list draws for six fictional results: a
+// same-origin photo, an outside photo URL, no picture, and paths with a tab, a
+// newline and a backslash. A Go test checks that only the first gets an <img>,
+// and that every row keeps its category tile.
 // usage: node food_camera_find_picture.cjs <repo root>
 const fs = require('fs'), path = require('path');
 const root = process.argv[2];
@@ -33,6 +34,11 @@ const answer = [
   { food_ref: 'nf:1', name: 'Zqc pear', source: 'database', per_100g: { kcal: 50 }, picture: { icon: 'apple', src: '/static/example/zqc-pear.png' } },
   { food_ref: 'nf:2', name: 'Zqc plum', source: 'database', per_100g: { kcal: 50 }, picture: { icon: 'apple', src: 'https://elsewhere.example/plum.png' } },
   { food_ref: 'nf:3', name: 'Zqc rice', source: 'database', per_100g: { kcal: 50 } },
+  // GYST-242: a tab, a newline and a backslash after the first slash must all be
+  // refused; the Go test expects the icon tile and no img for each.
+  { food_ref: 'nf:4', name: 'Zqc tab', source: 'database', per_100g: { kcal: 50 }, picture: { icon: 'apple', src: '/zqc\ttab.png' } },
+  { food_ref: 'nf:5', name: 'Zqc newline', source: 'database', per_100g: { kcal: 50 }, picture: { icon: 'apple', src: '/zqc\nnewline.png' } },
+  { food_ref: 'nf:6', name: 'Zqc backslash', source: 'database', per_100g: { kcal: 50 }, picture: { icon: 'apple', src: '/zqc\\backslash.png' } },
 ];
 const fetch = (u) => /photo\/foods/.test(u)
   ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(answer) })
