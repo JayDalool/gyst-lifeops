@@ -42,7 +42,7 @@ func dumpSync(t *testing.T, path string) []byte {
 
 func (m *mailEnv) headers(t *testing.T) []repository.MailHeader {
 	t.Helper()
-	rows, err := m.syncer.Store.ListHeaders(context.Background(), IntegrationZohoMail, m.ref(t), 100, false)
+	rows, _, _, err := m.syncer.Store.ListHeaders(context.Background(), IntegrationZohoMail, m.ref(t), 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}

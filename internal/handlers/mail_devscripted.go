@@ -98,12 +98,7 @@ func (m *devScriptedMail) StoredHeaders(ctx context.Context, limit int, unreadOn
 	if !m.MailSwitch(ctx) {
 		return nil, time.Time{}, false, services.ErrMailOff
 	}
-	c, ok, err := m.store.Count(ctx, services.IntegrationZohoMail, devScriptedRef)
-	if err != nil || !ok {
-		return nil, time.Time{}, false, err
-	}
-	rows, err := m.store.ListHeaders(ctx, services.IntegrationZohoMail, devScriptedRef, limit, unreadOnly)
-	return rows, c.At, err == nil, err
+	return m.store.ListHeaders(ctx, services.IntegrationZohoMail, devScriptedRef, limit, unreadOnly)
 }
 
 // UseDevScriptedMail replaces the mail source with the synthetic one, stored in

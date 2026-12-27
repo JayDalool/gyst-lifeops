@@ -13,11 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/db"
+	"lifeops-tracker/internal/providers/zoho"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/sealbox"
 )
@@ -456,7 +458,7 @@ func TestMissingInboxOrSentFolderIsBadAnswerAndKeepsTheOldCount(t *testing.T) {
 
 func TestMailSyncFailuresKeepTheCountAndDoNotLoop(t *testing.T) {
 	ctx := context.Background()
-	huge := `{"status":{"code":200},"data":"` + strings.Repeat("a", 2<<20) + `"}`
+	huge := `{"status":{"code":200},"data":"` + strings.Repeat("a", zoho.CountStreamLimit+1) + `"}`
 	for _, tc := range []struct {
 		name   string
 		kind   string
@@ -469,7 +471,7 @@ func TestMailSyncFailuresKeepTheCountAndDoNotLoop(t *testing.T) {
 		{"500", "list", fakeAnswer{status: 500, body: `{}`}, "server", "unreachable"},
 		{"503 on folders", "folders", fakeAnswer{status: 503, body: `{}`}, "server", "unreachable"},
 		{"200 with status 500", "list", fakeAnswer{body: `{"status":{"code":500},"data":[]}`}, "server", "unreachable"},
-		{"1 MiB body", "list", fakeAnswer{body: huge}, "bad_answer", "unreachable"},
+		{"over the stream ceiling", "list", fakeAnswer{body: huge}, "bad_answer", "unreachable"},
 		{"not json", "list", fakeAnswer{body: `<html>`}, "bad_answer", "unreachable"},
 		{"timeout", "list", fakeAnswer{err: &url.Error{Op: "Get", URL: "https://mail.zohocloud.ca/api/accounts?x=" + plantedAddr, Err: errors.New("timeout")}}, "unreachable", "unreachable"},
 	} {
@@ -1075,5 +1077,89 @@ func TestMailSwitchOnSurvivesAFailedSyncQueue(t *testing.T) {
 	}
 	if !m.syncer.MailSwitch(context.Background()) {
 		t.Fatal("the switch is not On")
+	}
+}
+
+// GYST-321: a valid unread page over 1 MiB (long made-up recipient lists) is
+// counted; the card does not turn Unreachable.
+func TestMailSyncCountsAnUnreadPageOverOneMiB(t *testing.T) {
+	ctx := context.Background()
+	m := newMailEnv(t)
+	m.connectOff(t)
+	var rows []string
+	for i := 0; i < zoho.PageSize; i++ {
+		rows = append(rows, fmt.Sprintf(`{"messageId":"%d","toAddress":%q,"summary":"fictional"}`, i+1, strings.Repeat("fictional@example.invalid,", 250)))
+	}
+	body := `{"status":{"code":200},"data":[` + strings.Join(rows, ",") + `]}`
+	if len(body) <= zoho.BodyLimit {
+		t.Fatalf("fixture is %d bytes, not over 1 MiB", len(body))
+	}
+	m.fake.force("list", fakeAnswer{body: body})
+	m.syncer.Sync(ctx)
+	if o, code := m.status(t); o == "unreachable" || code == "provider_unreachable" {
+		t.Errorf("status %q %q", o, code)
+	}
+	c, ok := m.stored(t)
+	if !ok || c.Unread != MailCountCap || !c.More {
+		t.Errorf("stored %+v %v", c, ok)
+	}
+}
+
+// GYST-321: Stored and StoredHeaders race a Disconnect and a reconnect. Each call
+// returns a result or ErrMailNotConnected; none may panic.
+func TestMailStoredAndStoredHeadersSurviveDisconnect(t *testing.T) {
+	ctx := context.Background()
+	m := newMailEnv(t)
+	m.connect(t)
+	m.fake.set(func(f *mailFake) { f.unread = 4 })
+	m.syncer.Sync(ctx)
+	var panics, calls atomic.Int64
+	call := func(f func()) {
+		defer func() {
+			if recover() != nil {
+				panics.Add(1)
+			}
+		}()
+		calls.Add(1)
+		f()
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(headers bool) {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				call(func() {
+					var err error
+					if headers {
+						_, _, _, err = m.syncer.StoredHeaders(ctx, 10, false)
+					} else {
+						_, _, err = m.syncer.Stored(ctx)
+					}
+					if err != nil && !errors.Is(err, ErrMailNotConnected) {
+						t.Errorf("unexpected error: %v", err)
+					}
+				})
+			}
+		}(i%2 == 0)
+	}
+	for i := 0; i < 15; i++ {
+		if err := m.oc.Disconnect(ctx, IntegrationZohoMail, LabelCompany, actorFor()); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.connectAs(t, IntegrationZohoMail, LabelCompany, "acct-mail-1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if n := panics.Load(); n != 0 {
+		t.Errorf("%d panics in %d calls", n, calls.Load())
 	}
 }
