@@ -25,6 +25,7 @@ func testServiceDB(t *testing.T) (*Service, *sql.DB) {
 }
 
 func TestRocketRouteForRoadmapExcludesSubprojects(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	rm := models.Roadmap{Name: "Galaxy", Priority: 5, Status: "active", Privacy: "private"}
 	if err := svc.Repo.CreateRoadmap(&rm); err != nil {
@@ -52,6 +53,7 @@ func TestRocketRouteForRoadmapExcludesSubprojects(t *testing.T) {
 }
 
 func TestGalaxyDataStablePositionsAndMoonsWithoutWrites(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	top := models.Project{Name: "Stable Planet", ProjectKind: "main", Status: "active", AutoUnlock: true}
 	if err := svc.Repo.CreateProject(&top); err != nil {
@@ -91,6 +93,7 @@ func TestGalaxyDataStablePositionsAndMoonsWithoutWrites(t *testing.T) {
 }
 
 func TestGalaxyDataReturnsStoredPositionsUnchanged(t *testing.T) {
+	t.Parallel()
 	svc, database := testServiceDB(t)
 	p := models.Project{Name: "Pinned Planet", ProjectKind: "main", Status: "active", AutoUnlock: true}
 	if err := svc.Repo.CreateProject(&p); err != nil {
@@ -109,6 +112,7 @@ func TestGalaxyDataReturnsStoredPositionsUnchanged(t *testing.T) {
 }
 
 func TestGalaxyDataHidesCompletedPlanetsAndMoons(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	active := models.Project{Name: "Active Planet", ProjectKind: "main", Status: "active", AutoUnlock: true}
 	if err := svc.Repo.CreateProject(&active); err != nil {
@@ -133,6 +137,7 @@ func TestGalaxyDataHidesCompletedPlanetsAndMoons(t *testing.T) {
 }
 
 func TestProjectSolarSystemIncludesChildren(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	top := models.Project{Name: "Solar System A", ProjectKind: "main", Status: "active", AutoUnlock: true}
 	if err := svc.Repo.CreateProject(&top); err != nil {
@@ -183,6 +188,7 @@ func TestBuildRocketRouteCurrentAndPathSpread(t *testing.T) {
 // hash position on read) for fixed fictional UUIDs, so a change to the hash or
 // coordinate math fails here instead of passing through the helper under test.
 func TestGalaxyDataCoordinatesMatchBaseBranch(t *testing.T) {
+	t.Parallel()
 	svc, database := testServiceDB(t)
 	mk := func(name, kind, status, uuid string, parent int64) int64 {
 		p := models.Project{Name: name, ProjectKind: kind, Status: status, ParentProjectID: parent, AutoUnlock: true}

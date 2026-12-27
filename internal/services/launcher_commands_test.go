@@ -31,6 +31,7 @@ func launcherFixture(t *testing.T) *Service {
 }
 
 func TestLauncherCommandsAllowlist(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	if err := svc.Repo.CreateTask(&models.Task{Title: "Fictional errand", Status: "pending", DueDate: "2026-10-05", RepeatType: "none"}); err != nil {
 		t.Fatal(err)
@@ -71,6 +72,7 @@ func TestLauncherCommandsAllowlist(t *testing.T) {
 }
 
 func TestLauncherCommandsFocusTask(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	cmds, err := svc.LauncherCommands(false)
 	if err != nil {
@@ -106,6 +108,7 @@ func TestLauncherCommandsFocusTask(t *testing.T) {
 }
 
 func TestLauncherCommandsWaterState(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	cmds, _ := svc.LauncherCommands(false)
 	w, _ := launcherByID(cmds, "water")
@@ -144,6 +147,7 @@ func TestLauncherCommandsWaterState(t *testing.T) {
 }
 
 func TestLauncherCommandsHevy(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	cmds, _ := svc.LauncherCommands(false)
 	if _, ok := launcherByID(cmds, "sync-hevy"); ok {
@@ -156,6 +160,7 @@ func TestLauncherCommandsHevy(t *testing.T) {
 }
 
 func TestLauncherContinueLearning(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	cmds, _ := svc.LauncherCommands(false)
 	if c, _ := launcherByID(cmds, "continue-learning"); c.Href != "/courses" {
@@ -177,6 +182,7 @@ func TestLauncherContinueLearning(t *testing.T) {
 }
 
 func TestFilterLauncherCommands(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	cmds, _ := svc.LauncherCommands(false)
 	if got := FilterLauncherCommands(cmds, ""); len(got) != len(cmds) {

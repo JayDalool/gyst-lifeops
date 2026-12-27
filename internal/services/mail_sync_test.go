@@ -240,6 +240,8 @@ func (m *mailEnv) setIdP(fn func(*fakeIdP)) {
 }
 
 func TestZohoMailProfileGolden(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	p := ZohoMailProfile()
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
@@ -324,6 +326,7 @@ func TestZohoMailProfileGolden(t *testing.T) {
 }
 
 func TestMailSyncCountsUnreadInTheInboxOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connectOff(t)
@@ -380,6 +383,7 @@ func TestMailSyncCountsUnreadInTheInboxOnly(t *testing.T) {
 }
 
 func TestMailSyncPagesUpToOneThousand(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		unread    int
@@ -423,6 +427,7 @@ func TestMailSyncPagesUpToOneThousand(t *testing.T) {
 }
 
 func TestMissingInboxOrSentFolderIsBadAnswerAndKeepsTheOldCount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name string
@@ -455,6 +460,7 @@ func TestMissingInboxOrSentFolderIsBadAnswerAndKeepsTheOldCount(t *testing.T) {
 }
 
 func TestMailSyncFailuresKeepTheCountAndDoNotLoop(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	huge := `{"status":{"code":200},"data":"` + strings.Repeat("a", 2<<20) + `"}`
 	for _, tc := range []struct {
@@ -519,6 +525,7 @@ func TestMailSyncFailuresKeepTheCountAndDoNotLoop(t *testing.T) {
 // A 401 drops the cached short-lived credential (and the cached account id), so
 // the next tick renews it with a token call. It writes no status of its own.
 func TestMailSync401DropsTheCachedAccessCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -541,6 +548,7 @@ func TestMailSync401DropsTheCachedAccessCredential(t *testing.T) {
 
 // The requirement: a refused permission is Connect again, never an empty mailbox.
 func TestRefusedPermissionIsScopeMissingAndNeverAnEmptyMailbox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	scope401 := fakeAnswer{status: 401, body: `{"status":{"code":401,"description":"Invalid OAuth scope"},"data":{"errorCode":"INVALID_OAUTHSCOPE","moreInfo":"` + plantedAddr + `"}}`}
 	for _, tc := range []struct {
@@ -605,6 +613,7 @@ func TestRefusedPermissionIsScopeMissingAndNeverAnEmptyMailbox(t *testing.T) {
 // A good sync clears scope_missing only when the folder list and the message list
 // both answered 200.
 func TestGoodSyncClearsScopeMissingOnlyWhenFoldersAndMessagesBothAnswer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -646,6 +655,7 @@ func TestGoodSyncClearsScopeMissingOnlyWhenFoldersAndMessagesBothAnswer(t *testi
 // Zoho's refresh answer has no scope field: it never sets scope_missing and never
 // clears one (GYST-270 rule), for the zoho_mail grant too.
 func TestZohoRefreshWithoutScopeNeverSetsOrClearsScopeMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -680,6 +690,7 @@ func TestZohoRefreshWithoutScopeNeverSetsOrClearsScopeMissing(t *testing.T) {
 // Zoho throttles token requests (10 in 10 minutes) with the one non-RFC error
 // "Access Denied". Only that exact answer on a zoho_mail refresh is unreachable.
 func TestOnlyZohosExactThrottleAnswerIsUnreachable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, shape := range []struct {
 		name   string
@@ -769,6 +780,7 @@ func TestOnlyZohosExactThrottleAnswerIsUnreachable(t *testing.T) {
 // A Google account whose last read found a missing permission also says Connect
 // again; the reconnect and unreachable card states are as before.
 func TestAccountStatesScopeMissingReconnectAndUnreachable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	if err := m.connectAs(t, IntegrationGoogleCalendar, LabelMain, addrA); err != nil {
@@ -795,6 +807,7 @@ func TestAccountStatesScopeMissingReconnectAndUnreachable(t *testing.T) {
 }
 
 func TestMailPurgeOnDisconnectReconnectAndRevoke(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -889,6 +902,7 @@ func TestMailPurgeOnDisconnectReconnectAndRevoke(t *testing.T) {
 }
 
 func TestMailSweepPurgesOrphanRefs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -907,6 +921,7 @@ func TestMailSweepPurgesOrphanRefs(t *testing.T) {
 
 // A sync in flight when Disconnect purges writes nothing for that ref afterwards.
 func TestMailSyncInFlightWhenDisconnectedWritesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -939,6 +954,7 @@ func TestMailSyncInFlightWhenDisconnectedWritesNothing(t *testing.T) {
 }
 
 func TestMailSyncDoesNothingWhenNotConnectedOrOff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.fake.set(func(f *mailFake) { f.armed = true })
@@ -962,6 +978,7 @@ func TestMailSyncDoesNothingWhenNotConnectedOrOff(t *testing.T) {
 }
 
 func TestEnqueueMailSyncDedupesPerThreeMinutes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	now := time.Date(2026, 12, 22, 10, 3, 0, 0, time.UTC) // minute 3 starts a slot
@@ -984,6 +1001,7 @@ func TestEnqueueMailSyncDedupesPerThreeMinutes(t *testing.T) {
 // Logs and audit carry fixed codes and counts only: no subject, name, address or
 // id of the mailbox reaches a log line, an audit row, a database file or an error.
 func TestMailSyncLeaksNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name string
@@ -1033,6 +1051,7 @@ func TestMailSyncLeaksNothing(t *testing.T) {
 
 // The sync.db schema of this ticket holds a count and times, no text column.
 func TestMailTableHoldsNoMailText(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	sdb, err := db.OpenSync(m.sdb, filepath.Join("..", "..", "migrations_sync"))
 	if err != nil {
@@ -1065,6 +1084,7 @@ func TestMailTableHoldsNoMailText(t *testing.T) {
 // switch still ends On and SetMailSwitch returns no error, so the handler writes
 // a success audit row and no 500 page, and the tick is the retry.
 func TestMailSwitchOnSurvivesAFailedSyncQueue(t *testing.T) {
+	t.Parallel()
 	m := newMailEnv(t)
 	m.connectOff(t)
 	if _, err := m.db.Exec(`DROP TABLE jobs`); err != nil {

@@ -16,6 +16,7 @@ import (
 // of the marker fails with EACCES) is not a marker: it must not revoke, set the
 // latch or end any job. The gate still refuses meanwhile (fail closed).
 func TestStartMarkerReadErrorEndsNoJobs(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	dir := filepath.Join(env.Dir, "credentials")
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -66,6 +67,7 @@ func TestStartMarkerReadErrorEndsNoJobs(t *testing.T) {
 // The same read error, then the folder is fixed: nothing is pending, the gate
 // stays on and the stored credential and its key file are still there.
 func TestStartReadErrorThenFixKeepsCredential(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	dir := filepath.Join(env.Dir, "credentials")
 	store := &CredentialStore{Repo: env.Repo, Dir: dir, Now: time.Now}
@@ -107,6 +109,7 @@ func sealboxSecret(s string) sealbox.Secret { return sealbox.NewSecret([]byte(s)
 // The other side: a marker that is really there still revokes at Start, the
 // gate row says on (a restored older database), and the job is ended.
 func TestStartWithARealMarkerStillRevokes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	x := newIntegEnv(t, 30*time.Second, false)
 	os.MkdirAll(x.Gate.Dir, 0o700)
@@ -130,6 +133,7 @@ func TestStartWithARealMarkerStillRevokes(t *testing.T) {
 // aiKeyText opens the ai_key row of the provider itself, gate first: a stored
 // OAuth token is never returned, an ai_key row is, a revoked provider gives none.
 func TestAIKeyTextNeverRevealsAnotherCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, gate := newGateEnv(t, "ia", "anthropic")
 	svc := &Service{Gate: gate}

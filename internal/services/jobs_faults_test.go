@@ -33,6 +33,8 @@ func effectState(d *sql.DB, key string) string {
 // provider is never called, the effect ends 'unknown', and once space is back
 // a later start check removes the leftover temp file and sends work again.
 func TestJobsDiskFullAtEachMarkStep(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	for _, step := range []string{"temp", "write", "fsync", "rename", "dirsync"} {
 		t.Run(step, func(t *testing.T) {
 			f := newEngineFixture(t)
@@ -89,6 +91,7 @@ func TestJobsDiskFullAtEachMarkStep(t *testing.T) {
 // A real read-only folder (the OS error, not an injected one) at the file
 // create behaves the same: no request, effect unknown.
 func TestJobsDiskFullRealFolderError(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root ignores folder modes")
 	}
@@ -125,6 +128,7 @@ func failCommitOn(t *testing.T, d *sql.DB, state string) {
 // The sending commit fails: the row is not 'sending', so no mark and no
 // request. The failure is a try (a store error), the job comes back.
 func TestJobsFailedCommitAtSending(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	failCommitOn(t, f.DB, "sending")
 	addProbeJob(t, f.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, f.At, f.At.Add(time.Hour))
@@ -140,6 +144,7 @@ func TestJobsFailedCommitAtSending(t *testing.T) {
 // The settle commit fails after the request went out: the row stays
 // 'sending', recovery makes it unknown, and it is never sent again.
 func TestJobsFailedCommitAtSettle(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	failCommitOn(t, f.DB, "sent")
 	addProbeJob(t, f.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, f.At, f.At.Add(time.Hour))
@@ -166,6 +171,7 @@ func TestJobsFailedCommitAtSettle(t *testing.T) {
 // already in the database is still sent at most once (its updates are in
 // place), and everything goes on when space is back.
 func TestJobsPageLimitFull(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.DB.SetMaxOpenConns(1)
 	addProbeJob(t, f.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, f.At, f.At.Add(time.Hour))
@@ -295,6 +301,7 @@ func addAIJob(t *testing.T, repo *repository.Repository, i int, at time.Time) {
 }
 
 func TestJobsAIKindsStillRefusedByDefault(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	if err := f.E.Register(aiKind(time.Minute)); err == nil {
 		t.Fatal("an AI kind registered before GYST-199 A2 is live")
@@ -305,6 +312,7 @@ func TestJobsAIKindsStillRefusedByDefault(t *testing.T) {
 // request; an untyped error or a panic in the meter is unknown with no
 // request, and neither is ever sent later.
 func TestJobsAIMeterOutcomes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		meter        func(string) error
@@ -344,6 +352,7 @@ func TestJobsAIMeterOutcomes(t *testing.T) {
 // Kill before, during and after the AI request: one send at most, the effect
 // ends unknown after the restart, and no later start sends it again.
 func TestJobsAIKillBeforeDuringAfter(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	at := time.Unix(1796020000, 0)
 	p := newJobsProvider(t, nil)
