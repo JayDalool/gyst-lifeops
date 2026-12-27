@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -80,6 +81,42 @@ func (t refuseRedirects) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// answerLimit caps one provider answer (GYST-259). Each provider fetches a
+// single issue, message or ticket, so real answers are far smaller; 1 MiB
+// matches the zoho BodyLimit and google PageLimit. Before the cap, a body that
+// never ended grew the decoder's buffer until the process was killed.
+const answerLimit = 1 << 20
+
+var errAnswerTooLarge = errors.New("answer too large")
+
+// cappedBody reads at most answerLimit bytes, then probes one more byte: if it
+// exists the answer is too large. Callers map any read error to the fixed
+// "unreadable answer"; the error carries no body text. Close reaches the
+// original body.
+type cappedBody struct {
+	r    io.ReadCloser
+	left int
+}
+
+func (b *cappedBody) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		var one [1]byte
+		n, err := b.r.Read(one[:])
+		if n > 0 {
+			return 0, errAnswerTooLarge
+		}
+		return 0, err
+	}
+	if len(p) > b.left {
+		p = p[:b.left]
+	}
+	n, err := b.r.Read(p)
+	b.left -= n
+	return n, err
+}
+
+func (b *cappedBody) Close() error { return b.r.Close() }
+
 // ClientWith wraps a test transport for a provider; nil gives nil, which means
 // the provider's own client. The result is already guarded (no redirect is ever
 // followed), so even a caller that used it directly could not replay a
@@ -133,5 +170,6 @@ func send(c *http.Client, provider string, req *http.Request) (*http.Response, e
 		}
 		return nil, fail(provider, "request failed", 0, nil)
 	}
+	resp.Body = &cappedBody{r: resp.Body, left: answerLimit}
 	return resp, nil
 }

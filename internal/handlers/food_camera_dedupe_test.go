@@ -64,6 +64,9 @@ func TestMergePhotoItemsRules(t *testing.T) {
 		{"shared word is not a part", []string{"curry with rice", "rice cake"}, []int{0, 1}, 0},
 		{"joiner dish with no part listed", []string{"test mac and cheese"}, []int{0}, 0},
 		{"and joiner", []string{"bread and butter", "bread", "butter"}, []int{1, 2}, 1},
+		{"dish next to a repeated part", []string{"curry with rice", "rice"}, []int{0}, 1},
+		{"dish next to a part listed twice", []string{"curry with rice", "rice", "Rice "}, []int{0}, 2},
+		{"part repeated inside the dish name", []string{"curry with rice and rice", "rice"}, []int{0}, 1},
 		{"a dish is not its own part", []string{"rice with rice"}, []int{0}, 0},
 	} {
 		keep, notes := mergePhotoItems(mk(c.items...))

@@ -9,6 +9,7 @@ import (
 )
 
 func TestPushPublicKeyIsTheInjectedKey(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	if got := s.PushPublicKey(); got != "" {
 		t.Fatalf("unconfigured key = %q", got)
@@ -22,6 +23,7 @@ func TestPushPublicKeyIsTheInjectedKey(t *testing.T) {
 // With no VAPID configuration the scheduler returns at once instead of
 // looping, so it never touches the clock or the subscriptions.
 func TestPushSchedulerDoesNotStartWhenUnconfigured(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	done := make(chan struct{})
 	go func() { s.RunPushScheduler(context.Background()); close(done) }()

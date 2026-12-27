@@ -25,6 +25,7 @@ import (
 // c4 (GYST-199): the prayer push is an essential alert and must go out whatever
 // state the AI spending ledger is in: above the hard cap, missing, or damaged.
 func TestPrayerPushGoesOutWhateverTheSpendLedgerHolds(t *testing.T) {
+	t.Parallel()
 	scenarios := map[string]func(t *testing.T, database *sql.DB){
 		"ledger above 30 USD": func(t *testing.T, database *sql.DB) {
 			mustExec(t, database, `INSERT INTO ai_spend_ledger (agent, task, provider, model, class, state, reserved_micro, price_date, price_rev, created_at, app_month)
@@ -101,6 +102,7 @@ func TestPrayerPushPayloadIsFixed(t *testing.T) {
 // attention list is unchanged, and a ledger lock held for a moment (as a
 // reservation holds it) only delays the push.
 func TestPushAndAttentionContinueWhileAIIsRefused(t *testing.T) {
+	t.Parallel()
 	s, database := testServiceDB(t)
 	attentionBefore := s.Attention(context.Background())
 

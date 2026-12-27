@@ -30,6 +30,8 @@ func mustZone(t *testing.T, name string) *time.Location {
 }
 
 func TestSlotRowsOnPinnedZones(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	for _, tc := range []struct {
 		zone, date string
 		want       [4]string // UTC instants of 00, 06, 12, 18
@@ -78,6 +80,7 @@ func newSlotFixture(t *testing.T) (*laneFixture, *time.Location, *fakeTraining) 
 
 // c6: the slot job runs at its time with its three steps, once; origin schedule, missed 0.
 func TestSlotRunsWithItsSteps(t *testing.T) {
+	t.Parallel()
 	f, loc, tr := newSlotFixture(t)
 	f.Clk.Set(time.Date(2026, 12, 1, 6, 0, 10, 0, loc))
 	f.R.Start(context.Background())
@@ -99,6 +102,7 @@ func TestSlotRunsWithItsSteps(t *testing.T) {
 
 // c6: down over 1, 4 and 100 slots: one run, with the right number missed, origin catch_up.
 func TestSlotCatchUpOnce(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		down   time.Duration
 		missed int
@@ -127,6 +131,7 @@ func TestSlotCatchUpOnce(t *testing.T) {
 
 // c6: a clock set back over a slot, and a zone changed twice in a day, make no second job for the same slot.
 func TestSlotClockBackAndZoneChange(t *testing.T) {
+	t.Parallel()
 	f, loc, _ := newSlotFixture(t)
 	now := time.Date(2026, 12, 1, 12, 0, 5, 0, loc)
 	EnsureSlot(context.Background(), f.Repo, loc, now)
@@ -143,6 +148,7 @@ func TestSlotClockBackAndZoneChange(t *testing.T) {
 // c6: a crash between the slot job and its steps leaves each step once: the
 // slot's end and its steps are one transaction.
 func TestSlotAndStepsAreOneTransaction(t *testing.T) {
+	t.Parallel()
 	f, loc, _ := newSlotFixture(t)
 	now := time.Date(2026, 12, 1, 12, 0, 5, 0, loc)
 	EnsureSlot(context.Background(), f.Repo, loc, now)
@@ -180,6 +186,7 @@ func TestSlotAndStepsAreOneTransaction(t *testing.T) {
 
 // The freshness step fails (and is listed) when a job sits ready for more than two slots.
 func TestFreshnessFailsOnStaleJobs(t *testing.T) {
+	t.Parallel()
 	f, _, _ := newSlotFixture(t)
 	old := f.Clk.Now().Add(-48 * time.Hour)
 	f.enqueue(t, 1, "lane.other", repository.LaneNormal, repository.ClassInternal, old)
@@ -195,6 +202,7 @@ func TestFreshnessFailsOnStaleJobs(t *testing.T) {
 
 // Prune: retention boundaries, open rows kept, the newest slot kept, a clock behind the data refused.
 func TestJobsPruneBoundaries(t *testing.T) {
+	t.Parallel()
 	f, loc, _ := newSlotFixture(t)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, loc)
 	mk := func(i int, kind, class string, state string, finished time.Time) int64 {
@@ -242,6 +250,7 @@ func TestJobsPruneBoundaries(t *testing.T) {
 
 // The webhook ids in prune: a key is never freed while its job is open or younger than 30 days.
 func TestJobsPruneWebhookIDs(t *testing.T) {
+	t.Parallel()
 	f, loc, _ := newSlotFixture(t)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, loc)
 	openJob := f.enqueue(t, 1, "lane.normal", repository.LaneNormal, repository.ClassInternal, now.Add(-100*24*time.Hour))
@@ -263,6 +272,7 @@ func TestJobsPruneWebhookIDs(t *testing.T) {
 
 // The typed training errors keep the user's texts.
 func TestTrainingErrorsAreTypedAndTextsUnchanged(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	err := s.SyncTraining(context.Background())
 	if !errors.Is(err, ErrTrainingNotConnected) {
@@ -295,6 +305,7 @@ func (emptyTraining) Fetch(context.Context) ([]models.TrainingEntry, error) { re
 // c5: the lane code imports no AI, meter or HTTP client package, so a critical job
 // cannot depend on them.
 func TestJobFilesImportNoAIMeterOrHTTP(t *testing.T) {
+	t.Parallel()
 	files, _ := filepath.Glob("jobs_*.go")
 	forbidden := []string{"internal/healthcoach", "internal/spendmeter", "net/http", "internal/providers", "internal/assistant", "internal/secretary"}
 	checked := 0

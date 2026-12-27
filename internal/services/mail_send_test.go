@@ -135,6 +135,8 @@ func (r *mailRig) sendOnce(payload string) int64 {
 
 // c3: Confirm without a password check in the request is refused.
 func TestMailConfirmWithoutPasswordCheckIsRefused(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	r := newMailRig(t)
 	id, err := r.propose(okMail, false)
 	if err != nil {
@@ -155,6 +157,7 @@ func TestMailConfirmWithoutPasswordCheckIsRefused(t *testing.T) {
 
 // c3 hold: nothing is sent during the 20 s hold, one send after it, byte-equal to the stored payload.
 func TestMailSendsOnceAfterHoldWithTheStoredFields(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	id := r.confirmed(`{"to":["Pat@Example.com"],"cc":["lee@example.com"],"bcc":["kim@example.com"],"subject":"Example meeting time","body":"Hello, can we meet at 10:00?"}`)
 	if r.status(id) != "applying" {
@@ -184,6 +187,7 @@ func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // c3: a hash for another payload is refused; a payload edited after Confirm is never sent.
 func TestMailChangedPayloadIsNotSent(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	id, _ := r.propose(okMail, false)
 	if _, err := r.appr.Confirm(context.Background(), id, strings.Repeat("0", 64), jayPw); !errors.Is(err, approvals.ErrChanged) {
@@ -204,6 +208,7 @@ func TestMailChangedPayloadIsNotSent(t *testing.T) {
 
 // c3 hold: Cancel in the hold ends it; Cancel after the hold is refused.
 func TestMailCancelDuringHoldAndAfter(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	id := r.confirmed(okMail)
 	r.advance(5 * time.Second)
@@ -228,6 +233,7 @@ func TestMailCancelDuringHoldAndAfter(t *testing.T) {
 
 // Cancel next to the worker at the edge of the hold: the sender is called at most once and a cancelled row is never sent. The row-level race itself is in internal/repository (TestSendStampAndCancel).
 func TestMailCancelRacingTheWorkerGivesAtMostOneSend(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 25; i++ {
 		r := newMailRig(t)
 		id := r.confirmed(okMail)
@@ -251,6 +257,7 @@ func TestMailCancelRacingTheWorkerGivesAtMostOneSend(t *testing.T) {
 
 // A row confirmed before the process started and not yet attempted is not sent; confirming again starts a new hold.
 func TestMailRestartAsksAgain(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	id := r.confirmed(okMail)
 	r.advance(10 * time.Second)
@@ -283,6 +290,7 @@ func TestMailRestartAsksAgain(t *testing.T) {
 
 // c4: the same row run twice, or by two racing workers, calls the sender once.
 func TestMailIdempotency(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	id := r.confirmed(okMail)
 	r.advance(services.MailHold + time.Second)
@@ -317,6 +325,7 @@ func TestMailIdempotency(t *testing.T) {
 
 // c4: a timeout after the stamp leaves the row applying with its stamp, and nothing tries again.
 func TestMailTimeoutIsNotRetried(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	r.sender.err = errors.New("timeout")
 	id := r.sendOnce(okMail)
@@ -332,6 +341,7 @@ func TestMailTimeoutIsNotRetried(t *testing.T) {
 }
 
 func TestMailDefiniteRefusalFailsTheRow(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	r.sender.err = services.ErrMailRefused
 	id := r.sendOnce(okMail)
@@ -341,6 +351,7 @@ func TestMailDefiniteRefusalFailsTheRow(t *testing.T) {
 }
 
 func TestMailGateOffSendsNothing(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	r.env.Svc.MailGate = func(context.Context) bool { return false }
 	id := r.sendOnce(okMail)
@@ -351,6 +362,7 @@ func TestMailGateOffSendsNothing(t *testing.T) {
 
 // c3 audit: no address, subject or body in any audit row; the new-address table holds only MACs.
 func TestMailAuditAndAddressTableHoldNoClearText(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	r.sendOnce(`{"to":["planted.person@example.com"],"subject":"Planted subject words","body":"Planted body words here"}`)
 	if r.sender.n() != 1 {
@@ -381,6 +393,7 @@ func TestMailAuditAndAddressTableHoldNoClearText(t *testing.T) {
 
 // c3 caps: the 11th in an hour, the 31st in a day and the 6th new address in a day are refused before the provider.
 func TestMailCaps(t *testing.T) {
+	t.Parallel()
 	seed := func(r *mailRig, n int, ago time.Duration) {
 		at := r.env.Svc.Now().Add(-ago).UTC().Format("2006-01-02T15:04:05.000000000Z")
 		for i := 0; i < n; i++ {
@@ -436,6 +449,7 @@ func TestMailCaps(t *testing.T) {
 
 // The size limit counts bytes and refuses; it never cuts.
 func TestMailSizeLimitByBytes(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	mail := func(body string) string {
 		b, _ := json.Marshal(map[string]any{"to": []string{"pat@example.com"}, "subject": "Example", "body": body})
@@ -458,6 +472,7 @@ func TestMailSizeLimitByBytes(t *testing.T) {
 
 // The canonical JSON must fit the row's 4096-byte CHECK: at the cap accepted, one byte over refused, escapes counted.
 func TestMailCanonicalPayloadCap(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	long := func(c string) string { return c + strings.Repeat("a", 241) + "@example.com" } // 254 bytes
 	build := func(body string) string {
@@ -499,6 +514,7 @@ func TestMailCanonicalPayloadCap(t *testing.T) {
 }
 
 func TestMailPayloadRules(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	for name, p := range map[string]string{
 		"from field":        `{"from":"x@example.com","to":["pat@example.com"],"subject":"s","body":"b"}`,
@@ -523,6 +539,7 @@ func TestMailPayloadRules(t *testing.T) {
 
 // The refused-words list is unchanged by this ticket (send stays unreachable for any provider profile).
 func TestSendScopeWordsUnchanged(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("scoped_transport.go")
 	if err != nil {
 		t.Fatal(err)
@@ -535,6 +552,7 @@ func TestSendScopeWordsUnchanged(t *testing.T) {
 
 // The address-cap key comes from a 0600 file, never the environment or config.
 func TestMailKeyNeverFromEnvironment(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("mail_send.go")
 	if err != nil {
 		t.Fatal(err)
@@ -554,6 +572,7 @@ func TestMailKeyNeverFromEnvironment(t *testing.T) {
 
 // The card states follow the row: password field, hold with Cancel, not known, ask again, sent.
 func TestMailCardStates(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	ctx := context.Background()
 	qid, _ := r.env.Svc.Repo.AddAssistantQuestion("q", r.env.Svc.Now())
@@ -602,6 +621,7 @@ func TestMailCardStates(t *testing.T) {
 // A crash between the attempt stamp and the outcome leaves a stamp and no audit
 // row; the startup sweep writes the one missing unknown row, once, and the row is never sent.
 func TestMailCrashAfterStampGetsOneUnknownAuditRow(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t)
 	ctx := context.Background()
 	id := r.confirmed(okMail)

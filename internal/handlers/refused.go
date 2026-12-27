@@ -31,6 +31,9 @@ nav { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
 a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 16px; border-radius:10px; font-weight:600; text-decoration:none; border:1px solid var(--line); color:var(--ink); }
 a.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+/* Same opt-in as ui-components.css: Chrome throws "ViewTransition opt-in disabled" when a page that opts in navigates to one that does not (a refused completion from Today). */
+@view-transition { navigation: auto; }
+@media (prefers-reduced-motion: reduce) { @view-transition { navigation: none; } }
 </style>
 </head>
 <body>

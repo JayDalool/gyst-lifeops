@@ -70,6 +70,9 @@ type Freshness struct {
 type Freshener struct {
 	slots map[string]Syncer
 	now   func() time.Time
+	// wall is the real clock for the wait budget; separate from now, which the
+	// app pins in tests. Injectable so a test can see where it is read (GYST-170).
+	wall func() time.Time
 
 	mu sync.Mutex
 	// left is the turn's unspent wait budget. waiting counts the EnsureFresh
@@ -92,7 +95,8 @@ func NewFreshener(slots map[string]Syncer, budget time.Duration, now func() time
 	if budget <= 0 {
 		budget = WebBudget
 	}
-	return &Freshener{slots: slots, left: budget, now: now, done: map[string]Freshness{}, flight: map[string]*attempt{}}
+	return &Freshener{slots: slots, left: budget, now: now, wall: time.Now, //gyst:instant wall-clock wait budget, not a calendar day
+		done: map[string]Freshness{}, flight: map[string]*attempt{}}
 }
 
 // Wait blocks until every sync started by EnsureFresh has finished. Tests call
@@ -282,9 +286,11 @@ func (f *Freshener) EnsureFresh(ctx context.Context, sources ...string) map[stri
 // outlive the shared deadline and let the turn exceed its budget (GYST-164).
 // mu is never held while waiting.
 func (f *Freshener) enterWait() time.Time {
-	now := time.Now() //gyst:instant wall-clock wait budget, not a calendar day
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// Read the clock under the lock: a read before it can be older than the
+	// previous group's end, so since moves back and the gap is charged twice (GYST-170).
+	now := f.wall()
 	if f.waiting == 0 {
 		f.since = now
 	}
@@ -295,9 +301,11 @@ func (f *Freshener) enterWait() time.Time {
 // leaveWait unregisters a caller. The last one out charges the time the group
 // was blocked, once, however many callers overlapped.
 func (f *Freshener) leaveWait() {
-	now := time.Now() //gyst:instant wall-clock wait budget, not a calendar day
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// Read the clock under the lock: a read before it can be older than the
+	// previous group's end, so since moves back and the gap is charged twice (GYST-170).
+	now := f.wall()
 	f.waiting--
 	if f.waiting == 0 {
 		f.left = max(f.left-now.Sub(f.since), 0)

@@ -72,3 +72,8 @@ a.gyst-state-btn.is-quiet { background: var(--vn-surface-2); color: var(--vn-ink
 .gyst-state8-ref { margin-top: 6px; font-size: var(--vn-t-cap); line-height: var(--vn-t-cap-lh); color: var(--vn-ink-2); font-variant-numeric: tabular-nums; }
 .gyst-state8-ref span { user-select: all; }
 @media (min-width: 1024px) { body.gyst-statepage { padding-bottom: 48px; } .gyst-state-top { padding-top: 48px; } }
+
+/* GYST-189: "You were signed out" (a4): the card alone, a third of the way down, no brand row and no tab bar. */
+body.gyst-statepage.is-alone .gyst-state-main { max-width: 420px; min-height: 100vh; min-height: 100dvh; margin: 0 auto; display: grid; grid-template-rows: 1fr auto 2fr; }
+body.gyst-statepage.is-alone .gyst-state-card { grid-row: 2; margin-top: 0; }
+body.gyst-statepage.is-alone { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }

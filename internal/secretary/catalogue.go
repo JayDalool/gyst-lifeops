@@ -162,7 +162,8 @@ func asObject(v any) (map[string]any, error) {
 // depth and whatever Go type produced it: values under "title" (TitleCap), under
 // "name" and "exercise" and the strings of an "exercises" list (NameCap). Every
 // other string only loses its hidden characters, as a backstop for a field the
-// key list does not know.
+// key list does not know. Keys are not cleaned: result keys are fixed literals
+// (doc.go Rules, GYST-170), so a data-keyed map would pass through uncleaned.
 func cleanNames(m map[string]any) {
 	for k, v := range m {
 		m[k] = cleanValue(k, v)

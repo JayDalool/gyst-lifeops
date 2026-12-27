@@ -156,6 +156,8 @@ func jobDeadEndpoint(t *testing.T) string {
 // c4 for web push, one row per outcome. Every non-2xx, timeout and reset is
 // unknown and reaches the server exactly once, however often the job runs.
 func TestPushAdapterOutcomes(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	cases := []struct {
 		name, path, effect, job string
 	}{
@@ -206,6 +208,7 @@ func TestPushAdapterOutcomes(t *testing.T) {
 // The request itself: TTL 120, VAPID authorization, an encrypted body, and no
 // idempotency header (the push contract names none).
 func TestPushAdapterRequestShape(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	sub := f.device(t, f.S.srv.URL+"/s/201")
 	f.job(t, sub, 0)
@@ -224,6 +227,7 @@ func TestPushAdapterRequestShape(t *testing.T) {
 // Dial failure: no connection was ever made, so it is "not connected": nothing
 // went out, and the engine plans one new attempt with the same client key.
 func TestPushAdapterDialFailureIsNotConnected(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	sub := f.device(t, jobDeadEndpoint(t))
 	id := f.job(t, sub, 0)
@@ -241,6 +245,7 @@ func TestPushAdapterDialFailureIsNotConnected(t *testing.T) {
 // No trace hook at all (the body cannot even be built: made-up bad keys) is
 // unknown, not "not connected".
 func TestPushAdapterNoHookIsUnknown(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	if err := f.Repo.UpsertPushSubscription(models.PushSubscription{Endpoint: f.S.srv.URL + "/s/201", P256DH: "bad", Auth: "bad", UserAgent: "t"}); err != nil {
 		t.Fatal(err)
@@ -258,6 +263,7 @@ func TestPushAdapterNoHookIsUnknown(t *testing.T) {
 
 // A device that is gone, and a key that is not ours: nothing is sent.
 func TestPushAdapterGoneAndBadKey(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	sub := f.device(t, f.S.srv.URL+"/s/201")
 	gone := f.job(t, sub, 0)
@@ -278,6 +284,7 @@ func TestPushAdapterGoneAndBadKey(t *testing.T) {
 // not_sent "rejected" (not left in sending, which recovery would call a crash),
 // nothing is sent, and the job ends.
 func TestPushAdapterBadKeyEndToEnd(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	id, _, err := f.Repo.EnqueueJob(context.Background(), repository.JobSpec{Kind: PushKind, Lane: repository.LaneCritical, Class: repository.ClassEffect,
 		DedupeKey: "push.test:bad", Origin: "service", Due: f.At, Now: f.At, Expires: f.At.Add(10 * time.Minute),
@@ -313,6 +320,7 @@ func (s *flakyPushStore) PushSubscriptions() ([]models.PushSubscription, error) 
 // is "not connected" with one new attempt on the same client key (not a crash),
 // and once the read works the push goes out exactly once.
 func TestPushAdapterReadFailureEndToEnd(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	st := &flakyPushStore{Repository: f.Repo}
 	f.A.Store = st
@@ -341,6 +349,7 @@ func TestPushAdapterReadFailureEndToEnd(t *testing.T) {
 // N12: one job per device. A dead device and a failing one do not hold up a
 // good one: it is sent in the same pass.
 func TestPushAdapterOneJobPerDevice(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	d1 := f.device(t, jobDeadEndpoint(t))
 	d2 := f.device(t, f.S.srv.URL+"/s/500")
@@ -359,6 +368,7 @@ func TestPushAdapterOneJobPerDevice(t *testing.T) {
 
 // A push has no query: an unknown push makes no recheck job and is never asked.
 func TestPushAdapterUnknownIsOnlyListed(t *testing.T) {
+	t.Parallel()
 	f := newJobPushFixture(t)
 	sub := f.device(t, f.S.srv.URL+"/s/500")
 	f.job(t, sub, 0)
@@ -377,9 +387,23 @@ func TestPushAdapterUnknownIsOnlyListed(t *testing.T) {
 
 // N6 golden: the bytes of today's prayer push body stay as they are.
 func TestPushPayloadGolden(t *testing.T) {
+	t.Parallel()
 	got := string(prayerPayload("2026-12-01", "Fajr"))
 	want := `{"body":"It is time for Fajr.","tag":"prayer-2026-12-01-fajr","title":"Fajr prayer","url":"/today"}`
 	if got != want {
 		t.Fatalf("payload changed:\n got %s\nwant %s", got, want)
+	}
+}
+
+// GYST-311: the adapter shares the one-mailto rule of today's push; the
+// configured "mailto:" must not be doubled in the VAPID sub claim.
+func TestPushAdapterVapidSubjectHasOneMailto(t *testing.T) {
+	t.Parallel()
+	f := newJobPushFixture(t)
+	sub := f.device(t, f.S.srv.URL+"/s/201")
+	f.job(t, sub, 0)
+	f.runCritical(t, 1)
+	if got := vapidSub(t, f.S.headers.Get("Authorization")); got != "mailto:test@example.invalid" {
+		t.Fatalf("sub = %q, want mailto:test@example.invalid", got)
 	}
 }

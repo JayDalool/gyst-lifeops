@@ -66,6 +66,12 @@ type Service struct {
 	// pushScheduleFor is a test seam for the push scheduler's schedule reads
 	// (GYST-210 t12). Nil in production: PrayerTimes.
 	pushScheduleFor func(time.Time) (models.PrayerSchedule, error)
+
+	// pushAttemptTimeout and pushRepeatAfter are test seams for GYST-216's
+	// per-send deadline and the pause before the one repeat. Zero in
+	// production: the constants in push.go.
+	pushAttemptTimeout time.Duration
+	pushRepeatAfter    time.Duration
 }
 
 type DailyStat struct {

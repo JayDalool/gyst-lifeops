@@ -34,6 +34,12 @@ import (
 // message and device (N12), so seven dead devices cannot hold one job past 60 s.
 const PushKind = "push.prayer"
 
+// pushClient never follows a redirect: the 3xx comes back as the answer, so
+// the redirect target is not contacted and the capability URL is not sent to
+// another host (GYST-216 c3). There is no overall Timeout: each attempt's
+// context carries its own deadline.
+var pushClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // PushAdapterName is the adapter name the SQL allows "rejected" for.
 const PushAdapterName = "web_push"
 
@@ -130,7 +136,7 @@ func (a *PushAdapter) Send(ctx context.Context, p *jobpermit.Permit, e repositor
 	}
 	resp, err := webpush.SendNotificationWithContext(httptrace.WithClientTrace(ctx, trace), payload,
 		&webpush.Subscription{Endpoint: sub.Endpoint, Keys: webpush.Keys{P256dh: sub.P256DH, Auth: sub.Auth}},
-		&webpush.Options{HTTPClient: a.httpClient(), Subscriber: a.Config.Subscriber, VAPIDPublicKey: a.Config.PublicKey, VAPIDPrivateKey: a.Config.PrivateKey, TTL: 120})
+		&webpush.Options{HTTPClient: a.httpClient(), Subscriber: vapidSubscriber(a.Config.Subscriber), VAPIDPublicKey: a.Config.PublicKey, VAPIDPrivateKey: a.Config.PrivateKey, TTL: 120})
 	if err != nil {
 		// The GetConn rule: only "a connection was asked for and none ever came"
 		// is safe to call not connected. No hook at all, a connection, a cancel

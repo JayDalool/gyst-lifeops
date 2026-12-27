@@ -395,7 +395,7 @@ flowchart TD
     E -- /calendar/feed/* --> PATHTOK[Path token vs app_settings]
     E -- no --> S{valid session cookie?}
     S -- no, /api/* or CORS --> U401[401 JSON]
-    S -- no, non-GET --> U401b[401 session expired]
+    S -- no, non-GET --> U401b["401 session expired, or a signed-out page for a browser same-origin form post, GYST-189"]
     S -- no, GET --> RED[303 /login?next=safe-path]
     S -- yes --> CSRF{unsafe method?}
     CSRF -- yes --> G[Sec-Fetch-Site ≠ cross-site AND Origin host == Host]

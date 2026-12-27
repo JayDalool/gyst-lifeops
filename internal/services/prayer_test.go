@@ -9,6 +9,7 @@ import (
 )
 
 func TestSavePrayerConfigAlertSettings(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	values := url.Values{
 		"latitude": {"49.8951"}, "longitude": {"-97.1384"}, "timezone": {"America/Winnipeg"},
@@ -45,6 +46,7 @@ func winnipegTime(t *testing.T, value string) time.Time {
 }
 
 func TestPrayerDefaultsAndKnownWinnipegDates(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	config, err := service.PrayerConfig()
 	if err != nil {
@@ -86,6 +88,7 @@ func TestPrayerDefaultsAndKnownWinnipegDates(t *testing.T) {
 }
 
 func TestPrayerSettingsMethodsAdjustmentsAndHanafiAsr(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	date := winnipegTime(t, "2026-03-20 12:00")
 	standard, err := service.PrayerTimes(date)
@@ -119,6 +122,7 @@ func TestPrayerSettingsMethodsAdjustmentsAndHanafiAsr(t *testing.T) {
 }
 
 func TestNextPrayerAndTomorrowRollover(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	now := winnipegTime(t, "2026-03-20 14:00")
 	next, err := service.NextPrayer(now)

@@ -16,6 +16,7 @@
     {{range .Mission.GymWeek}}
       <form method="post" action="/trackers/gym/toggle">
         <input type="hidden" name="log_date" value="{{.Date}}">
+        <input type="hidden" name="render_day" value="{{$.Mission.Date}}">
         <button class="gym-day status-{{.Status}}" type="button" title="{{.Label}} {{.Date}}: {{.Status}}">
           <span>{{.Label}}</span><small data-tracker-status>{{if eq .Status "not_done"}}Not done{{else}}{{.Status}}{{end}}</small>
         </button>
@@ -28,7 +29,7 @@
 {{/* My foods & products (#59): shared by the list and edit pages. */}}
 {{/* GYST-243: the category tile before a food name. Decorative: the tile and its svg are aria-hidden, with no title or text, so the food name is read once. One literal vn.icon per category because check-icons refuses a computed name. The Src <img alt=""> slot is left for GYST-244/245. Data: handlers.foodPicture. */}}
 {{define "health.foodPicture"}}<span class="hv3-food-pic" data-group="{{.Group}}" data-icon="{{.Icon}}" aria-hidden="true">{{if eq .Icon "apple"}}{{template "vn.icon" "apple"}}{{else if eq .Icon "carrot"}}{{template "vn.icon" "carrot"}}{{else if eq .Icon "meat"}}{{template "vn.icon" "meat"}}{{else if eq .Icon "fish"}}{{template "vn.icon" "fish"}}{{else if eq .Icon "milk"}}{{template "vn.icon" "milk"}}{{else if eq .Icon "grain"}}{{template "vn.icon" "grain"}}{{else if eq .Icon "cup"}}{{template "vn.icon" "cup"}}{{else if eq .Icon "sweet"}}{{template "vn.icon" "sweet"}}{{else}}{{template "vn.icon" "bowl"}}{{end}}</span>{{end}}
-{{define "health.foodMeta"}}{{if .Serving}}{{.Serving}} · {{end}}{{if .Kcal}}{{niceNumber (deref .Kcal)}} kcal{{else}}kcal unknown{{end}}{{if .ProteinG}} · {{niceNumber (deref .ProteinG)}} g protein{{end}}{{if not .Active}} · inactive{{end}}{{end}}
+{{define "health.foodMeta"}}{{if .Serving}}{{.Serving}} · {{end}}{{if .Kcal}}{{niceNumber (deref .Kcal)}} kcal{{else}}kcal unknown{{end}}{{if .ProteinG}} · {{diaryGrams .ProteinG}} g protein{{end}}{{if not .Active}} · inactive{{end}}{{end}}
 
 {{define "health.foodForm"}}
 <form class="hv3-form" method="post" action="{{if .FoodID}}/health/foods/{{.FoodID}}{{else}}/health/foods{{end}}">

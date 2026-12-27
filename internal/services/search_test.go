@@ -21,6 +21,7 @@ func searchLabels(groups []SearchGroup) map[string][]string {
 }
 
 func TestSearchGoRanking(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	for _, p := range []models.Project{
 		{Name: "Alpha Garden", ProjectKind: "main", Status: "completed"},
@@ -127,6 +128,7 @@ func TestNormalizeSearchQueryCaps(t *testing.T) {
 }
 
 func TestSearchGoDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
 	svc := New(repository.New(database))

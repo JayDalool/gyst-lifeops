@@ -626,3 +626,68 @@ func TestSettingsSecretaryCopySaysProposalsNeedApproval(t *testing.T) {
 		"Each question sends",
 		"It is off until")
 }
+
+// GYST-313 (security): the refused-turn log carries the plain withheld sentence,
+// never the source or the guard kind that the page's error text names.
+func TestRefusalCategoryLogsPlainWithheldSentence(t *testing.T) {
+	err := fmt.Errorf("turn: %w", &secretary.WithheldError{Source: "tool get_health_today", Kind: "api_token"})
+	got := refusalCategory(err)
+	if got != secretary.ErrWithheld.Error() {
+		t.Fatalf("category %q, want the plain sentence", got)
+	}
+	for _, bad := range []string{"get_health_today", "api_token", "Withheld by"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q is in the logged category", bad)
+		}
+	}
+	if refusalCategory(secretary.ErrOwnWords) != secretary.ErrOwnWords.Error() {
+		t.Fatal("other refusals keep their sentence")
+	}
+}
+
+// GYST-313: Jay's page names the tool and the kind of a withheld answer, also
+// after a reload, while the log call carries the plain sentence only.
+func TestAssistantPageNamesWithheldToolAndKindAfterReload(t *testing.T) {
+	f := newSecFixture(t, secText("x"))
+	f.on()
+	qid, err := f.env.Svc.Repo.AddAssistantQuestion("how is my day", f.env.Svc.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.env.Svc.Repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice",
+		[]string{"by:tool get_health_today", "kind:card_number"}, 0, f.env.Svc.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // the second GET is the reload
+		page := html.UnescapeString(f.page())
+		wantAll(t, page, secretary.ErrWithheld.Error(), "Withheld by tool get_health_today: card_number.")
+	}
+}
+
+func TestAssistantRefusedWithheldNamesRowOnPageButLogsPlainSentence(t *testing.T) {
+	for _, w := range []*secretary.WithheldError{
+		{Source: "rules", Kind: "licence_key"},
+		{Source: "day brief", Kind: "card_number"},
+		{Source: "tool get_health_today", Kind: "api_token"},
+	} {
+		f := newSecFixture(t, secText("x"))
+		f.on()
+		req := httptest.NewRequest(http.MethodPost, "/assistant", nil)
+		req = req.WithContext(context.WithValue(req.Context(), requestIDKey{}, "0a1b2c3d4e5f6071"))
+		rec := httptest.NewRecorder()
+		f.h.assistantRefused(rec, req, "", fmt.Errorf("turn: %w", w))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: code %d", w.Source, rec.Code)
+		}
+		wantAll(t, html.UnescapeString(rec.Body.String()), "Withheld by "+w.Source+": "+w.Kind+".")
+		logged := f.logs.String()
+		if !strings.Contains(logged, "secretary refused") || !strings.Contains(logged, "key or licence number") {
+			t.Fatalf("%s: no plain-sentence log line: %s", w.Source, logged)
+		}
+		for _, bad := range []string{w.Source, w.Kind, "Withheld by"} {
+			if strings.Contains(logged, bad) {
+				t.Errorf("%s: %q is in the log", w.Source, bad)
+			}
+		}
+	}
+}

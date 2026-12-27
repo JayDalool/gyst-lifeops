@@ -39,6 +39,7 @@ func nut(kcal, p, c, f float64) *models.Nutrients {
 }
 
 func TestCameraPortionRules(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	for _, bad := range []float64{0, 0.45, 2.05, 1.03, 0.49, -1, math.NaN(), math.Inf(1)} {
 		_, err := s.AddCameraMeal(context.Background(), DiaryActor{}, CameraMeal{IdempotencyKey: newKey(), MealSlot: "dinner",
@@ -55,6 +56,7 @@ func TestCameraPortionRules(t *testing.T) {
 }
 
 func TestCameraPortionForcesUserConfirmedEvenWhenRoundingEqualsEstimate(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	// Grams equal the estimate (as after x1.2 then back by hand); x1 keeps it AI,
 	// any other portion is Jay's change.
@@ -71,6 +73,7 @@ func TestCameraPortionForcesUserConfirmedEvenWhenRoundingEqualsEstimate(t *testi
 }
 
 func TestCameraGramsAreStoredToOneDecimalAndMustBePositive(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	it := cameraSave(t, s, nil, CameraItem{Name: "Test rice", Grams: 150.04})[0]
 	if *it.Grams != 150 || it.Amount != 150 {
@@ -84,6 +87,7 @@ func TestCameraGramsAreStoredToOneDecimalAndMustBePositive(t *testing.T) {
 }
 
 func TestCameraAIEstimateNutritionProvenanceAndKeptEstimate(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	est := nut(200, 10, 30, 5) // at 100 g
 	// Untouched: posted values are the estimate scaled to 150 g (within the tolerance).
@@ -110,6 +114,7 @@ func TestCameraAIEstimateNutritionProvenanceAndKeptEstimate(t *testing.T) {
 }
 
 func TestCameraRowsWithoutAIEstimateHaveNullEstMacros(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	food := catalogueFood(t, s, "lent-1", "Test lentils", fp(100), fp(8), nil)
 	v := food.Version
@@ -125,6 +130,7 @@ func TestCameraRowsWithoutAIEstimateHaveNullEstMacros(t *testing.T) {
 }
 
 func TestDiaryEditAmountLeavesAIEstimateAlone(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	food := catalogueFood(t, s, "lent-2", "Test lentils", fp(100), fp(8), nil)
 	v := food.Version
@@ -149,6 +155,7 @@ func TestDiaryEditAmountLeavesAIEstimateAlone(t *testing.T) {
 // overwritten with the estimate and labelled ai_estimate. The owner's entry wins
 // (docs/RULES.md 3.2): only the exact displayed value keeps the AI label.
 func TestCameraAIEstimateSmallOwnerEditIsKept(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	est := &models.Nutrients{Kcal: cp(15)}
 	for name, posted := range map[string]float64{"+0.1": 15.1, "-0.1": 14.9, "+0.05": 15.05} {
@@ -168,6 +175,7 @@ func TestCameraAIEstimateSmallOwnerEditIsKept(t *testing.T) {
 // the CHECK range even when the posted ones were inside it; that must be the
 // review's 400, not a database constraint error.
 func TestCameraFinalNutrientsAreRangeChecked(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	// 104 kcal at 0.1 g: at the posted 96.1538 g the review shows 100000 (within
 	// range), but the stored 96.2 g rescales to 100048.

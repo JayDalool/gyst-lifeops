@@ -52,6 +52,8 @@ func typedKcalItem() CameraItem {
 }
 
 func TestCameraTypedValueEqualToRoundedEstimateIsNotLabelled(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	s, _ := diaryService(t)
 	it := keptSave(t, s, true, typedKcalItem())[0]
 	if got := keptOf(it); got != [4]int{0, 1, -1, -1} {
@@ -72,6 +74,7 @@ func TestCameraTypedValueEqualToRoundedEstimateIsNotLabelled(t *testing.T) {
 }
 
 func TestCameraWithoutDecideStoresNothingAndLabelsAsBefore(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	it := keptSave(t, s, false, typedKcalItem())[0]
 	if keptOf(it) != [4]int{-1, -1, -1, -1} {
@@ -83,6 +86,7 @@ func TestCameraWithoutDecideStoresNothingAndLabelsAsBefore(t *testing.T) {
 }
 
 func TestCameraKeptWriterCases(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	est := nut(200, 10, 30, 5)
 	base := func(n models.Nutrients) CameraItem {
@@ -130,6 +134,7 @@ func TestCameraKeptWriterCases(t *testing.T) {
 // the package over CI's 10-minute limit (GYST-195). Each case is found again by
 // its own name, so no case is checked against another's row.
 func TestCameraKeptPropertyOverManyReviews(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	rng := rand.New(rand.NewSource(195))
 	type reviewCase struct {

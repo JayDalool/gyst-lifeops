@@ -193,6 +193,7 @@
     var match = match0 || (it && it.match ? it.match : null);
     var base = null;               // grams at x1
     var ratio = {};                // free-form: nutrient per gram when last set
+    var anchors = {};              // GYST-193: the text typed and the grams it was typed at, per ratio field
     // GYST-180: the AI's own nutrition for this food at `est` grams, only for a
     // food with no database match. aiKeys marks the fields still showing it.
     // Typing in a field hands it to the owner, except that a field which shows
@@ -270,10 +271,13 @@
             // AI's again (a value typed back), so it keeps following the estimate
             // instead of a ratio rounded from one-decimal text. Typing on past it
             // hands the field to the owner at the next keystroke.
-            if (aiField(f[0])) { aiKeys[f[0]] = true; delete ratio[f[0]]; refreshTags(); updateTotal(); return; }
+            if (aiField(f[0])) { aiKeys[f[0]] = true; delete ratio[f[0]]; delete anchors[f[0]]; refreshTags(); updateTotal(); return; }
             delete aiKeys[f[0]];
             var r = M.typedRatio(x.input.value, gramsNow());
-            if (r != null) ratio[f[0]] = r; else delete ratio[f[0]];
+            // GYST-193: remember the text with the grams it was typed at, so the
+            // field shows exactly this again when the grams come back.
+            if (r != null) { ratio[f[0]] = r; anchors[f[0]] = {text: x.input.value, g: gramsNow()}; }
+            else { delete ratio[f[0]]; delete anchors[f[0]]; }
             refreshTags(); updateTotal();
           });
           g2.appendChild(x.label);
@@ -297,7 +301,7 @@
           // owner's own typing stays (they left aiKeys when typed).
           nut[k].value = M.followAI(aiKeys, aiEst, est, g)[k];
         } else if (g > 0 && ratio[k] != null) {
-          nut[k].value = M.followValues(ratio, g)[k];
+          nut[k].value = M.followTyped(ratio, anchors, g)[k];
         }
       });
     }
@@ -322,13 +326,18 @@
       var texts = {};
       // A field still showing the AI estimate follows the estimate, not a ratio.
       FIELDS.forEach(function (f) { if (!aiKeys[f[0]]) texts[f[0]] = nut[f[0]].value; });
+      var before = ratio;
       ratio = M.captureRatios(ratio, texts, gramsNow());
+      for (var k in ratio) if (before[k] == null) anchors[k] = {text: texts[k], g: gramsNow()};
     }
     function macroVal(k) {
       if (match) return dd[k]._v === '' || dd[k]._v == null ? null : parseFloat(dd[k]._v);
       var t = nut[k].value.trim();
       return t === '' ? null : parseNum(t);
     }
+    // GYST-193: read-only view of the remembered typed state, so a test can prove
+    // Swap clears it (a swapped row never reads it, so nothing visible shows it).
+    li._typedState = function () { return {ratio: Object.keys(ratio), anchors: Object.keys(anchors)}; };
     li._macro = macroVal;
     // aiField: this field still shows the AI's number for the grams now (the
     // server's rule for "still an estimate", so a partial edit keeps the other
@@ -463,7 +472,7 @@
     // swapTo replaces the food, keeping the grams and the photo item (idx), so
     // the AI's own grams estimate stays attached to this row.
     li._swapTo = function (m) {
-      match = m; ratio = {}; aiEst = null; aiKeys = {}; // a database food replaces the estimate
+      match = m; ratio = {}; anchors = {}; aiEst = null; aiKeys = {}; // a database food replaces the estimate
       name.input.value = m.name;
       buildMacros(); relabel(); refresh(true);
       announce('Swapped to ' + m.name + (aiAny() ? ', AI estimate' : ''));
@@ -486,18 +495,20 @@
   }
 
   function updateTotal() {
-    var kcal = 0, prot = 0, anyK = false, anyP = false, missK = false;
+    var kcal = 0, prot = 0, anyK = false, anyP = false, missK = false, missP = false;
     var aiItems = 0, aiKcal = 0, aiAnyK = false;
     rowEls().forEach(function (li) {
       var a = li._aiShare();
       if (a !== undefined) { aiItems++; if (a != null) { aiKcal += a; aiAnyK = true; } }
       var k = li._macro('kcal'), p = li._macro('protein_g');
       if (k == null || isNaN(k)) missK = true; else { kcal += k; anyK = true; }
-      if (p != null && !isNaN(p)) { prot += p; anyP = true; }
+      if (p != null && !isNaN(p)) { prot += p; anyP = true; } else missP = true;
     });
     var t = 'Meal: ' + (anyK ? Math.round(kcal) + ' kcal' : 'no kcal yet');
-    if (anyP) t += ', ' + num(prot) + ' g protein';
+    // GYST-193: each note follows its own figure; a missing value is never
+    // added as 0, and a small protein sum is not shown as 0.
     if (anyK && missK) t += ' (plus foods with no kcal)';
+    if (anyP) t += ', ' + M.showTyped(prot) + ' g protein' + (missP ? ' (plus foods with no protein)' : '');
     // GYST-180: same sentence, same rounding, as the day total after saving.
     if (aiItems > 0) t += ' · ' + M.estimateNote(aiItems, aiAnyK ? aiKcal : null);
     totalEl.textContent = t;

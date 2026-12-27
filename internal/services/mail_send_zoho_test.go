@@ -247,6 +247,8 @@ var zohoMsg = MailMessage{To: []string{"pat@example.com"}, Subject: "Example mee
 // c2: the request shape, the host, TLS verification with the test CA, and the
 // existing sign-in (the access value came from refreshing the stored row).
 func TestZohoSendRequestShapeOverVerifiedTLS(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	z := newZohoSendEnv(t)
 	if err := z.sender.Send(context.Background(), zohoMsg); err != nil {
 		t.Fatal(err)
@@ -282,6 +284,7 @@ func TestZohoSendRequestShapeOverVerifiedTLS(t *testing.T) {
 // c2: an untrusted certificate fails the handshake; the server sees nothing and
 // the sender refuses.
 func TestZohoSendUntrustedCertificateIsRefusedWithNoRequest(t *testing.T) {
+	t.Parallel()
 	z := newZohoSendEnv(t)
 	z.router.mail = z.mail.transport(false)
 	if err := z.sender.Send(context.Background(), zohoMsg); !errors.Is(err, ErrMailRefused) {
@@ -295,6 +298,7 @@ func TestZohoSendUntrustedCertificateIsRefusedWithNoRequest(t *testing.T) {
 // c1: the saved sign-in is the vault row. Without it, or with the grant revoked,
 // nothing is sent and nothing reaches the server.
 func TestZohoSendNeedsTheVaultRowAndTheGate(t *testing.T) {
+	t.Parallel()
 	z := newZohoSendEnv(t)
 	if !z.sender.Allowed(context.Background()) {
 		t.Fatal("gate closed with a connected account in ask mode")
@@ -322,6 +326,7 @@ func TestZohoSendNeedsTheVaultRowAndTheGate(t *testing.T) {
 
 // c2: only the company mailbox. A different account id, or no stored ref, refuses with no POST.
 func TestZohoSendOnlyFromTheConnectedCompanyAccount(t *testing.T) {
+	t.Parallel()
 	z := newZohoSendEnv(t)
 	z.mail.accounts = `{"data":[{"accountId":"9999999999","primaryEmailAddress":"other.box@example.com"}]}`
 	if err := z.sender.Send(context.Background(), zohoMsg); !errors.Is(err, ErrMailRefused) || z.mail.count("POST") != 0 {
@@ -343,6 +348,7 @@ func TestZohoSendOnlyFromTheConnectedCompanyAccount(t *testing.T) {
 // The account id is read the way the connect step reads it: a JSON string or a
 // number, trimmed. Any other form refuses with no POST.
 func TestZohoSendAccountIdFormsMatchTheConnectStep(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		id   string
 		sent bool
@@ -362,6 +368,7 @@ func TestZohoSendAccountIdFormsMatchTheConnectStep(t *testing.T) {
 
 // The outcome mapping, with exactly one POST each time.
 func TestZohoSendOutcomeMapping(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		status int
 		body   string
@@ -397,6 +404,7 @@ func TestZohoSendOutcomeMapping(t *testing.T) {
 
 // One recipient per send: a list is refused with a clear error, before any request.
 func TestZohoSendRefusesSeveralRecipientsWithNoRequest(t *testing.T) {
+	t.Parallel()
 	z := newZohoSendEnv(t)
 	for name, m := range map[string]MailMessage{
 		"two to": {To: []string{"a@example.com", "b@example.com"}, Subject: "s", Body: "b"},
@@ -418,6 +426,7 @@ func TestZohoSendRefusesSeveralRecipientsWithNoRequest(t *testing.T) {
 // the POST, so 0 POSTs reach the server and the answer is a definite refusal. A
 // connection that breaks after the POST left is unknown, never refused.
 func TestZohoSendRefusalBetweenGetAndPostAndCancelAfterIt(t *testing.T) {
+	t.Parallel()
 	z := newZohoSendEnv(t)
 	z.router.afterAccounts = func() { z.gate.latch(IntegrationZohoMail) }
 	if err := z.sender.Send(context.Background(), zohoMsg); !errors.Is(err, ErrMailRefused) {
@@ -440,6 +449,7 @@ func TestZohoSendRefusalBetweenGetAndPostAndCancelAfterIt(t *testing.T) {
 // back) and an unknown send. Planted: the saved sign-in, the client secret, the
 // access value, the from address, the recipients, the subject and the body.
 func TestZohoSendLeaksNothingPlanted(t *testing.T) {
+	t.Parallel()
 	classes := append(leakscan.Planted(),
 		leakscan.Class{Name: "from_address", Value: "fictional.company.sender.0021@leakscan-only.test"},
 		leakscan.Class{Name: "recipient", Value: "fictional.recipient.0022@leakscan-only.test"},
@@ -476,6 +486,7 @@ func TestZohoSendLeaksNothingPlanted(t *testing.T) {
 // permission back to off; the same account keeps it; disconnect then connect
 // starts at off.
 func TestZohoReconnectResetsTheSendPermissionOnlyForAnotherAccount(t *testing.T) {
+	t.Parallel()
 	z := newZohoSendEnv(t)
 	z.connect(t, zohoTestID)
 	if z.mode(t) != "ask" || !z.sender.Allowed(context.Background()) {
@@ -510,6 +521,7 @@ func TestZohoReconnectResetsTheSendPermissionOnlyForAnotherAccount(t *testing.T)
 // The gate is true only with ask, a live sign-in, the grant on and no reconnect
 // or missing-scope state.
 func TestZohoMailGateConditions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	if NewZohoMailSender(newOAuthEnv(t).oc).Allowed(ctx) {
 		t.Error("open with no company account")
@@ -545,6 +557,7 @@ func TestZohoMailGateConditions(t *testing.T) {
 
 // The send profile has exactly two operations; anything else is refused before a connection.
 func TestZohoSendProfileScope(t *testing.T) {
+	t.Parallel()
 	p := ZohoMailSendProfile()
 	if len(p.Ops) != 2 || p.Ops[0].Method != http.MethodGet || p.Ops[0].Path != "/api/accounts" || p.Ops[1].Method != http.MethodPost ||
 		p.Ops[1].Path != "/api/accounts/{accountId}/messages" || p.Ops[0].Host != "mail.zohocloud.ca" || p.Ops[1].Host != "mail.zohocloud.ca" {

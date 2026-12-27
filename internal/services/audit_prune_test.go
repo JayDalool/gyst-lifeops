@@ -156,6 +156,7 @@ func TestPruneCutoffsAcrossBoundariesAndDST(t *testing.T) {
 }
 
 func TestDeleteAuditEventsBeforeRefusesEmptyCutoff(t *testing.T) {
+	t.Parallel()
 	svc := pruneService(t, prunePinned)
 	seedAuditAt(t, svc, prunePinned.Add(-time.Hour), AuditActionLoginFailed, "keep")
 	for _, include := range []bool{true, false} {
@@ -172,6 +173,7 @@ func TestDeleteAuditEventsBeforeRefusesEmptyCutoff(t *testing.T) {
 }
 
 func TestDeleteAuditEventsBeforeInjectionShapedActionIsData(t *testing.T) {
+	t.Parallel()
 	svc := pruneService(t, prunePinned)
 	seedAuditAt(t, svc, prunePinned.Add(-time.Hour), AuditActionLoginFailed, "keep")
 	n, err := svc.Repo.DeleteAuditEventsBefore(context.Background(), clock.FormatInstant(prunePinned),
