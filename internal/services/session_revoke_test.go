@@ -26,6 +26,7 @@ func makeSessions(t *testing.T, svc *Service, n int) []string {
 }
 
 func TestRevokeAllSessionsRemovesEveryRow(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := capFixture(t)
 	tokens := makeSessions(t, svc, 3)
 	n, err := svc.RevokeAllSessions()
@@ -40,6 +41,7 @@ func TestRevokeAllSessionsRemovesEveryRow(t *testing.T) {
 }
 
 func TestPasswordChangeFirstRunRecordsSilently(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := capFixture(t)
 	tokens := makeSessions(t, svc, 2)
 	n, changed, err := svc.RevokeSessionsOnPasswordChange(revokeHashA)
@@ -59,6 +61,7 @@ func TestPasswordChangeFirstRunRecordsSilently(t *testing.T) {
 }
 
 func TestPasswordChangeSameHashKeepsSessions(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := capFixture(t)
 	svc.RevokeSessionsOnPasswordChange(revokeHashA)
 	tokens := makeSessions(t, svc, 2)
@@ -73,6 +76,7 @@ func TestPasswordChangeSameHashKeepsSessions(t *testing.T) {
 }
 
 func TestPasswordChangeDifferentHashRevokesAll(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := capFixture(t)
 	svc.RevokeSessionsOnPasswordChange(revokeHashA)
 	tokens := makeSessions(t, svc, 3)
@@ -96,6 +100,7 @@ func TestPasswordChangeDifferentHashRevokesAll(t *testing.T) {
 }
 
 func TestPasswordChangeEmptyHashHasOwnFingerprintAndRevokes(t *testing.T) {
+	t.Parallel()
 	if passwordFingerprint("") == passwordFingerprint(revokeHashA) {
 		t.Fatal("empty hash shares a fingerprint")
 	}
@@ -111,6 +116,7 @@ func TestPasswordChangeEmptyHashHasOwnFingerprintAndRevokes(t *testing.T) {
 // Delete first, then store: if storing fails the old fingerprint remains, so
 // the next start revokes again rather than keeping stale sessions.
 func TestPasswordChangeStoreFailureKeepsOldFingerprint(t *testing.T) {
+	t.Parallel()
 	svc, database, _ := capFixture(t)
 	svc.RevokeSessionsOnPasswordChange(revokeHashA)
 	makeSessions(t, svc, 1)
@@ -130,6 +136,7 @@ func TestPasswordChangeStoreFailureKeepsOldFingerprint(t *testing.T) {
 }
 
 func TestPasswordChangeReadAndDeleteErrorsFailClosed(t *testing.T) {
+	t.Parallel()
 	svc, database, _ := capFixture(t)
 	svc.RevokeSessionsOnPasswordChange(revokeHashA)
 	makeSessions(t, svc, 1)

@@ -4992,6 +4992,25 @@ i.map-node-state {
   font-weight: 600;
 }
 .lifeops-toast.completion-toast.is-visible { pointer-events: auto; }
+/* GYST-248: the day-rollover notice (named so its selector is outside the pinned toast rules) stays until used, so it takes the neutral toast look and is tappable.
+   44px Refresh target; wraps on a 390px screen instead of overflowing. */
+.day-notice.lifeops-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--vn-s3);
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: var(--vn-s2) var(--vn-s2) var(--vn-s2) var(--vn-s4);
+  border: 1px solid var(--vn-separator);
+  border-radius: var(--vn-r-md);
+  background: var(--vn-elevated);
+  color: var(--vn-ink);
+  box-shadow: var(--vn-e2);
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+.day-notice button { min-width: 44px; min-height: 44px; flex: none; }
 .completion-toast .completion-toast-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .completion-toast .completion-toast-xp { flex: none; color: var(--vn-xp); font-weight: 800; }
 .completion-toast form { margin: 0; flex: none; }

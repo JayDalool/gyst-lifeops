@@ -132,7 +132,8 @@ func ParseHealthFood(form HealthFoodForm) (models.HealthFood, error) {
 		if v > f.max {
 			return food, healthInvalid(f.label + " must be a number from 0 to " + strconv.FormatFloat(f.max, 'f', -1, 64))
 		}
-		v = math.Round(v*10) / 10
+		// Keep the value as typed: rounding here turned 0.04 g into 0. Display
+		// code rounds; storage is REAL so nothing is lost.
 		*f.dst = &v
 	}
 	return food, nil

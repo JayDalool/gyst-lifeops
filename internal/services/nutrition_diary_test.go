@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,11 +37,10 @@ func catalogueFood(t *testing.T, s *Service, id, name string, kcal, protein, fib
 	return f
 }
 
-var keyCounter int
+var keyCounter atomic.Int64
 
 func newKey() string {
-	keyCounter++
-	return fmt.Sprintf("%032x", keyCounter)
+	return fmt.Sprintf("%032x", keyCounter.Add(1))
 }
 
 func addOats(t *testing.T, s *Service, food models.NutritionFood, grams float64) DiaryResult {
@@ -55,6 +55,7 @@ func addOats(t *testing.T, s *Service, food models.NutritionFood, grams float64)
 }
 
 func TestDiaryDayCountsGYSTAndKeepsAppleHealthAsReference(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	date := s.TodayString()
 	// Apple Health synced 1800 kcal for today; no diary yet.
@@ -114,6 +115,7 @@ func TestDiaryDayCountsGYSTAndKeepsAppleHealthAsReference(t *testing.T) {
 }
 
 func TestDiaryRestoreOnlyInsideWindow(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	res := addOats(t, s, oats, 40)
@@ -137,6 +139,7 @@ func TestDiaryRestoreOnlyInsideWindow(t *testing.T) {
 }
 
 func TestDiaryPastDaysAreRefused(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	res := addOats(t, s, oats, 40)
@@ -156,6 +159,7 @@ func TestDiaryPastDaysAreRefused(t *testing.T) {
 }
 
 func TestDiaryEditingCatalogueDoesNotChangeLoggedTotals(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	date := s.TodayString()
 	v1 := catalogueFood(t, s, "oats-1", "Test oats", fp(380), fp(13), nil)
@@ -194,6 +198,7 @@ func TestDiaryEditingCatalogueDoesNotChangeLoggedTotals(t *testing.T) {
 }
 
 func TestDiaryNullNutrientsStayNullAndMarkPartial(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	date := s.TodayString()
 	noFiber := catalogueFood(t, s, "a", "Test oats", fp(380), fp(13), nil)
@@ -211,6 +216,7 @@ func TestDiaryNullNutrientsStayNullAndMarkPartial(t *testing.T) {
 }
 
 func TestDiaryIdempotentSubmit(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	ctx := context.Background()
@@ -234,6 +240,7 @@ func TestDiaryIdempotentSubmit(t *testing.T) {
 }
 
 func TestDiaryIdempotencyUnderConcurrency(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	key := newKey()
@@ -272,6 +279,7 @@ func TestDiaryIdempotencyUnderConcurrency(t *testing.T) {
 }
 
 func TestDiaryValidation(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	ctx := context.Background()
@@ -316,6 +324,7 @@ func TestDiaryValidation(t *testing.T) {
 }
 
 func TestDiaryAuditHasDecisionsNeverData(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), fp(13), nil)
 	ctx := context.Background()
@@ -371,6 +380,7 @@ func countAudit(t *testing.T, s *Service, action string) int {
 }
 
 func TestSearchFoodsEscapesWildcardsAndMirrorsMyFoods(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	ctx := context.Background()
 	catalogueFood(t, s, "a", "100% test oats", fp(380), nil, nil)
@@ -469,6 +479,7 @@ func TestSearchFoodsEscapesWildcardsAndMirrorsMyFoods(t *testing.T) {
 }
 
 func TestDiaryOversizedScaledValuesAreValidationErrors(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	ctx := context.Background()
 	oats := catalogueFood(t, s, "oats-big", "Test big oats", fp(380), fp(13), nil)
@@ -503,6 +514,7 @@ func TestDiaryOversizedScaledValuesAreValidationErrors(t *testing.T) {
 }
 
 func TestDiaryFractionalGramsAreStoredAsTyped(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	res := addOats(t, s, oats, 40.123)

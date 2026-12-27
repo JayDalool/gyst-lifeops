@@ -94,6 +94,7 @@ func (c *calPriv) assertShown(name string) {
 }
 
 func TestFeedsOmitPrivateAndLocalOnlyProjects(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"private", "local-only"} {
 		t.Run(mode, func(t *testing.T) {
 			c := newCalPriv(t)
@@ -125,6 +126,7 @@ func TestFeedsOmitPrivateAndLocalOnlyProjects(t *testing.T) {
 }
 
 func TestFeedsOmitDescendantsOfPrivateParent(t *testing.T) {
+	t.Parallel()
 	c := newCalPriv(t)
 	parent := c.project("Fictional Atlas Main", 0)
 	child := c.project("Fictional Atlas Phase", parent)
@@ -140,6 +142,7 @@ func TestFeedsOmitDescendantsOfPrivateParent(t *testing.T) {
 }
 
 func TestFeedsOmitChildOfArchivedPrivateParent(t *testing.T) {
+	t.Parallel()
 	c := newCalPriv(t)
 	parent := c.project("Fictional Vault Main", 0)
 	c.project("Fictional Vault Phase", parent)
@@ -151,6 +154,7 @@ func TestFeedsOmitChildOfArchivedPrivateParent(t *testing.T) {
 }
 
 func TestPrivacyDoesNotAffectTasksRemindersOrCourseBlocks(t *testing.T) {
+	t.Parallel()
 	c := newCalPriv(t)
 	hid := c.project("Fictional Garden Planner", 0)
 	c.flags(hid, true, true)
@@ -174,6 +178,7 @@ func TestPrivacyDoesNotAffectTasksRemindersOrCourseBlocks(t *testing.T) {
 }
 
 func TestFeedFailsClosedOnPrivacyError(t *testing.T) {
+	t.Parallel()
 	c := newCalPriv(t)
 	c.project("Fictional Bakery Site", 0)
 	if _, err := c.db.Exec(`DROP TABLE roadmap_project_meta`); err != nil {
@@ -190,6 +195,7 @@ func TestFeedFailsClosedOnPrivacyError(t *testing.T) {
 // A project flipped private, or imported private, after the data reads must
 // not leak: privacy is read last.
 func TestFeedDoesNotLeakProjectMadePrivateMidBuild(t *testing.T) {
+	t.Parallel()
 	c := newCalPriv(t)
 	target := c.project("Fictional Garden Planner", 0)
 	c.project("Fictional Bakery Site", 0)
@@ -212,6 +218,7 @@ func TestFeedDoesNotLeakProjectMadePrivateMidBuild(t *testing.T) {
 // A private roadmap hides its projects' target, item and milestone events;
 // tasks and course blocks stay in the feeds.
 func TestFeedsOmitProjectsOfPrivateRoadmap(t *testing.T) {
+	t.Parallel()
 	c := newCalPriv(t)
 	c.project("Fictional Bakery Site", 0)
 	task := models.Task{Title: "Fictional Task Visible", Status: "pending", DueDate: "2026-07-10", RepeatType: "none", StarsReward: 1}

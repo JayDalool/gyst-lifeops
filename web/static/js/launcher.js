@@ -175,6 +175,10 @@
     var form = palette.querySelector("[data-quick-task]");
     var title = palette.querySelector("[data-quick-title]");
     var date = palette.querySelector("[data-quick-date]");
+    // GYST-248 c22: "today" or "tomorrow" while the date is a relative choice,
+    // empty once the person picks a date. The server resolves it at save time,
+    // so a launcher opened before midnight still saves the right day.
+    var relative = palette.querySelector("[data-quick-relative]");
     var priority = palette.querySelector("[data-quick-priority]");
     var returnTo = palette.querySelector("[data-command-return]");
     var status = palette.querySelector("[data-launcher-status]");
@@ -444,7 +448,10 @@
     function applyCapture() {
       var parsed = parseCapture(input.value, isoDate(0), isoDate(1));
       title.value = parsed.title;
-      if (parsed.due) date.value = parsed.due;
+      if (parsed.due) {
+        date.value = parsed.due;
+        if (relative) relative.value = parsed.due === isoDate(1) ? "tomorrow" : "today";
+      }
       if (parsed.priority) priority.value = parsed.priority;
     }
 
@@ -479,6 +486,7 @@
       trigger = event && event.currentTarget && event.currentTarget.focus ? event.currentTarget : document.activeElement;
       returnTo.value = location.pathname + location.search + location.hash;
       date.value = isoDate(0);
+      if (relative) relative.value = "today";
       priority.value = "medium";
       if (!palette.open) palette.showModal();
       mode = "capture"; // force the reset below
@@ -501,6 +509,11 @@
     document.querySelectorAll("[data-command-open]").forEach(function (button) { button.addEventListener("click", open); });
     if (closeButton) closeButton.addEventListener("click", close);
     modeButtons.forEach(function (b) { b.addEventListener("click", function () { setMode(b.dataset.launcherMode, true); }); });
+
+    // An explicit pick must save exactly that date, so it ends the relative intent.
+    ["input", "change"].forEach(function (name) {
+      date.addEventListener(name, function () { if (relative) relative.value = ""; });
+    });
 
     input.addEventListener("input", function () {
       endConfirm(false); // typing leaves the confirm step and shows the list again

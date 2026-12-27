@@ -10,6 +10,7 @@ import (
 // GYST-180: DayIntake.Estimated is the AI-estimated share of a GYST day, from
 // the live items stored with nutrition_provenance ai_estimate. Fictional values.
 func TestDayIntakeEstimatedCountsOnlyLiveAIEstimateItems(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	est := nut(200, 10, 20, 8)
 	cameraSave(t, s, nil,
@@ -58,6 +59,7 @@ func TestDayIntakeEstimatedCountsOnlyLiveAIEstimateItems(t *testing.T) {
 }
 
 func TestDayIntakeEstimatedNilWhenNoneAndForAppleHealthDays(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	cameraSave(t, s, nil, CameraItem{Name: "Test plain", Grams: 100, Nutrients: *nut(50, 1, 1, 1)})
 	in, _ := s.DayIntake(s.TodayString())

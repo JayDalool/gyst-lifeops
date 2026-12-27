@@ -159,6 +159,10 @@ func (h *Handler) denyUnauthenticated(w http.ResponseWriter, r *http.Request, pa
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
+	// GYST-189: a browser's own same-origin form post gets the styled page; anything not proven to be that falls through.
+	if writeSignedOutPage(w, r, path) {
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		// A state-changing request cannot be meaningfully replayed after
 		// login, so say so rather than redirecting to a page that would drop it.

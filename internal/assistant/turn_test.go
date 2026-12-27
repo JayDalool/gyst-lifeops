@@ -229,6 +229,8 @@ func TestToolHitStopsTurn(t *testing.T) {
 	r.on()
 	r.hlth = leakyHealth{}
 	res, err := r.ask("how is my day")
+	// GYST-313: the notice is the plain sentence; the source and kind stay out of
+	// it because it is sent back to the AI as history.
 	if err != nil || !res.Notice || res.Text != secretary.ErrWithheld.Error() {
 		t.Fatalf("res %+v err %v", res, err)
 	}
@@ -240,6 +242,40 @@ func TestToolHitStopsTurn(t *testing.T) {
 	}
 }
 
+// GYST-313 (security): the saved withheld notice is history on the next call, so
+// neither it nor the AI's later request may carry the source or the guard kind.
+func TestWithheldNoticeKeepsSourceAndKindFromLaterAICalls(t *testing.T) {
+	r := newRig(t, msg("tool_use", `[`+toolUse("tu_1", "get_health_today")+`]`), text("ok"))
+	r.on()
+	r.hlth = leakyHealth{}
+	if _, err := r.ask("how is my day"); err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	if err := r.env.DB.QueryRow(`SELECT text FROM assistant_turns WHERE role = 'assistant' ORDER BY id DESC LIMIT 1`).Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved != secretary.ErrWithheld.Error() {
+		t.Fatalf("saved notice %q, want the plain sentence", saved)
+	}
+	r.hlth = secretarytest.FakeHealth{}
+	if _, err := r.ask("and now"); err != nil {
+		t.Fatal(err)
+	}
+	if r.net.count() != 2 {
+		t.Fatalf("requests %d, want 2", r.net.count())
+	}
+	_, texts := r.net.messages(1)
+	if !strings.Contains(strings.Join(texts, "\n"), secretary.ErrWithheld.Error()) {
+		t.Fatalf("the later call did not carry the plain sentence: %q", texts)
+	}
+	for _, bad := range []string{"Withheld by", "tool get_health_today", "card"} {
+		if strings.Contains(saved, bad) || strings.Contains(strings.Join(texts, "\n"), bad) {
+			t.Errorf("%q reached the saved notice or the later AI call", bad)
+		}
+	}
+}
+
 // The model ends its turn with text and a tool_use whose result hits: Respond
 // returns the text with no error, and only the fixed sentence is saved.
 func TestToolHitOnFinalReply(t *testing.T) {
@@ -247,6 +283,8 @@ func TestToolHitOnFinalReply(t *testing.T) {
 	r.on()
 	r.hlth = leakyHealth{}
 	res, err := r.ask("how is my day")
+	// GYST-313: the notice is the plain sentence; the source and kind stay out of
+	// it because it is sent back to the AI as history.
 	if err != nil || !res.Notice || res.Text != secretary.ErrWithheld.Error() {
 		t.Fatalf("res %+v err %v", res, err)
 	}
@@ -618,3 +656,47 @@ func TestQuestionIDNotReusedAfterClear(t *testing.T) {
 func taskTitled(title string) *modelsTask { return newTask(title) }
 
 var _ = sync.Mutex{}
+
+// GYST-313: the page keeps the tool name and the guard kind of a withheld tool
+// result, from a display-only mark stored beside the plain notice, and a reload
+// (a fresh Service on the same store) still shows it.
+func TestWithheldToolNoticeShowsNameAndKindAfterReload(t *testing.T) {
+	r := newRig(t, msg("tool_use", `[`+toolUse("tu_1", "get_health_today")+`]`), text("never sent"))
+	r.on()
+	r.hlth = leakyHealth{}
+	if _, err := r.ask("how is my day"); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Withheld by tool get_health_today: card_number."
+	view, err := r.svc.View()
+	if err != nil || len(view) != 2 || !view[1].Notice || view[1].Detail != want {
+		t.Fatalf("view %+v err %v, want detail %q", view, err, want)
+	}
+	if view[1].Text != secretary.ErrWithheld.Error() {
+		t.Fatalf("notice text %q is not the plain sentence", view[1].Text)
+	}
+	reloaded := assistant.New(r.env.Svc.Repo, func() time.Time { return r.env.Svc.Now() })
+	view, err = reloaded.View()
+	if err != nil || len(view) != 2 || view[1].Detail != want {
+		t.Fatalf("after reload %+v err %v, want detail %q", view, err, want)
+	}
+}
+
+// A stored mark that is not a plain name (edited row, comma, capitals) is never
+// shown; the notice still reads as the plain sentence.
+func TestWithheldMarkOnlyShowsPlainNames(t *testing.T) {
+	r := newRig(t, text("x"))
+	r.on()
+	repo := r.env.Svc.Repo
+	qid, err := repo.AddAssistantQuestion("q", r.env.Svc.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice", []string{"by:Tool, X", "kind:card_number"}, 0, r.env.Svc.Now()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := r.svc.View()
+	if err != nil || len(view) != 2 || view[1].Detail != "" {
+		t.Fatalf("view %+v err %v, want no detail", view, err)
+	}
+}

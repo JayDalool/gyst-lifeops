@@ -33,6 +33,7 @@ func keptSaveOne(t *testing.T, s *Service, key string, it CameraItem) (DiaryResu
 // the stored values or the decision; archive then restore must keep the four
 // columns. Without this a retry could rewrite a label.
 func TestCameraKeptSurvivesRetryAndArchiveRestore(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	key := newKey()
 	res, first := keptSaveOne(t, s, key, typedKcalItem())
@@ -72,6 +73,7 @@ func TestCameraKeptSurvivesRetryAndArchiveRestore(t *testing.T) {
 // scenario types a value equal to the rescaled estimate in every field, where
 // the decision (0) and the old rule (labelled) disagree, so the fallback shows.
 func TestCameraKeptDropOneFieldFallsBackToOldRule(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	est := nut(1000, 300, 200, 150) // at 50.04 g the display and the stored 50.0 g differ in every field
 	typedAll := models.Nutrients{Kcal: cp(500), ProteinG: cp(150), CarbsG: cp(100), FatG: cp(75)}
@@ -116,6 +118,7 @@ func TestCameraKeptDropOneFieldFallsBackToOldRule(t *testing.T) {
 // kept 0, stored as typed, not labelled. A tolerance as wide as 0.09 would call
 // it kept and rewrite it to the server's scaling.
 func TestCameraKeptValueWithinOneStepOfDisplayedIsTyped(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	it := typedKcalItem() // grams 50.04: displays kcal 500.4 and protein 20.0
 	it.Nutrients = models.Nutrients{Kcal: cp(500.35), ProteinG: cp(20)}
@@ -136,6 +139,7 @@ func TestCameraKeptValueWithinOneStepOfDisplayedIsTyped(t *testing.T) {
 // (stored as 501.0, still the AI's); typing 501.0 is the owner's number even
 // though it equals the rescale at the stored grams.
 func TestCameraKeptHalfStepGramsRounding(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	mk := func(kcal float64) CameraItem {
 		return CameraItem{Name: "Test stew", Grams: 50.05, AIEstGrams: cp(100), AIEstNutrients: &models.Nutrients{Kcal: cp(1000), ProteinG: cp(40)},

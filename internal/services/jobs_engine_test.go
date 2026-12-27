@@ -65,6 +65,8 @@ func (f *engineFixture) jobState(id int64) (string, string) {
 // c2: a normal send reaches the provider once and the job is done; running
 // the claim loop again sends nothing.
 func TestJobEngineSendsOnce(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	f := newEngineFixture(t)
 	id := f.effectJob(t, 1)
 	if !f.run(t) {
@@ -89,6 +91,7 @@ func TestJobEngineSendsOnce(t *testing.T) {
 // c4: one row per outcome. 2xx sent; 3xx, 4xx, 5xx and connection failures
 // after the request may have left are unknown and never re-sent blind.
 func TestJobEngineOutcomes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -126,6 +129,7 @@ func TestJobEngineOutcomes(t *testing.T) {
 // mid-call, are all unknown; a refused connection (nothing sent) is
 // not_connected and gets exactly one new attempt with the same client key.
 func TestJobEngineTimeoutResetCancel(t *testing.T) {
+	t.Parallel()
 	t.Run("timeout", func(t *testing.T) {
 		f := newEngineFixture(t)
 		f.P.delay = func() time.Duration { return 400 * time.Millisecond }
@@ -235,6 +239,7 @@ func (a *panicAdapter) Send(context.Context, *jobpermit.Permit, repository.Effec
 }
 
 func TestJobEngineAdapterPanicIsUnknown(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.E.RegisterAdapter(&panicAdapter{fakeAdapter{name: "fake"}})
 	id := f.effectJob(t, 1)
@@ -252,6 +257,7 @@ func TestJobEngineAdapterPanicIsUnknown(t *testing.T) {
 // c4: the provider query. found sends the job to done; absent ends it failed
 // and listed with no new attempt, ever; an error keeps it unknown and counts.
 func TestJobEngineQueryReconciles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		ans  QueryAnswer
@@ -296,6 +302,7 @@ func TestJobEngineQueryReconciles(t *testing.T) {
 
 // The check schedule: 1, 5, 30 min, then each six-hour slot for 24 h, then listed only.
 func TestUnknownCheckSchedule(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		checks int
 		age    time.Duration
@@ -314,6 +321,7 @@ func TestUnknownCheckSchedule(t *testing.T) {
 // N2: an answer is written only after the mark has been raised past the row's
 // number; a failed raise writes no answer and the row stays unknown.
 func TestJobEngineAnswerRaisesMarkFirst(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.P.status.Store(500)
 	f.Ad.query = func(repository.Effect) (QueryAnswer, error) { return QueryFound, nil }
@@ -335,6 +343,7 @@ func TestJobEngineAnswerRaisesMarkFirst(t *testing.T) {
 
 // c7: failures retry with the backoff 1m, 5m, 30m, 2h, 6h and the sixth ends the job.
 func TestJobEngineBackoffAndSixTries(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	failing := JobKind{Name: "probe.fail", Lane: repository.LaneNormal, Class: repository.ClassRead, MaxRun: time.Minute,
 		Run: func(context.Context, *repository.Job) error { return errors.New("boom") }}
@@ -372,6 +381,7 @@ func TestJobEngineBackoffAndSixTries(t *testing.T) {
 
 // A panic in a read job is a failure, with no panic value stored or logged.
 func TestJobEnginePanicIsFailureWithoutValue(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.E.Register(JobKind{Name: "probe.panic", Lane: "normal", Class: "read", MaxRun: time.Minute, Run: func(context.Context, *repository.Job) error { panic("token=abc123") }})
 	id, _, _ := f.Repo.EnqueueJob(f.ctx, repository.JobSpec{Kind: "probe.panic", Lane: "normal", Class: "read", DedupeKey: "panic:1", Origin: "service", Due: f.At, Now: f.At})
@@ -391,6 +401,7 @@ func TestJobEnginePanicIsFailureWithoutValue(t *testing.T) {
 
 // Expiry beats a retry: a failing effect job that expired ends expired.
 func TestJobEngineExpiryBeatsRetry(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.E.Register(JobKind{Name: "probe.fail2", Lane: "normal", Class: "effect", MaxRun: time.Minute, Adapter: "fake"})
 	// An effect job whose adapter is missing is unknown at send; use a read job with expiry instead.
@@ -408,6 +419,7 @@ func TestJobEngineExpiryBeatsRetry(t *testing.T) {
 
 // Kind registration refuses provider writes, approval kinds and AI kinds until 199 A2 (N5, N13).
 func TestJobKindRegistrationRefuses(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	for _, k := range []JobKind{
 		{Name: "mail.send", Lane: "normal", Class: "effect", MaxRun: time.Minute, Adapter: "fake", ProviderWrite: true},
@@ -429,6 +441,7 @@ func TestJobKindRegistrationRefuses(t *testing.T) {
 
 // Closed sends: effect kinds are not claimable, DB-only work runs.
 func TestJobEngineClosedGateRunsOnlyDBWork(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.E.SetGate(SendsGate{Open: false, Reason: ClosedNoFile})
 	eid := f.effectJob(t, 1)
@@ -445,6 +458,7 @@ func TestJobEngineClosedGateRunsOnlyDBWork(t *testing.T) {
 
 // A lost owner stops: renewal says no, every step changes 0 rows.
 func TestJobLostOwnerChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	id := f.effectJob(t, 1)
 	j, err := f.Repo.ClaimJob(f.ctx, f.At, "normal", []string{"probe.effect"}, 30*time.Second, token())
@@ -479,6 +493,7 @@ func TestJobLostOwnerChangesNothing(t *testing.T) {
 
 // A settle with another claim's token changes nothing, even on a sending row.
 func TestJobSettleNeedsTheSendingClaim(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.effectJob(t, 1)
 	tok := token()
@@ -497,6 +512,7 @@ func TestJobSettleNeedsTheSendingClaim(t *testing.T) {
 
 // C6: lost leases do not use the six tries; the 20th is spaced 10 minutes; the 50th fails.
 func TestJobLostLeasesAreNotTries(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	id := addProbeJob(t, f.Repo, 1, "probe.internal", "normal", "internal", 0, f.At, f.At)
 	for i := 1; i <= 19; i++ {
@@ -539,6 +555,7 @@ func TestJobLostLeasesAreNotTries(t *testing.T) {
 // The DB-only work and the end of the job commit together: when the work
 // fails nothing of it stays and the job is retried.
 func TestJobInternalWorkAndEndAreOneTransaction(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	boom := true
 	f.E.Register(JobKind{Name: "probe.atomic", Lane: "normal", Class: "internal", MaxRun: time.Minute,
@@ -567,6 +584,7 @@ func TestJobInternalWorkAndEndAreOneTransaction(t *testing.T) {
 
 // Enqueue with the same dedupe key is not an error and makes no second job.
 func TestJobEnqueueDedupes(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	a := addProbeJob(t, f.Repo, 1, "probe.internal", "normal", "internal", 0, f.At, f.At)
 	b := addProbeJob(t, f.Repo, 1, "probe.internal", "normal", "internal", 0, f.At, f.At)
@@ -578,6 +596,7 @@ func TestJobEnqueueDedupes(t *testing.T) {
 // Enqueue takes the caller's immediateTx connection: a business change and its
 // job commit together. Here the caller's transaction fails after the enqueue.
 func TestJobEnqueueRollsBackWithCaller(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	conn, err := f.DB.Conn(f.ctx)
 	if err != nil {
@@ -609,6 +628,7 @@ func (a aiFake) Send(ctx context.Context, p *jobpermit.Permit, e repository.Effe
 func (aiFake) Query(context.Context, repository.Effect) (QueryAnswer, error) { return 0, ErrNoQuery }
 
 func TestJobAIJobsAreEffectJobs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, job, eff, code string
 		res                  func() SendResult
@@ -652,6 +672,7 @@ func TestJobAIJobsAreEffectJobs(t *testing.T) {
 // "arrived" case answers found (job done), the "lost" case answers absent
 // (not sent, job failed, still not re-sent).
 func TestJobEngineTimeoutThenProviderQueryNeverResends(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, arrives, eff, job string }{
 		{"arrived", "yes", "sent", "done"},
 		{"lost", "no", "not_sent", "failed"},
