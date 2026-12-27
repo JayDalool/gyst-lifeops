@@ -72,16 +72,20 @@ func (r *Repository) FoodPhoto(ctx context.Context, key FoodKey) (Photo, error) 
 	return p, err
 }
 
-// FoodIsActiveTx reports whether the food behind key exists and is in use: a My
+// connDB is what the photo helpers need from the immediate transaction's
+// connection.
+type connDB = *sql.Conn
+
+// foodIsActive reports whether the food behind key exists and is in use: a My
 // food with active = 1, or the current version of a saved photo food that is
 // not archived.
-func FoodIsActiveTx(tx *sql.Tx, key FoodKey) (bool, error) {
+func foodIsActive(ctx context.Context, c connDB, key FoodKey) (bool, error) {
 	var one int
 	var err error
 	if id, ok := strings.CutPrefix(key.ProviderID, "health_food:"); ok {
-		err = tx.QueryRow(`SELECT 1 FROM health_foods WHERE id = ? AND active = 1`, id).Scan(&one)
+		err = c.QueryRowContext(ctx, `SELECT 1 FROM health_foods WHERE id = ? AND active = 1`, id).Scan(&one)
 	} else {
-		err = tx.QueryRow(`SELECT 1 FROM nutrition_foods WHERE provider = 'user' AND provider_id = ? AND superseded_at IS NULL AND archived_at IS NULL`,
+		err = c.QueryRowContext(ctx, `SELECT 1 FROM nutrition_foods WHERE provider = 'user' AND provider_id = ? AND superseded_at IS NULL AND archived_at IS NULL`,
 			key.ProviderID).Scan(&one)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -90,33 +94,95 @@ func FoodIsActiveTx(tx *sql.Tx, key FoodKey) (bool, error) {
 	return err == nil, err
 }
 
-// StoredPhotoVersionTx is the sha256 of key's photo on tx, or "" when none.
-func StoredPhotoVersionTx(tx *sql.Tx, key FoodKey) (string, error) {
+// storedPhotoVersion is the sha256 of key's photo on c, or "" when none.
+func storedPhotoVersion(ctx context.Context, c connDB, key FoodKey) (string, error) {
 	var sha string
-	err := tx.QueryRow(`SELECT sha256 FROM nutrition_food_photos WHERE provider = ? AND provider_id = ?`, key.Provider, key.ProviderID).Scan(&sha)
+	err := c.QueryRowContext(ctx, `SELECT sha256 FROM nutrition_food_photos WHERE provider = ? AND provider_id = ?`, key.Provider, key.ProviderID).Scan(&sha)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return sha, err
 }
 
-// PutFoodPhotoTx inserts or replaces the photo of key on the caller's tx.
-func PutFoodPhotoTx(tx *sql.Tx, key FoodKey, p Photo, at string) error {
-	_, err := tx.Exec(`INSERT INTO nutrition_food_photos (provider, provider_id, jpeg, width, height, sha256, created_at)
- VALUES (?, ?, ?, ?, ?, ?, ?)
- ON CONFLICT(provider, provider_id) DO UPDATE SET jpeg = excluded.jpeg, width = excluded.width,
- height = excluded.height, sha256 = excluded.sha256, created_at = excluded.created_at`,
-		key.Provider, key.ProviderID, p.JPEG, p.Width, p.Height, p.SHA256, at)
-	return err
-}
-
-// DeleteFoodPhotoTx removes the photo of key on the caller's tx and reports
-// whether one existed.
-func DeleteFoodPhotoTx(tx *sql.Tx, key FoodKey) (bool, error) {
-	res, err := tx.Exec(`DELETE FROM nutrition_food_photos WHERE provider = ? AND provider_id = ?`, key.Provider, key.ProviderID)
+// deleteFoodPhoto removes the photo of key on c and reports whether one existed.
+func deleteFoodPhoto(ctx context.Context, c connDB, key FoodKey) (bool, error) {
+	res, err := c.ExecContext(ctx, `DELETE FROM nutrition_food_photos WHERE provider = ? AND provider_id = ?`, key.Provider, key.ProviderID)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// insertAudit writes one audit row on c, in the caller's transaction.
+func insertAudit(ctx context.Context, c connDB, e AuditEvent) error {
+	_, err := c.ExecContext(ctx, `INSERT INTO audit_events
+		(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.At, e.ActorType, e.ActorRef, e.Ingress, e.Action, e.TargetRef, e.Outcome, e.Detail, e.RequestID)
+	return err
+}
+
+// SetFoodPhoto keeps p as the photo of key in one BEGIN IMMEDIATE transaction
+// (plan step 4: a read then a write must not lose a lock upgrade, which is a
+// 500 on a busy database). The food must be active; with a photo already
+// stored, replaceSHA must quote it. The audit row commits with the photo; a
+// failed audit rolls the photo back.
+func (r *Repository) SetFoodPhoto(ctx context.Context, key FoodKey, p Photo, replaceSHA, at string, audit PhotoRemovedAudit) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		if ok, err := foodIsActive(ctx, conn, key); err != nil {
+			return err
+		} else if !ok {
+			return ErrPhotoFoodGone
+		}
+		stored, err := storedPhotoVersion(ctx, conn, key)
+		if err != nil {
+			return err
+		}
+		switch {
+		case stored == "":
+		case replaceSHA == "":
+			return ErrPhotoExists
+		case replaceSHA != stored:
+			return ErrPhotoMoved
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO nutrition_food_photos (provider, provider_id, jpeg, width, height, sha256, created_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(provider, provider_id) DO UPDATE SET jpeg = excluded.jpeg, width = excluded.width,
+ height = excluded.height, sha256 = excluded.sha256, created_at = excluded.created_at`,
+			key.Provider, key.ProviderID, p.JPEG, p.Width, p.Height, p.SHA256, at); err != nil {
+			return err
+		}
+		e, err := audit()
+		if err != nil {
+			return err
+		}
+		return insertAudit(ctx, conn, e)
+	})
+}
+
+// RemoveFoodPhoto deletes the photo of key when sha is its stored version, in
+// one BEGIN IMMEDIATE transaction with its audit row. No photo is
+// sql.ErrNoRows; a different version is ErrPhotoMoved.
+func (r *Repository) RemoveFoodPhoto(ctx context.Context, key FoodKey, sha string, audit PhotoRemovedAudit) error {
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		stored, err := storedPhotoVersion(ctx, conn, key)
+		if err != nil {
+			return err
+		}
+		if stored == "" {
+			return sql.ErrNoRows
+		}
+		if stored != sha {
+			return ErrPhotoMoved
+		}
+		if _, err := deleteFoodPhoto(ctx, conn, key); err != nil {
+			return err
+		}
+		e, err := audit()
+		if err != nil {
+			return err
+		}
+		return insertAudit(ctx, conn, e)
+	})
 }

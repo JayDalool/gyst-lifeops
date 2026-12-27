@@ -1,11 +1,14 @@
 package repository
 
 import (
+	"bytes"
 	"context"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"lifeops-tracker/internal/db"
 	"lifeops-tracker/internal/models"
 )
 
@@ -123,5 +126,34 @@ func TestMyFoodInactiveDeletesPhoto(t *testing.T) {
 	}
 	if v, _ := r.FoodPhotoVersions(context.Background(), []FoodKey{key}); len(v) != 0 {
 		t.Fatal("Active again must not restore it")
+	}
+}
+
+// T3d: a db.Backup copy holds the photo row with the same sha and bytes.
+func TestBackupCopyHoldsThePhotoRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lifeops.db")
+	src := migratedDBAt(t, path)
+	r := New(src)
+	sha := strings.Repeat("c", 64)
+	if err := insertPhoto(r, "photo:bk", jpegHead(9), sha); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "copy.db")
+	if _, err := db.Backup(path, dest); err != nil {
+		t.Fatal(err)
+	}
+	src.Close()
+	cp, err := db.OpenReadOnly(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	var gotSHA string
+	var blob []byte
+	if err := cp.QueryRow(`SELECT sha256, jpeg FROM nutrition_food_photos WHERE provider_id = 'photo:bk'`).Scan(&gotSHA, &blob); err != nil {
+		t.Fatal(err)
+	}
+	if gotSHA != sha || !bytes.Equal(blob, jpegHead(9)) {
+		t.Fatalf("copy differs: %q", gotSHA)
 	}
 }

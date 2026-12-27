@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"image/jpeg"
@@ -65,69 +64,29 @@ func (s *Service) SetFoodPhoto(ctx context.Context, actor DiaryActor, key reposi
 	}
 	sum := sha256.Sum256(jpegBytes)
 	p := repository.Photo{JPEG: jpegBytes, Width: cfg.Width, Height: cfg.Height, SHA256: hex.EncodeToString(sum[:])}
-	tx, err := s.Repo.BeginTx(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if ok, err := repository.FoodIsActiveTx(tx, key); err != nil {
-		return err
-	} else if !ok {
-		return ErrPhotoFoodGone
-	}
-	stored, err := repository.StoredPhotoVersionTx(tx, key)
-	if err != nil {
-		return err
-	}
-	switch {
-	case stored == "":
-	case replaceSHA == "":
-		return ErrPhotoExists
-	case replaceSHA != stored:
-		return ErrPhotoMoved
-	}
-	if err := repository.PutFoodPhotoTx(tx, key, p, clock.FormatInstant(s.Now())); err != nil {
-		return err
-	}
-	if err := s.RecordAuditTx(ctx, tx, actor.event(AuditActionNutritionFoodPhotoSet, photoAuditTarget(key), "photo kept", AuditOutcomeSuccess)); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.Repo.SetFoodPhoto(ctx, key, p, replaceSHA, clock.FormatInstant(s.Now()),
+		s.photoAudit(actor, AuditActionNutritionFoodPhotoSet, photoAuditTarget(key), "photo kept"))
 }
 
 // RemoveFoodPhoto deletes the photo of key when sha is its stored version.
 // No photo is sql.ErrNoRows; a different version is ErrPhotoMoved.
 func (s *Service) RemoveFoodPhoto(ctx context.Context, actor DiaryActor, key repository.FoodKey, sha string) error {
-	tx, err := s.Repo.BeginTx(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stored, err := repository.StoredPhotoVersionTx(tx, key)
-	if err != nil {
-		return err
-	}
-	if stored == "" {
-		return sql.ErrNoRows
-	}
-	if stored != sha {
-		return ErrPhotoMoved
-	}
-	if _, err := repository.DeleteFoodPhotoTx(tx, key); err != nil {
-		return err
-	}
-	if err := s.RecordAuditTx(ctx, tx, actor.event(AuditActionNutritionFoodPhotoRemove, photoAuditTarget(key), "photo removed", AuditOutcomeSuccess)); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.Repo.RemoveFoodPhoto(ctx, key, sha,
+		s.photoAudit(actor, AuditActionNutritionFoodPhotoRemove, photoAuditTarget(key), "photo removed"))
 }
 
 // photoRemovedAudit is the audit row of a photo that making a food Inactive
 // deletes. The repository writes it in the delete's own transaction (GYST-245),
 // so it is built lazily: a food with no photo needs no valid actor.
 func (s *Service) photoRemovedAudit(actor DiaryActor, target string) repository.PhotoRemovedAudit {
+	return s.photoAudit(actor, AuditActionNutritionFoodPhotoRemove, target, "photo removed: made inactive")
+}
+
+// photoAudit builds a photo audit row lazily, validated and sanitised like
+// RecordAuditTx, so the repository writes it inside the photo's transaction.
+func (s *Service) photoAudit(actor DiaryActor, action, target, detail string) repository.PhotoRemovedAudit {
 	return func() (repository.AuditEvent, error) {
-		e := actor.event(AuditActionNutritionFoodPhotoRemove, target, "photo removed: made inactive", AuditOutcomeSuccess)
+		e := actor.event(action, target, detail, AuditOutcomeSuccess)
 		if err := validateAudit(e); err != nil {
 			return e, err
 		}
@@ -140,5 +99,5 @@ func (s *Service) photoRemovedAudit(actor DiaryActor, target string) repository.
 // UpdateMyFoodAudited saves a My food; when Inactive deletes its photo, the
 // audit row commits or rolls back with that delete.
 func (s *Service) UpdateMyFoodAudited(actor DiaryActor, f models.HealthFood) error {
-	return s.Repo.UpdateHealthFoodAudited(f, s.photoRemovedAudit(actor, photoAuditTarget(MyFoodPhotoKey(f.ID))))
+	return s.Repo.UpdateHealthFoodAudited(context.Background(), f, s.photoRemovedAudit(actor, photoAuditTarget(MyFoodPhotoKey(f.ID))))
 }

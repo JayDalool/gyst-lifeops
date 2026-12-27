@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"strings"
+	"sync"
 	"testing"
 
 	"lifeops-tracker/internal/models"
@@ -274,5 +275,38 @@ func TestInactiveAuditFailureKeepsPhoto(t *testing.T) {
 	}
 	if a := photoAudits(t, s); len(a) != 2 || a[0].Action != "nutrition.food.photo.remove" {
 		t.Fatalf("my food: want a remove audit row, got %+v", a)
+	}
+}
+
+// Review fix (b): set and remove run in one BEGIN IMMEDIATE transaction, so
+// writers racing for the same food never get a lock-upgrade 500. Every caller
+// gets a clean answer: stored, or the 409 sentinel. Red with a deferred tx.
+func TestSetAndRemoveFoodPhotoUnderConcurrentWriters(t *testing.T) {
+	s, _ := savedSvc(t)
+	f := savedFood(t, s, "photo:cc", "Test goulash", "ai_estimate", zAll, models.Nutrients{Kcal: cp(200)})
+	key := repository.FoodKey{Provider: "user", ProviderID: f.ProviderID}
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	errs := make(chan error, 12)
+	for i := 0; i < 6; i++ {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			errs <- s.SetFoodPhoto(ctx, DiaryActor{}, key, photoBytes(t, uint8(10+i*30)), "")
+		}(i)
+		go func() {
+			defer wg.Done()
+			errs <- s.RemoveFoodPhoto(ctx, DiaryActor{}, key, strings.Repeat("0", 64))
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil && !errors.Is(err, ErrPhotoExists) && !errors.Is(err, ErrPhotoMoved) && !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("unexpected error under concurrent writers: %v", err)
+		}
+	}
+	if photoRows(t, s) != 1 {
+		t.Fatalf("want exactly one photo, got %d", photoRows(t, s))
 	}
 }

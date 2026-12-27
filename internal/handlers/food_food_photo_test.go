@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -334,6 +335,65 @@ func TestMyFoodPhotoServerErrorIsNoStore(t *testing.T) {
 		}
 		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 			t.Errorf("%s: Cache-Control %q, want no-store", path, got)
+		}
+	}
+}
+
+// T8: an upload, a replace and a remove log no file name, food name, id or
+// image bytes. Red if a handler logs the multipart file name or the food.
+func TestFoodPhotoLogsHoldNoFileOrFoodName(t *testing.T) {
+	p := newPhotoRig(t)
+	var logs bytes.Buffer
+	p.h.Logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	p.do(uploadReq(t, p.savedURL(), genPNG(t, 100, 100), nil))
+	a := p.version(t, "photo:aa")
+	p.do(uploadReq(t, p.savedURL()+"?replace="+a, genPNG(t, 120, 90), nil))
+	r := httptest.NewRequest(http.MethodPost, p.savedURL()+"/remove", strings.NewReader(url.Values{"sha": {p.version(t, "photo:aa")}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if c := p.do(r).Code; c != 303 {
+		t.Fatalf("remove: %d", c)
+	}
+	got := logs.String()
+	for _, bad := range []string{"x.png", "Test goulash", "Test oats", "photo:aa", "\xff\xd8\xff", "PNG"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("log holds %q: %s", bad, got)
+		}
+	}
+}
+
+// After sign-out the same cookie gets no photo bytes, and a conditional GET is
+// never a 304; the photo has no Last-Modified.
+func TestFoodPhotoGoneAfterSignOutAndNoLastModified(t *testing.T) {
+	p := newPhotoRig(t)
+	p.do(uploadReq(t, p.savedURL(), genPNG(t, 100, 100), nil))
+	ok := p.do(httptest.NewRequest(http.MethodGet, "/health/foods/photo/photo:aa", nil))
+	if ok.Code != 200 || ok.Header().Get("Last-Modified") != "" || ok.Header().Get("ETag") != "" {
+		t.Fatalf("signed in: %d %v", ok.Code, ok.Header())
+	}
+	if _, err := p.h.Service.RevokeSession(p.cookie.Value); err != nil {
+		t.Fatal(err)
+	}
+	rec := p.do(httptest.NewRequest(http.MethodGet, "/health/foods/photo/photo:aa", nil))
+	if rec.Code == 200 || bytes.Contains(rec.Body.Bytes(), []byte{0xFF, 0xD8, 0xFF}) {
+		t.Fatalf("served after sign-out: %d", rec.Code)
+	}
+}
+
+// Anything but GET or HEAD on the photo route is 405 with no-store; a malformed
+// id (encoded slash, tab, health_food:1x) is 404 with no-store.
+func TestFoodPhotoRouteMethodAndMalformedId(t *testing.T) {
+	p := newPhotoRig(t)
+	p.do(uploadReq(t, p.savedURL(), genPNG(t, 100, 100), nil))
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		rec := p.do(httptest.NewRequest(m, "/health/foods/photo/photo:aa", nil))
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %q", m, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+	for _, id := range []string{"photo:a%2Fb", "photo:a%09b", "health_food:1x", "health_food:0"} {
+		rec := p.do(httptest.NewRequest(http.MethodGet, "/health/foods/photo/"+id, nil))
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != "no-store" || bytes.Contains(rec.Body.Bytes(), []byte{0xFF, 0xD8, 0xFF}) {
+			t.Errorf("%s: %d %q", id, rec.Code, rec.Header().Get("Cache-Control"))
 		}
 	}
 }

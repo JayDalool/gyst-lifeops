@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"strconv"
 
@@ -122,7 +123,7 @@ func (r *Repository) CreateHealthFood(f *models.HealthFood) error {
 }
 
 func (r *Repository) UpdateHealthFood(f models.HealthFood) error {
-	return r.UpdateHealthFoodAudited(f, nil)
+	return r.UpdateHealthFoodAudited(context.Background(), f, nil)
 }
 
 // PhotoRemovedAudit builds the audit row for a photo an Inactive change
@@ -134,33 +135,32 @@ type PhotoRemovedAudit func() (AuditEvent, error)
 // photo, written in the same transaction: a failed audit write rolls the delete
 // back and returns the error (GYST-245 security finding; the rows of upload,
 // replace and remove already commit together).
-func (r *Repository) UpdateHealthFoodAudited(f models.HealthFood, audit PhotoRemovedAudit) error {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := affectedOne(tx.Exec(`UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ID)); err != nil {
-		return err
-	}
-	// Inactive deletes the photo for good, with the status change (GYST-245 Q1).
-	if !f.Active {
-		deleted, err := DeleteFoodPhotoTx(tx, FoodKey{Provider: "user", ProviderID: "health_food:" + strconv.FormatInt(f.ID, 10)})
-		if err != nil {
+func (r *Repository) UpdateHealthFoodAudited(ctx context.Context, f models.HealthFood, audit PhotoRemovedAudit) error {
+	// BEGIN IMMEDIATE: the status change reads then writes, so a deferred
+	// transaction would 500 on a busy database (GYST-245 review).
+	return r.immediateTx(ctx, func(conn *sql.Conn) error {
+		if err := affectedOne(conn.ExecContext(ctx, `UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ID)); err != nil {
 			return err
 		}
-		if deleted && audit != nil {
-			e, err := audit()
+		// Inactive deletes the photo for good, with the status change (GYST-245 Q1).
+		if !f.Active {
+			deleted, err := deleteFoodPhoto(ctx, conn, FoodKey{Provider: "user", ProviderID: "health_food:" + strconv.FormatInt(f.ID, 10)})
 			if err != nil {
 				return err
 			}
-			if err := r.InsertAuditEventTx(tx, e); err != nil {
-				return err
+			if deleted && audit != nil {
+				e, err := audit()
+				if err != nil {
+					return err
+				}
+				if err := insertAudit(ctx, conn, e); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 // affectedOne turns "no row matched" into sql.ErrNoRows.
