@@ -43,10 +43,15 @@ func (e *credEnv) drop() {
 // credTemplate holds one migrated database in memory: migrating all files per
 // test is what makes the 200-round race slow under -race, and a template file
 // left in /tmp would leak. The first test builds it in its own temp folder.
-var credTemplateBytes []byte
+var (
+	credTemplateBytes []byte
+	credTemplateMu    sync.Mutex // parallel tests all reach the first build
+)
 
 func credTemplate(t *testing.T) []byte {
 	t.Helper()
+	credTemplateMu.Lock()
+	defer credTemplateMu.Unlock()
 	if credTemplateBytes == nil {
 		p := filepath.Join(t.TempDir(), "t.db")
 		d, err := db.Open(p)

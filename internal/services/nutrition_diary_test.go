@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,11 +37,10 @@ func catalogueFood(t *testing.T, s *Service, id, name string, kcal, protein, fib
 	return f
 }
 
-var keyCounter int
+var keyCounter atomic.Int64
 
 func newKey() string {
-	keyCounter++
-	return fmt.Sprintf("%032x", keyCounter)
+	return fmt.Sprintf("%032x", keyCounter.Add(1))
 }
 
 func addOats(t *testing.T, s *Service, food models.NutritionFood, grams float64) DiaryResult {

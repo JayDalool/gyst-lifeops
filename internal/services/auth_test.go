@@ -317,7 +317,6 @@ func waitDone(t *testing.T, done <-chan struct{}) {
 }
 
 func TestSessionSweeperDeletesExpiredOnTick(t *testing.T) {
-	t.Parallel()
 	svc, expired, live := sweeperFixture(t)
 	logs := captureStdLog(t)
 	ctx, cancel := context.WithCancel(context.Background())

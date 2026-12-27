@@ -230,7 +230,6 @@ func TestNormalSyncStoresSnapshot(t *testing.T) {
 // A Service built without ProviderTransport (the production shape) must not reach
 // the network in a test: the TestMain guard refuses and the sync fails closed.
 func TestLostInjectionFailsClosed(t *testing.T) {
-	t.Parallel()
 	service, item := externalLinkService(t)
 	link := syncRedirectLink(t, service, item.ID, "https://github.com/acme/app/issues/42", "github")
 	before := realProviderHits.Load()
