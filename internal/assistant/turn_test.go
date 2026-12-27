@@ -692,7 +692,7 @@ func TestWithheldMarkOnlyShowsPlainNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice", []string{"by:Tool, X", "kind:card_number"}, 0, r.env.Svc.Now()); err != nil {
+	if err := repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice", []string{"by:Tool, X", "kind:card_number"}, 0, false, r.env.Svc.Now()); err != nil {
 		t.Fatal(err)
 	}
 	view, err := r.svc.View()
