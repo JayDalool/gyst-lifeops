@@ -51,8 +51,9 @@ on the interface before dockerd starts, for example an `ExecStartPre` that loops
 on `ip -4 addr show` until `GYST_TAILNET_IP` appears (with a timeout). Starting
 tailscaled first is not enough: the address must be present. Do not change the
 host-wide `net.ipv4.ip_nonlocal_bind` sysctl: it changes the host for everything.
-After a reboot, check `ip -4 addr show` and `docker port gyst-caddy` before
-trusting the bind.
+After a reboot, check `ip -4 addr show`, `docker port gyst-caddy` and
+`docker port gyst-lifeops` (its 3444 recovery publish also needs the Tailscale
+address at start, GYST-230) before trusting the bind.
 
 ## Deploy (Jay)
 
@@ -66,7 +67,7 @@ trusting the bind.
 - A tailnet device opens `https://<MagicDNS-name>:3443/login` with a trusted certificate.
 - `https://gyst.zaylolabs.com/login` still answers 200.
 - The Health Shortcut returns `last_synced_at`.
-- After a reboot, `gyst-caddy` is Up without a manual start.
+- After a reboot, `gyst-caddy` and `gyst-lifeops` are Up without a manual start.
 
 ## Rollback (Jay only)
 
