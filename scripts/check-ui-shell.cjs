@@ -1352,6 +1352,10 @@ function offlinePage(html) {
   assert(html.includes('<a href="">Try again</a>'), 'Try again must link to the page itself');
   assert.match(html, /<style>[\s\S]*prefers-color-scheme:dark[\s\S]*<\/style>/);
   assert.match(html, /<svg /);
+  // GYST-225: opt in to page transitions like ui-components.css, or Chrome throws when a page that has it navigates here.
+  const flat = html.replace(/\s+/g, '');
+  assert(flat.includes('@view-transition{navigation:auto'), 'offline page lacks the view-transition opt-in');
+  assert(flat.includes('@media(prefers-reduced-motion:reduce){@view-transition{navigation:none'), 'offline page lacks the reduced-motion rule');
   assert(!/<script|\ssrc=|<link|<img|<iframe|<use|@import|url\(|https?:|\son[a-z]+=/i.test(html), 'the offline page must be inert and self-contained');
   for (const m of html.matchAll(/href="([^"]*)"/g)) assert.equal(m[1], '', 'only the empty href');
   // Aurora's literal pairs (a4 section 4), light and dark.
