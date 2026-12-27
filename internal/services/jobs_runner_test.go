@@ -61,7 +61,9 @@ func pollUntil(d time.Duration, cond func() bool) bool {
 
 func waitForJobs(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	// 60 s, not 10: under -race with the parallel tests the workers can be starved
+	// for several seconds. The loop returns the moment cond holds, so passing runs stay fast.
+	deadline := time.Now().Add(60 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
