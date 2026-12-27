@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -185,6 +186,9 @@ type healthFoodsData struct {
 	Form   services.HealthFoodForm
 	Error  string
 	FoodID int64 // set on the edit page
+	// Guess is a weight read from the serving text, offered as "Use n g" while the
+	// weight is blank. Nothing saves it by itself (GYST-181).
+	Guess string
 	// Saved lists the foods saved from photo reviews (GYST-241). Empty means the
 	// section is not drawn at all, so a page with none is the page as it was.
 	Saved []savedFoodRow
@@ -196,6 +200,17 @@ type healthFoodsData struct {
 func foodFormFrom(r *http.Request) services.HealthFoodForm {
 	return services.HealthFoodForm{Name: r.PostFormValue("name"), Serving: r.PostFormValue("serving"), Kcal: r.PostFormValue("kcal"), Protein: r.PostFormValue("protein"),
 		Carbs: r.PostFormValue("carbs"), Fat: r.PostFormValue("fat"), Fiber: r.PostFormValue("fiber"), ServingGrams: r.PostFormValue("serving_grams"), Basis: r.PostFormValue("basis"), Notes: r.PostFormValue("notes"), Active: r.PostFormValue("active") != "0"}
+}
+
+// weightGuess is the "Use n g" figure for a form whose weight is blank.
+func weightGuess(f services.HealthFoodForm) string {
+	if strings.TrimSpace(f.ServingGrams) != "" {
+		return ""
+	}
+	if g, ok := services.GramsGuess(f.Serving); ok {
+		return strconv.FormatFloat(g, 'f', -1, 64)
+	}
+	return ""
 }
 
 // healthFoods lists foods and adds one.
@@ -223,6 +238,7 @@ func (h *Handler) healthFoods(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	data.Guess = weightGuess(data.Form)
 	foods, err := h.Service.Repo.ListHealthFoods(true)
 	if err != nil {
 		serverError(w, err)
@@ -282,5 +298,6 @@ func (h *Handler) healthFood(w http.ResponseWriter, r *http.Request, rawID strin
 			return
 		}
 	}
+	data.Guess = weightGuess(data.Form)
 	h.render(w, "health_food.html", data)
 }

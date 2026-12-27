@@ -1,3 +1,4 @@
+- [ ] GYST-181 · My foods weight, per 100 g; photo Swap serving row, never 0 g; 390/1280, light, dark · /health/foods
 - [ ] GYST-323 · Settings > Secretary > Mail On/Off with password; ask about email, no card · /settings#secretary-mail
 - [ ] GYST-336 · Settings > Google Calendar header says Connected when connected · /settings#integrations
 - [ ] GYST-325 · Settings > Zoho Mail: Sending Off / Ask every time, default Off; 390 and 1280, light and dark · /settings#integrations

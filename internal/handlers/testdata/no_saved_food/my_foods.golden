@@ -124,13 +124,13 @@
   <div class="hv3-section-h"><h2 id="foods-title">Foods</h2></div>
   <ul class="hv3-group">
 
-    <li><a class="hv3-row" href="/health/foods/1"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test bean chili</span><span class="hv3-s">1 bowl · 300 kcal · 10 g protein</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <li><a class="hv3-row" href="/health/foods/1"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test bean chili</span><span class="hv3-s">1 bowl · 300 kcal · 10 g protein · no weight</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 
   <path d="m9 18 6-6-6-6" />
 
 </svg></a></li>
 
-    <li><a class="hv3-row" href="/health/foods/2"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test chili sauce</span><span class="hv3-s">1 bowl · 80 kcal · 10 g protein</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <li><a class="hv3-row" href="/health/foods/2"><span class="hv3-food-pic" data-group="other" data-icon="bowl" aria-hidden="true"><svg class="vn-icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg?v=r7-7#i-bowl"/></svg></span><span class="hv3-row-copy"><span class="hv3-strong">Test chili sauce</span><span class="hv3-s">1 bowl · 80 kcal · 10 g protein · no weight</span></span><svg class="gyst-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
 
   <path d="m9 18 6-6-6-6" />
 
@@ -144,6 +144,9 @@
 <form class="hv3-form" method="post" action="/health/foods">
   <label class="hv3-field wide"><span>Name</span><input name="name" maxlength="120" required autocomplete="off" value=""></label>
   <label class="hv3-field wide"><span>Serving</span><input name="serving" maxlength="80" autocomplete="off" placeholder="e.g. 1 scoop (30 g)" value=""></label>
+  <label class="hv3-field"><span>Serving weight (g)</span><input name="serving_grams" id="food-serving-grams" inputmode="decimal" autocomplete="off" placeholder="blank = unknown" value=""></label>
+  <div class="hv3-field"></div>
+  <label class="hv3-field wide"><span>I am typing values</span><select name="basis"><option value="serving" selected>per serving</option><option value="per100">per 100 g (needs the serving weight)</option></select></label>
   <label class="hv3-field"><span>Calories</span><input name="kcal" inputmode="decimal" autocomplete="off" value=""></label>
   <label class="hv3-field"><span>Protein (g)</span><input name="protein" inputmode="decimal" autocomplete="off" value=""></label>
   <label class="hv3-field"><span>Carbs (g)</span><input name="carbs" inputmode="decimal" autocomplete="off" value=""></label>
@@ -153,7 +156,9 @@
   <label class="hv3-field wide"><span>Notes</span><textarea name="notes" maxlength="500" rows="2"></textarea></label>
   <button class="hv3-btn" type="submit">Add food</button>
 </form>
-<p class="hv3-s">Values per serving. Leave a value blank if you don't know it.</p>
+
+<p class="hv3-s">Values are saved per serving. Leave a value blank if you don't know it.</p>
+<script defer src="/static/js/health-foods.js?v=foods-1"></script>
 
 </section>
 </div>
