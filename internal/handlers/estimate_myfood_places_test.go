@@ -118,13 +118,16 @@ func TestEstimatePlanComparisonIgnoresMyFoodRows(t *testing.T) {
 	h.Service.Clock = clock.Clock{Now: func() time.Time { return noon }, Loc: loc}
 	addMyFoodMeal(t, h, "c")
 	h.Service.Clock = saved
-	if strings.Contains(estGetPage(t, h, "/health/plan"), "Includes AI estimates") {
+	if strings.Contains(estGetPage(t, h, "/health/plan"), "include AI estimates") {
 		t.Fatal("plan labelled for My food rows only")
 	}
 	h.Service.Clock = clock.Clock{Now: func() time.Time { return noon }, Loc: loc}
 	addEstimateMeal(t, h, "b", 1800)
 	h.Service.Clock = saved
-	if !strings.Contains(estGetPage(t, h, "/health/plan"), "Includes AI estimates on 1 of 1 days counted") {
-		t.Error("the plan comparison lost its label, or counted the My food rows")
+	plan := estGetPage(t, h, "/health/plan")
+	for _, want := range []string{"Calories include AI estimates on 1 of 1 days counted", "Protein includes AI estimates on 1 of 1 days counted"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("the plan comparison lost %q, or counted the My food rows", want)
+		}
 	}
 }

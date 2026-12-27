@@ -127,7 +127,9 @@ func ParseHealthFood(form HealthFoodForm) (models.HealthFood, error) {
 		}
 		if per100 {
 			// Typed unrounded, converted once, then held to the per-serving limits.
-			v = v * *food.ServingGrams / 100
+			// Only float noise is trimmed: like a typed value, a converted one is not
+			// rounded to 0.1 (GYST-348), so a small per 100 g figure is not lost.
+			v = math.Round(v**food.ServingGrams/100*1e6) / 1e6
 		}
 		if v > f.max {
 			return food, healthInvalid(f.label + " must be a number from 0 to " + strconv.FormatFloat(f.max, 'f', -1, 64))

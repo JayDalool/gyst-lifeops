@@ -39,9 +39,9 @@ func TestParseHealthFoodPer100(t *testing.T) {
 	if f.ProteinG == nil || *f.ProteinG != 0 || f.CarbsG != nil {
 		t.Fatalf("zero stays 0 and blank stays nil: %+v", f)
 	}
-	// Converted from the unrounded typed value, then rounded once to 0.1.
+	// Converted from the typed value and kept (GYST-348: storage keeps what was typed, display rounds).
 	form.Kcal = "333.33"
-	if f, err = ParseHealthFood(form); err != nil || *f.Kcal != 133.3 {
+	if f, err = ParseHealthFood(form); err != nil || *f.Kcal != 133.332 {
 		t.Fatalf("333.33 per 100 g at 40 g: %v %v", f.Kcal, err)
 	}
 	form.ServingGrams = ""
