@@ -387,3 +387,47 @@ func TestOAuthBaseURLAndZohoRegion(t *testing.T) {
 		t.Errorf("region CA: %+v %v", c, err)
 	}
 }
+
+// GYST-230: GYST_RECOVERY_ADDR and GYST_TAILNET_IP matter only with sign-in off.
+func TestRecoverySettings(t *testing.T) {
+	env := func(kv ...string) func(string) string {
+		m := map[string]string{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	load := func(kv ...string) (Config, error) { return Load(nil, env(kv...), noFiles) }
+
+	// Sign-in off: defaults, and named errors.
+	c, err := load("GYST_AUTH_DISABLED", "1")
+	if err != nil || c.RecoveryAddr != DefaultRecoveryAddr || c.TailnetIP != "" || len(c.RecoveryHosts()) != 0 {
+		t.Fatalf("default: %+v %v", c, err)
+	}
+	c, err = load("GYST_AUTH_DISABLED", "1", "GYST_TAILNET_IP", "100.64.0.7")
+	if err != nil || len(c.RecoveryHosts()) != 1 {
+		t.Fatalf("tailnet: %+v %v", c, err)
+	}
+	for _, kv := range [][]string{
+		{"GYST_AUTH_DISABLED", "1", "GYST_RECOVERY_ADDR", "8082"},
+		{"GYST_AUTH_DISABLED", "1", "GYST_TAILNET_IP", "192.0.2.7"},
+		{"GYST_AUTH_DISABLED", "1", "GYST_TAILNET_IP", "100.64.0.7,100.64.0.8"},
+	} {
+		if _, err := load(kv...); err == nil {
+			t.Errorf("%v: loaded, want a named error", kv)
+		}
+	}
+	// Sign-in on: no value of either changes start-up.
+	for _, kv := range [][]string{
+		nil,
+		{"GYST_TAILNET_IP", ""},
+		{"GYST_TAILNET_IP", "not-an-ip"},
+		{"GYST_RECOVERY_ADDR", "8082"},
+		{"GYST_RECOVERY_ADDR", "8082", "GYST_TAILNET_IP", "192.0.2.7"},
+	} {
+		c, err := load(kv...)
+		if err != nil || c.RecoveryAddr != "" || c.TailnetIP != "" {
+			t.Errorf("sign-in on %v: %+v %v", kv, c, err)
+		}
+	}
+}

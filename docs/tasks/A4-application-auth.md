@@ -42,8 +42,10 @@ nothing inherits an exemption by prefix.
   replayed after signing in, and redirecting would drop it while appearing to work.
 - The cross-site guard extracted from `health_plan.go` now covers POST, PUT,
   PATCH and DELETE.
-- `GYST_AUTH_DISABLED=1` serves everything unauthenticated and logs loudly. It
-  exists so a bad deploy is recoverable without shell access to the database.
+- `GYST_AUTH_DISABLED=1` serves pages unauthenticated, only on the recovery
+  listener (GYST-230, `docs/runbooks/auth-disabled-recovery.md`), and logs
+  loudly. The cross-site guard still applies there. It exists so a bad deploy
+  is recoverable without shell access to the database.
 
 ## Acceptance criteria
 
@@ -63,4 +65,5 @@ can sign in.
 ## Next action
 
 Operator: set `GYST_PASSWORD_HASH` and **verify login works before closing the
-session you deploy from**. `GYST_AUTH_DISABLED=1` is the escape hatch.
+session you deploy from**. `GYST_AUTH_DISABLED=1` is the escape hatch (recovery
+listener only, `docs/runbooks/auth-disabled-recovery.md`).
