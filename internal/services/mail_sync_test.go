@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
 	"io"
 	"net/http"
 	"net/url"
@@ -1125,7 +1128,7 @@ func TestMailStoredAndStoredHeadersSurviveDisconnect(t *testing.T) {
 	}
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func(headers bool) {
 			defer wg.Done()
@@ -1149,17 +1152,65 @@ func TestMailStoredAndStoredHeadersSurviveDisconnect(t *testing.T) {
 			}
 		}(i%2 == 0)
 	}
-	for i := 0; i < 15; i++ {
+	// Each cycle waits until the readers have made more calls, so every
+	// disconnect window has readers in flight and a pass is not luck.
+	const cycles = 40
+	for i := 0; i < cycles; i++ {
+		before := calls.Load()
 		if err := m.oc.Disconnect(ctx, IntegrationZohoMail, LabelCompany, actorFor()); err != nil {
 			t.Fatal(err)
 		}
 		if err := m.connectAs(t, IntegrationZohoMail, LabelCompany, "acct-mail-1"); err != nil {
 			t.Fatal(err)
 		}
+		deadline := time.Now().Add(5 * time.Second)
+		for calls.Load() < before+8 && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Microsecond)
+		}
 	}
 	close(stop)
 	wg.Wait()
 	if n := panics.Load(); n != 0 {
 		t.Errorf("%d panics in %d calls", n, calls.Load())
+	}
+}
+
+// GYST-321: Stored and StoredHeaders look up the company account once and pass
+// the ref on. A second lookup after the Connected check is the nil dereference
+// a Disconnect in between turns into a panic. Read from the source so the check
+// has no timing in it.
+func TestStoredReadersLookUpTheAccountOnce(t *testing.T) {
+	fset := gotoken.NewFileSet()
+	f, err := parser.ParseFile(fset, "mail_sync.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil || fn.Body == nil || (fn.Name.Name != "Stored" && fn.Name.Name != "StoredHeaders") {
+			continue
+		}
+		seen[fn.Name.Name] = true
+		calls := map[string]int{}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
+					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "s" {
+						calls[sel.Sel.Name]++
+					}
+				}
+			}
+			return true
+		})
+		if calls["connectedAccount"] != 1 {
+			t.Errorf("%s calls connectedAccount %d times, want 1", fn.Name.Name, calls["connectedAccount"])
+		}
+		if calls["account"] != 0 || calls["Connected"] != 0 {
+			t.Errorf("%s calls account %d and Connected %d times, want 0 and 0", fn.Name.Name, calls["account"], calls["Connected"])
+		}
+	}
+	if !seen["Stored"] || !seen["StoredHeaders"] {
+		t.Fatalf("readers not found: %v", seen)
 	}
 }
