@@ -17,6 +17,7 @@
 package clock
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -129,4 +130,64 @@ func ParseLocalDate(value string) (string, error) {
 		return "", fmt.Errorf("date must be YYYY-MM-DD")
 	}
 	return value, nil
+}
+
+// ClockLayout is the canonical stored time-of-day format.
+const ClockLayout = "15:04"
+
+// ParseLocalClock accepts only an exact HH:MM time (00:00-23:59, two-digit
+// fields, no padding or trailing text) and returns it unchanged. The round
+// trip rejects what the layout alone would take, such as 9:00.
+func ParseLocalClock(value string) (string, error) {
+	parsed, err := time.Parse(ClockLayout, value)
+	if err != nil || parsed.Format(ClockLayout) != value {
+		return "", fmt.Errorf("time must be HH:MM")
+	}
+	return value, nil
+}
+
+// Block time errors. Their text is safe to show: it names the field and never
+// contains the value that was sent.
+var (
+	ErrBadStartTime    = errors.New("start_time must be a valid HH:MM time")
+	ErrBadEndTime      = errors.New("end_time must be a valid HH:MM time")
+	ErrEndWithoutBeg   = errors.New("end_time needs a start_time")
+	ErrEndNotAfter     = errors.New("end_time must be after start_time; a block cannot run past midnight")
+	ErrNoTimeLeftToday = errors.New("start_time leaves no time before midnight; set an earlier start")
+)
+
+// BlockEnd is the one rule for a block's times, shared by the form handler,
+// the repository guard and the calendar feed so they cannot drift. Times are
+// same-day HH:MM, so "past midnight" can only show up as an end at or before
+// the start. It returns the effective end: the given end, or start+1h cut at
+// 23:59 when none is given. Both empty returns "".
+func BlockEnd(start, end string) (string, error) {
+	if start == "" && end == "" {
+		return "", nil
+	}
+	if start == "" {
+		return "", ErrEndWithoutBeg
+	}
+	if _, err := ParseLocalClock(start); err != nil {
+		return "", ErrBadStartTime
+	}
+	if end == "" {
+		t, _ := time.Parse(ClockLayout, start)
+		eff := t.Add(time.Hour)
+		out := "23:59"
+		if eff.Day() == t.Day() {
+			out = eff.Format(ClockLayout)
+		}
+		if out <= start {
+			return "", ErrNoTimeLeftToday
+		}
+		return out, nil
+	}
+	if _, err := ParseLocalClock(end); err != nil {
+		return "", ErrBadEndTime
+	}
+	if end <= start {
+		return "", ErrEndNotAfter
+	}
+	return end, nil
 }
