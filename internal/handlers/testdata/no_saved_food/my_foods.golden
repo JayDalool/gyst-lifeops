@@ -144,7 +144,7 @@
 <form class="hv3-form" method="post" action="/health/foods">
   <label class="hv3-field wide"><span>Name</span><input name="name" maxlength="120" required autocomplete="off" value=""></label>
   <label class="hv3-field wide"><span>Serving</span><input name="serving" maxlength="80" autocomplete="off" placeholder="e.g. 1 scoop (30 g)" value=""></label>
-  <label class="hv3-field"><span>Serving weight (g)</span><input name="serving_grams" id="food-serving-grams" inputmode="decimal" autocomplete="off" placeholder="blank = unknown" value=""></label>
+  <label class="hv3-field"><span>Serving weight (g)</span><input name="serving_grams" id="food-serving-grams" inputmode="decimal" autocomplete="off" placeholder="unknown" value=""></label>
   <div class="hv3-field"></div>
   <label class="hv3-field wide"><span>I am typing values</span><select name="basis"><option value="serving" selected>per serving</option><option value="per100">per 100 g (needs the serving weight)</option></select></label>
   <label class="hv3-field"><span>Calories</span><input name="kcal" inputmode="decimal" autocomplete="off" value=""></label>

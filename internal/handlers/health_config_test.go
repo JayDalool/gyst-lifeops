@@ -324,8 +324,14 @@ func TestFoodsWeightScreens(t *testing.T) {
 		}
 	}
 	page := cfgGet(t, h, "/health/foods/"+idString(old.ID))
-	if !strings.Contains(page, `name="serving_grams" id="food-serving-grams" inputmode="decimal" autocomplete="off" placeholder="blank = unknown" value=""`) {
+	if !strings.Contains(page, `name="serving_grams" id="food-serving-grams" inputmode="decimal" autocomplete="off" placeholder="unknown" value=""`) {
 		t.Error("the weight field must be blank, not 0")
+	}
+	// GYST-181 user check: at 375 px the half-width weight field cut a longer placeholder
+	// ("blank = unknowr"). A placeholder of at most 8 characters fits it; pin the text.
+	m := regexp.MustCompile(`id="food-serving-grams"[^>]*placeholder="([^"]*)"`).FindStringSubmatch(page)
+	if m == nil || m[1] != "unknown" || len(m[1]) > 8 {
+		t.Errorf("the weight placeholder must be the short 'unknown': %v", m)
 	}
 	if !strings.Contains(page, `id="food-weight-note"`) || !strings.Contains(page, `data-grams="30"`) || !strings.Contains(page, "Use 30 g") {
 		t.Error("the page lacks the missing-weight note or Use 30 g")
