@@ -10,9 +10,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"lifeops-tracker/internal/config"
+	"lifeops-tracker/internal/handlers"
 )
 
 func Run() {
@@ -93,33 +95,74 @@ func Run() {
 	defer lifeOps.Close()
 
 	log.Printf("LifeOps Tracker running at http://localhost%s", cfg.Addr)
+	server, recovery := newServers(cfg, lifeOps.Handler)
+	if err := listenStartServe(lifeOps, server, recovery); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// newServers builds the normal server and, only with sign-in off, the recovery
+// server (GYST-230). Both run the same handler; the recovery one marks every
+// connection it accepts, so the handler knows which listener a request came in
+// on without trusting any header. Sign-in on: recovery is nil.
+func newServers(cfg Config, handler http.Handler) (server, recovery *http.Server) {
 	// Timeouts bound slow or stalled clients. Photo upload (up to 8 MB over a
 	// mobile link) plus one vision call (75 s) is the longest request, so the
 	// read and write budgets are sized for it; headers must arrive quickly.
-	server := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           lifeOps.Handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       2 * time.Minute,
-		WriteTimeout:      4 * time.Minute,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
+	build := func(addr string) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       2 * time.Minute,
+			WriteTimeout:      4 * time.Minute,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    64 << 10,
+		}
 	}
-	if err := listenStartServe(lifeOps, server); err != nil {
-		log.Fatal(err)
+	server = build(cfg.Addr)
+	if cfg.AuthDisabled {
+		recovery = build(cfg.RecoveryAddr)
+		recovery.BaseContext = func(net.Listener) context.Context {
+			return handlers.WithRecoveryListener(context.Background())
+		}
 	}
+	return server, recovery
 }
 
 // listenStartServe binds the port first, starts the job lanes second and
 // serves third (GYST-200 N12): a port that is already in use must not leave a
 // second process sending beside the first.
-func listenStartServe(a *App, server *http.Server) error {
+func listenStartServe(a *App, server *http.Server, recovery ...*http.Server) error {
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return err
 	}
+	var extra []net.Listener
+	for _, r := range recovery {
+		if r == nil {
+			continue
+		}
+		l, err := net.Listen("tcp", r.Addr)
+		if err != nil {
+			listener.Close()
+			return err
+		}
+		extra = append(extra, l)
+		// startLoop gives the goroutine the same panic rule as every other one
+		// (TestEveryGoStatementIsGuarded); the group is local because the process
+		// ends when the main server stops.
+		startLoop(context.Background(), &sync.WaitGroup{}, slog.Default(), "recovery-listener", func(context.Context) {
+			if err := r.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("recovery listener: %v", err)
+			}
+		})
+	}
 	if err := a.Start(context.Background()); err != nil {
 		listener.Close()
+		for _, l := range extra {
+			l.Close()
+		}
 		return err
 	}
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {

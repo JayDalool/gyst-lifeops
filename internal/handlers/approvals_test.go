@@ -111,7 +111,9 @@ func TestConfirmRefusedWhenAuthOffOrSignedOut(t *testing.T) {
 	id, hash := f.proposed(balloons)
 	f.h.AuthDisabled = true
 	for _, path := range []string{"confirm", "dismiss"} {
-		rec := f.do(http.MethodPost, fmt.Sprintf("/approvals/%d/%s", id, path), url.Values{"hash": {hash}})
+		// GYST-230: sign-in off answers only on the recovery listener, so the request must come in there to reach the handler's own refusal.
+		onRecovery := func(r *http.Request) { r.Host = "localhost"; *r = *r.WithContext(WithRecoveryListener(r.Context())) }
+		rec := f.do(http.MethodPost, fmt.Sprintf("/approvals/%d/%s", id, path), url.Values{"hash": {hash}}, onRecovery)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%s with auth off = %d, want 403", path, rec.Code)
 		}

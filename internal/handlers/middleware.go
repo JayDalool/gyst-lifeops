@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -81,6 +83,55 @@ func authExemptPath(path string) bool {
 	return false
 }
 
+// recoveryKey marks a request context as accepted by the recovery listener.
+type recoveryKey struct{}
+
+// WithRecoveryListener is called from http.Server.BaseContext of the recovery
+// server only (GYST-230). The listening socket that accepted the connection is
+// the one fact a client cannot choose, unlike Host or any forwarding header.
+func WithRecoveryListener(ctx context.Context) context.Context {
+	return context.WithValue(ctx, recoveryKey{}, true)
+}
+
+func onRecoveryListener(ctx context.Context) bool {
+	v, _ := ctx.Value(recoveryKey{}).(bool)
+	return v
+}
+
+// credentialPath is authExemptPath without /login and /logout: the routes that
+// carry their own credential and keep their rules whatever the sign-in mode.
+func credentialPath(path string) bool {
+	return path != "/login" && path != "/logout" && authExemptPath(path)
+}
+
+// recoveryHostOK stops DNS rebinding: requireSameOrigin accepts an Origin equal
+// to r.Host, so a hostile name resolving to this host would pass it. Port is
+// ignored; X-Forwarded-Host is never read.
+func (h *Handler) recoveryHostOK(r *http.Request) bool {
+	host := strings.ToLower(r.Host)
+	if hh, _, err := net.SplitHostPort(host); err == nil {
+		host = hh
+	}
+	switch host {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	for _, allowed := range h.RecoveryHosts {
+		if host == strings.ToLower(allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseAuthOffAddress answers a request that sign-in-off mode will not serve
+// on this address. Nothing is read from the body and nothing is written.
+func (h *Handler) refuseAuthOffAddress(w http.ResponseWriter, r *http.Request, path string) {
+	h.log().Warn("sign-in off: request refused on this address", "event", "auth.disabled.refused", "route", routeLabel(path), "request_id", requestIDFrom(r.Context()))
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "Sign-in is off on this address.", http.StatusForbidden)
+}
+
 // normalizePath gives a stable leading-slash form for matching, so "/login/"
 // and "//login" cannot slip past the exempt list as unmatched paths.
 func normalizePath(raw string) string {
@@ -109,6 +160,28 @@ func (h *Handler) Authenticated() http.Handler {
 
 		if h.AuthDisabled {
 			h.log().Warn("authentication disabled (GYST_AUTH_DISABLED); serving unauthenticated", "event", "auth.disabled", "method", r.Method, "route", routeLabel(path), "request_id", requestIDFrom(r.Context()))
+			// Routes with their own credential keep their rules in both modes (GYST-230).
+			if credentialPath(path) {
+				h.ServeHTTP(w, r)
+				return
+			}
+			// GYST-230: the cross-site guard sits after this mode split on purpose. It used to
+			// run only in the sign-in-on branch, so with sign-in off a hostile page could
+			// change data. Pages are answered only on the recovery listener, on a known Host.
+			if !onRecoveryListener(r.Context()) || !h.recoveryHostOK(r) {
+				h.refuseAuthOffAddress(w, r, path)
+				return
+			}
+			if unsafeMethod(r.Method) {
+				if requireSameOrigin(w, r) {
+					return
+				}
+				// The recovery address is plain http, so an https Origin is not this site.
+				if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+					http.Error(w, "cross-site submission rejected", http.StatusForbidden)
+					return
+				}
+			}
 			// Auth off is local work: the exempt routes keep their text answers here too.
 			if !authExemptPath(path) {
 				markPageView(w, r, path)
