@@ -17,6 +17,7 @@ func pinUTC(t *testing.T, svc *Service, instant string) {
 }
 
 func TestTaskActionDate(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		instant string
@@ -58,6 +59,7 @@ func TestTaskActionDate(t *testing.T) {
 }
 
 func TestIsTaskOccurrence(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	pinUTC(t, svc, "2026-10-10T17:00:00Z")
 	weekly := models.Task{DueDate: "2026-09-28", RepeatType: "weekly"}
@@ -80,6 +82,7 @@ func TestIsTaskOccurrence(t *testing.T) {
 // Sunday 23:30 CDT is 04:30 UTC on Monday: a weekly task anchored on a Sunday
 // is due today, one anchored on a Monday is not (GYST-VN-003).
 func TestLocalDayWeeklyRecurrenceAtSundayNight(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	pinUTC(t, svc, "2026-03-09T04:30:00Z") // Sun 2026-03-08 23:30 CDT
 	for _, task := range []models.Task{
@@ -103,6 +106,7 @@ func TestLocalDayWeeklyRecurrenceAtSundayNight(t *testing.T) {
 // the 2026-03-08 spring forward) or after the move to permanent UTC-05
 // (2026-11-01) still yields 30 distinct, consecutive local days.
 func TestLocalDayStatsWindowAcrossDST(t *testing.T) {
+	t.Parallel()
 	for _, instant := range []string{"2025-11-10T17:00:00Z", "2026-03-20T17:00:00Z", "2026-11-10T17:00:00Z"} {
 		svc := testService(t)
 		pinUTC(t, svc, instant)
@@ -124,6 +128,7 @@ func TestLocalDayStatsWindowAcrossDST(t *testing.T) {
 }
 
 func TestLocalDayEveningDefaults(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	pinUTC(t, svc, "2026-01-16T05:30:00Z") // 2026-01-15 23:30 CST
 	if got := svc.CatchupDueDate(""); got != "2026-01-16" {

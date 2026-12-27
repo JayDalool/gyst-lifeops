@@ -127,7 +127,6 @@ func TestNoOldIshaPushAfterALongStop(t *testing.T) {
 // t12: if yesterday's schedule cannot be read, today's pushes still go and the
 // log line names no date, time or endpoint.
 func TestYesterdayScheduleFailureKeepsTodaysPushes(t *testing.T) {
-	t.Parallel()
 	buf := captureLog(t)
 	s, _, cfg, posts := pushFixture(t, 1)
 	s.pushScheduleFor = func(date time.Time) (models.PrayerSchedule, error) {

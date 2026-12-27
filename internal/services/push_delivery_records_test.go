@@ -152,6 +152,7 @@ func subscriptionIDByEndpoint(t *testing.T, database *sql.DB, endpoint string) i
 // and has one more row for its single repeat (GYST-216 c2: it used to release
 // the claim and be tried again on every tick).
 func TestPrayerAlertDeliveryRecordsForOtherDevicesWhenOneDeviceIsOff(t *testing.T) {
+	t.Parallel()
 	s, database := testServiceDB(t)
 	priv, pub, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
@@ -223,6 +224,7 @@ func TestPrayerAlertDeliveryRecordsForOtherDevicesWhenOneDeviceIsOff(t *testing.
 // two healthy devices must be reached long before its delayed response ends,
 // and all of it inside the run for the scheduled time on the controlled clock.
 func TestPrayerAlertTimingNotDelayedByOffOrSlowDevice(t *testing.T) {
+	t.Parallel()
 	s, database := testServiceDB(t)
 	priv, pub, err := webpush.GenerateVAPIDKeys()
 	if err != nil {

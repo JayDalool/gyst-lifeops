@@ -47,6 +47,7 @@ func TestParseHealthReference(t *testing.T) {
 }
 
 func TestHealthReferenceTargetLifecycleLeavesCyclesUnchanged(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	s.Now = func() time.Time { return time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC) }
 	c := cycleFixture()

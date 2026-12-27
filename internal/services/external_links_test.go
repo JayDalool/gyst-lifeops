@@ -33,6 +33,7 @@ func externalLinkService(t *testing.T) (*Service, models.ProjectItem) {
 }
 
 func TestBuildExternalLinkClassifiesProviders(t *testing.T) {
+	t.Parallel()
 	service, item := externalLinkService(t)
 	tests := []struct {
 		url, provider, key string
@@ -56,6 +57,7 @@ func TestBuildExternalLinkClassifiesProviders(t *testing.T) {
 }
 
 func TestBuildExternalLinkRejectsUnsafeAndMissingTargets(t *testing.T) {
+	t.Parallel()
 	service, item := externalLinkService(t)
 	for _, rawURL := range []string{"/relative", "javascript:alert(1)", "ftp://example.com/file"} {
 		if _, err := service.BuildExternalLink("project_item", item.ID, rawURL, ""); err == nil {
@@ -168,6 +170,7 @@ func syncService(t *testing.T, tc syncCase) *syncRig {
 // c2/c5: after a successful sync, a redirect changes nothing, even when the
 // redirect target would have answered with different values.
 func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range syncCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := syncService(t, tc)
@@ -204,6 +207,7 @@ func TestSyncExternalLinkRedirectKeepsSnapshot(t *testing.T) {
 
 // A normal sync stores exactly the provider's title and status, as before.
 func TestNormalSyncStoresSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range syncCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := syncService(t, tc)
@@ -226,6 +230,7 @@ func TestNormalSyncStoresSnapshot(t *testing.T) {
 // A Service built without ProviderTransport (the production shape) must not reach
 // the network in a test: the TestMain guard refuses and the sync fails closed.
 func TestLostInjectionFailsClosed(t *testing.T) {
+	t.Parallel()
 	service, item := externalLinkService(t)
 	link := syncRedirectLink(t, service, item.ID, "https://github.com/acme/app/issues/42", "github")
 	before := realProviderHits.Load()

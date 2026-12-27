@@ -11,6 +11,7 @@ import (
 // ImportAIPlanContext must hand the request context to the repository: a
 // cancelled request writes nothing and reports the cancel.
 func TestImportAIPlanContextPassesCancelToRepository(t *testing.T) {
+	t.Parallel()
 	svc, database := testServiceDB(t)
 	task := models.Task{Title: "Plan", Status: "pending", RepeatType: "none", ProofType: "none"}
 	if err := svc.Repo.CreateTask(&task); err != nil {

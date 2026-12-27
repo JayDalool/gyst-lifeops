@@ -89,6 +89,7 @@ func countRows(t *testing.T, database *sql.DB, q string, args ...any) int {
 }
 
 func TestDiaryCommitRaceKeepsMealAndAudit(t *testing.T) {
+	t.Parallel()
 	s, database, hook, ctx := hookedService(t)
 	kcal := 250.0
 	food := catalogueFood(t, s, "race-oats", "Test oats", &kcal, nil, nil)
@@ -108,6 +109,7 @@ func TestDiaryCommitRaceKeepsMealAndAudit(t *testing.T) {
 }
 
 func TestDiaryHealthFoodCommitRaceKeepsMealAndAudit(t *testing.T) {
+	t.Parallel()
 	s, database, hook, ctx := hookedService(t)
 	mine := models.HealthFood{Name: "Test shake", Serving: "1 bottle", Kcal: fp(180), ProteinG: fp(30), Active: true}
 	if err := s.Repo.CreateHealthFood(&mine); err != nil {
@@ -131,6 +133,7 @@ func TestDiaryHealthFoodCommitRaceKeepsMealAndAudit(t *testing.T) {
 // The camera answer: the handler says "Nothing was saved" only on an error from
 // this call, so a landed COMMIT must come back with no error.
 func TestCameraCommitRaceSavesAndReturnsNoError(t *testing.T) {
+	t.Parallel()
 	s, database, hook, ctx := hookedService(t)
 	hook.mode = "commit-race"
 	res, err := s.AddCameraMeal(ctx, DiaryActor{}, CameraMeal{IdempotencyKey: newKey(), MealSlot: "dinner",
@@ -147,6 +150,7 @@ func TestCameraCommitRaceSavesAndReturnsNoError(t *testing.T) {
 }
 
 func TestCancelBeforeCommitStoresNothing(t *testing.T) {
+	t.Parallel()
 	s, database, hook, ctx := hookedService(t)
 	kcal := 250.0
 	food := catalogueFood(t, s, "before-oats", "Test oats", &kcal, nil, nil)
@@ -165,6 +169,7 @@ func TestCancelBeforeCommitStoresNothing(t *testing.T) {
 }
 
 func TestRepeatKeyWritesNothingMore(t *testing.T) {
+	t.Parallel()
 	s, database, _, ctx := hookedService(t)
 	kcal := 250.0
 	food := catalogueFood(t, s, "repeat-oats", "Test oats", &kcal, nil, nil)
@@ -185,6 +190,7 @@ func TestRepeatKeyWritesNothingMore(t *testing.T) {
 }
 
 func TestCameraCommitCancellationKeepsItemsAndAuditOnReplay(t *testing.T) {
+	t.Parallel()
 	s, database, hook, ctx := hookedService(t)
 	hook.mode = "commit-race"
 	meal := CameraMeal{

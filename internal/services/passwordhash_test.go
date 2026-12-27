@@ -58,6 +58,7 @@ func TestHashPasswordTooLongIsAnError(t *testing.T) {
 }
 
 func TestVerifyPasswordAcceptsOtherCosts(t *testing.T) {
+	t.Parallel()
 	old, err := bcrypt.GenerateFromPassword([]byte("fictional pass phrase"), bcrypt.DefaultCost)
 	if err != nil {
 		t.Fatal(err)
