@@ -92,7 +92,7 @@ func TestFilterDigitKindsSurviveEveryDisguise(t *testing.T) {
 		{KindCard, "4111111111111111", ""},
 		{KindCard, "5555555555554444", "card "},
 		{KindCard, "378282246310005", ""},
-		{KindSIN, s16Luhn("24645428"), ""},
+		{KindSIN, s16Luhn("24645428"), "SIN "},
 		{KindSIN, s16Luhn("13045428"), "SIN "},
 		{KindBankNumber, "1234567", "account number "},
 		{KindOneTimeCode, "482916", "your verification code is "},
@@ -144,8 +144,11 @@ func TestFilterEachKindHasTwelveHits(t *testing.T) {
 			"direct deposit 12345 003 7654321", "IBAN DE89370400440532013000", "account no 0012345678", "banking 12345-678", "EFT 54321 004 123456",
 		},
 		KindSIN: {
-			s16Luhn("24645428"), s16Luhn("13045428"), s16Luhn("27645428"), s16Luhn("35645428"), s16Luhn("49645428"),
-			s16Luhn("51234567"), s16Luhn("61234567"), s16Luhn("71234567"), s16Luhn("91234567"), "SIN " + s16Luhn("12345678"),
+			// Condition 5: 3-3-3 grouping alone, or a context word alone.
+			s16Group(s16Luhn("24645428"), 3, " "), s16Group(s16Luhn("13045428"), 3, "-"), s16Group(s16Luhn("27645428"), 3, "."),
+			s16Group(s16Luhn("35645428"), 3, " "), s16Group(s16Luhn("49645428"), 3, " "),
+			s16Group(s16Luhn("51234567"), 3, " "), s16Group(s16Luhn("61234567"), 3, "-"), s16Group(s16Luhn("71234567"), 3, " "),
+			s16Group(s16Luhn("91234567"), 3, " ") + " 2026", "SIN " + s16Luhn("12345678"),
 			"NAS: " + s16Luhn("23456789"), "my sin is " + s16Luhn("34567891"),
 		},
 		KindDriverLicence: {
@@ -276,7 +279,7 @@ func TestFilterBodySplitAndPlacement(t *testing.T) {
 func TestFilterBodySkipsOnlyNamedKeys(t *testing.T) {
 	// Identifiers and binary payloads sit in skipped keys; a value that only
 	// looks like a card there must not block the request.
-	body := `{"model":"4111111111111111","messages":[{"role":"user","id":"4111111111111111","content":"hello"}]}`
+	body := `{"model":"4111111111111111","messages":[{"role":"user","content":[{"type":"tool_use","id":"4111111111111111","name":"x","input":{}}]}]}`
 	if ScreenBody([]byte(body)).Hit() {
 		t.Error("skipped key blocked the request")
 	}

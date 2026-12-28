@@ -19,12 +19,18 @@ import (
 // Labrador's 12 digits rest on "provision for 12 digits". The strong shapes
 // therefore require their check; the weak shapes with a context word never
 // drop a hit because a check fails, so an error in a rule costs only a false
-// positive. Nine digits that pass Luhn are a SIN hit anyway (hasSIN).
+// positive. Nine digits that pass Luhn and are grouped 3-3-3 are a SIN hit
+// anyway (hasSIN).
 
 var (
-	reHCContext = regexp.MustCompile(`(?i)(?:health ?card|health (?:insurance|number|care number|services? number)|personal health|\bphin\b|\bphn\b|\bmcp\b|\bmsp\b|\bohip\b|\bramq\b|\bhcn\b|medicare|carte[- ]sant[ée]|assurance[- ]maladie|manitoba|alberta|saskatchewan|new brunswick|nova scotia|prince edward|newfoundland|labrador|yukon|nunavut|northwest territories|ontario|qu[ée]bec|british columbia|nouveau-brunswick|nouvelle-[ée]cosse|colombie-britannique)`)
-	reHCBC      = regexp.MustCompile(`\b9\d{3}[- ]\d{3}[- ]\d{3}\b`)
-	reHCNWT     = regexp.MustCompile(`(?i)\b[A-Z]\d{7}\b`)
+	// reHCContext is the health-card words. reHCProvince is a province name on
+	// its own: GYST-204 P3 review, a date or phone number near "Manitoba" is
+	// not a health card, so a province name never qualifies a date-shaped or
+	// phone-shaped run (see shapedRuns); only a health-card word does.
+	reHCContext  = regexp.MustCompile(`(?i)(?:health ?card|health (?:insurance|number|care number|services? number)|personal health|\bphin\b|\bphn\b|\bmcp\b|\bmsp\b|\bohip\b|\bramq\b|\bhcn\b|medicare|carte[- ]sant[ée]|assurance[- ]maladie)`)
+	reHCProvince = regexp.MustCompile(`(?i)(?:manitoba|alberta|saskatchewan|new brunswick|nova scotia|prince edward|newfoundland|labrador|yukon|nunavut|northwest territories|ontario|qu[ée]bec|british columbia|nouveau-brunswick|nouvelle-[ée]cosse|colombie-britannique)`)
+	reHCBC       = regexp.MustCompile(`\b9\d{3}[- ]\d{3}[- ]\d{3}\b`)
+	reHCNWT      = regexp.MustCompile(`(?i)\b[A-Z]\d{7}\b`)
 )
 
 // hcWords gate reHCContext: the regexp runs only when one of these is in the
@@ -45,7 +51,8 @@ func (sc *scan) hasHealthCard() bool {
 			if k < len(t) && (t[k] == ' ' || t[k] == '-') {
 				k++
 			}
-			if k+2 <= len(t) && isLetter(t[k]) && isLetter(t[k+1]) && (k+2 == len(t) || !isLetter(t[k+2])) {
+			// Capitals only: "ms" after a Unix time is not a version code.
+			if k+2 <= len(t) && isUpper(t[k]) && isUpper(t[k+1]) && (k+2 == len(t) || !isLetter(t[k+2])) {
 				return true
 			}
 		}
@@ -69,20 +76,52 @@ func (sc *scan) hasHealthCard() bool {
 	if !containsAny(sc.lowC, hcWords...) {
 		return false
 	}
+	shaped := sc.shapedRuns()
+	notShaped := func(r run) bool { return !shaped[r.s] }
 	for _, n := range []int{8, 9, 10, 12} {
-		if sc.runNearContext(reHCContext, 100, n, n, nil) {
+		if sc.runNearContext(reHCContext, 100, n, n, nil) || sc.runNearContext(reHCProvince, 100, n, n, notShaped) {
 			return true
 		}
 	}
 	if strings.ContainsAny(t, "0123456789") {
-		for _, loc := range reHCContext.FindAllStringIndex(t, -1) {
-			if reHCNWT.MatchString(window(t, loc[0], loc[1], 100)) {
-				return true
+		for _, re := range []*regexp.Regexp{reHCContext, reHCProvince} {
+			for _, loc := range re.FindAllStringIndex(t, -1) {
+				if reHCNWT.MatchString(window(t, loc[0], loc[1], 100)) {
+					return true
+				}
 			}
 		}
 	}
 	return false
 }
+
+// shapedRuns holds the digit strings that are written as a date (4-2-2 with
+// "-", "/" or ".") or a phone number (3-3-4).
+// Their compact form is 8 or 10 digits, the same as a health-card number, but
+// only a health-card word makes them one.
+func (sc *scan) shapedRuns() map[string]bool {
+	out := map[string]bool{}
+	t := sc.folded
+	for _, ch := range sc.chains {
+		for i := 0; i+2 < len(ch); i++ {
+			a, b, c := ch[i], ch[i+1], ch[i+2]
+			g1, g2 := t[a.end:b.start], t[b.end:c.start]
+			switch {
+			case len(a.s) == 4 && len(b.s) == 2 && len(c.s) == 2 && isDateSep(g1) && g1 == g2:
+				out[a.s+b.s+c.s] = true
+			case len(a.s) == 3 && len(b.s) == 3 && len(c.s) == 4 && isPhoneGap(g1) && isPhoneGap(g2):
+				out[a.s+b.s+c.s] = true
+			}
+		}
+	}
+	return out
+}
+
+func isDateSep(g string) bool { return g == "-" || g == "/" || g == "." }
+
+// A bracketed area code "(204) 555 0123" is not chained at all (the bracket
+// breaks the digit run), so it never reaches a 10-digit run.
+func isPhoneGap(g string) bool { return g == " " || g == "-" || g == "." }
 
 // bcCheck is the BC personal health number check: weights 2,4,8,5,10,9,7,3
 // over digits 2 to 9, check digit = 11 - (sum mod 11), where a remainder of 0

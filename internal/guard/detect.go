@@ -39,10 +39,90 @@ type scan struct {
 	folded, compact string
 	lowF, lowC      string
 	runs            []run
+	// chains and spans are read from the folded text, where the separators are
+	// still there. GYST-204 P3 review: a number glued to its neighbour over one
+	// separator ("<card> 12/28 cvv 123", "<SIN> 2026") is longer than any card
+	// or SIN, so the compact runs miss it. Every span of whole groups is tested
+	// as well, never a substring of a group.
+	chains [][]group
+	spans  []span
+}
+
+// group is one maximal digit run of the folded text.
+type group struct {
+	s          string
+	start, end int
+}
+
+// span is whole consecutive groups of one chain (i..j) read as one number.
+// first and last are group indexes in the chain.
+type span struct {
+	s           string
+	start, end  int
+	chain       int
+	first, last int
+}
+
+// maxSpanDigits is the longest card number (19); a longer span cannot be one.
+const maxSpanDigits = 19
+
+// maxGap is the longest separator gap that still joins two groups: "  " and
+// " - " are gaps people type between the groups of one number.
+const maxGap = 3
+
+func (sc *scan) buildSpans() {
+	t := sc.folded
+	var groups []group
+	for i := 0; i < len(t); {
+		if !isDigit(t[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(t) && isDigit(t[j]) {
+			j++
+		}
+		groups = append(groups, group{t[i:j], i, j})
+		i = j
+	}
+	for i := 0; i < len(groups); {
+		chain := []group{groups[i]}
+		i++
+		for i < len(groups) && gapIsSeparators(t[groups[i-1].end:groups[i].start]) {
+			chain = append(chain, groups[i])
+			i++
+		}
+		sc.chains = append(sc.chains, chain)
+	}
+	for ci, ch := range sc.chains {
+		for a := range ch {
+			digits := ""
+			for b := a; b < len(ch); b++ {
+				if len(digits)+len(ch[b].s) > maxSpanDigits {
+					break
+				}
+				digits += ch[b].s
+				sc.spans = append(sc.spans, span{digits, ch[a].start, ch[b].end, ci, a, b})
+			}
+		}
+	}
+}
+
+func gapIsSeparators(g string) bool {
+	if len(g) == 0 || len(g) > maxGap {
+		return false
+	}
+	for i := 0; i < len(g); i++ {
+		if !isSep(g[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func newScan(f forms) *scan {
 	sc := &scan{folded: f.Folded, compact: f.Compact, lowF: strings.ToLower(f.Folded), lowC: strings.ToLower(f.Compact)}
+	sc.buildSpans()
 	t := f.Compact
 	for i := 0; i < len(t); {
 		if !isDigit(t[i]) {
@@ -287,22 +367,56 @@ func cardIssuer(n string) (lengths []int, ok bool) {
 
 func (sc *scan) hasCard() bool {
 	for _, r := range sc.runs {
-		if len(r.s) < 12 || len(r.s) > 19 || !luhn(r.s) {
-			continue
-		}
-		lens, ok := cardIssuer(r.s)
-		if !ok {
-			continue
-		}
-		for _, l := range lens {
-			if l != len(r.s) {
-				continue
-			}
-			if l == 13 && !reCardContext.MatchString(window(sc.compact, r.start, r.end, 60)) {
-				break
-			}
+		if sc.cardAt(r.s, sc.compact, r.start, r.end) {
 			return true
 		}
+	}
+	// The same test on each span of whole groups, so an expiry or CVV after the
+	// number cannot hide it (GYST-204 P3 review).
+	for _, sp := range sc.spans {
+		if sp.first != sp.last && !sc.cardShaped(sp) {
+			continue
+		}
+		if sc.cardAt(sp.s, sc.folded, sp.start, sp.end) {
+			return true
+		}
+	}
+	return false
+}
+
+// cardShaped: a card is printed in groups of 4 (or 4-6-5, 4-6-4 for the
+// 15-digit ones), so a multi-group span is only read as a card when every
+// group but the last has 4 or 6 digits and the last has 6 or fewer. A week of
+// 5-digit step counts is not card-shaped, which keeps its hit rate at 0.
+func (sc *scan) cardShaped(sp span) bool {
+	ch := sc.chains[sp.chain]
+	for k := sp.first; k < sp.last; k++ {
+		if n := len(ch[k].s); n != 4 && n != 6 {
+			return false
+		}
+	}
+	return len(ch[sp.last].s) <= 6
+}
+
+// cardAt: n is a card when it has an issuer prefix, that issuer's length and a
+// valid Luhn check; the 13-digit form also needs a card word in the text t
+// around [start, end).
+func (sc *scan) cardAt(n, t string, start, end int) bool {
+	if len(n) < 12 || len(n) > 19 || !luhn(n) {
+		return false
+	}
+	lens, ok := cardIssuer(n)
+	if !ok {
+		return false
+	}
+	for _, l := range lens {
+		if l != len(n) {
+			continue
+		}
+		if l == 13 && !reCardContext.MatchString(window(t, start, end, 60)) {
+			return false
+		}
+		return true
 	}
 	return false
 }
@@ -365,17 +479,58 @@ func ibanValid(s []byte) bool {
 	return rem == 1
 }
 
-// A bare 9-digit run that passes Luhn is a hit with no context word: the plan
-// takes the stricter side of S16, and the false-positive rate is measured in
-// the tests. A leading 0 or 8 is not issued as a SIN.
+var reSINContext = regexp.MustCompile(`(?i)(?:\bsin\b|\bnas\b|social insurance|assurance sociale)`)
+
+// A SIN needs 9 digits that pass Luhn AND either 3-3-3 grouping or a context
+// word near it. The plan review (condition 5, which overrides the plan) rules
+// that a bare 9-digit run is not a hit: about 1 in 10 order numbers pass
+// Luhn. A leading 0 or 8 is not issued as a SIN. The 3-3-3 run is read on its
+// own groups, so a year or an expiry after it does not hide it; a neighbour
+// group of 3 digits does, because then it is a list of 3-digit numbers, not
+// one number.
 func (sc *scan) hasSIN() bool {
-	for _, r := range sc.runs {
-		if len(r.s) == 9 && r.s[0] != '0' && r.s[0] != '8' && luhn(r.s) {
-			return true
+	issued := func(n string) bool { return len(n) == 9 && n[0] != '0' && n[0] != '8' && luhn(n) }
+	t := sc.folded
+	for _, ch := range sc.chains {
+		for i := 0; i+2 < len(ch); i++ {
+			g0, g1, g2 := ch[i], ch[i+1], ch[i+2]
+			if len(g0.s) != 3 || len(g1.s) != 3 || len(g2.s) != 3 {
+				continue
+			}
+			if !singleSINSep(t[g0.end:g1.start]) || !singleSINSep(t[g1.end:g2.start]) {
+				continue
+			}
+			if (i > 0 && len(ch[i-1].s) == 3) || (i+3 < len(ch) && len(ch[i+3].s) == 3) {
+				continue
+			}
+			if issued(g0.s + g1.s + g2.s) {
+				return true
+			}
+		}
+	}
+	if !containsAny(sc.lowF, "sin", "nas", "social insurance", "assurance sociale") {
+		return false
+	}
+	var nines []span
+	for _, sp := range sc.spans {
+		if len(sp.s) == 9 && issued(sp.s) {
+			nines = append(nines, sp)
+		}
+	}
+	if len(nines) == 0 {
+		return false
+	}
+	for _, c := range reSINContext.FindAllStringIndex(t, -1) {
+		for _, sp := range nines {
+			if sp.start <= c[1]+60 && sp.end >= c[0]-60 {
+				return true
+			}
 		}
 	}
 	return false
 }
+
+func singleSINSep(g string) bool { return g == " " || g == "-" || g == "." }
 
 func (sc *scan) hasDriverLicence() bool {
 	// Ontario is a capital and 14 digits, Quebec a capital and 12: strong

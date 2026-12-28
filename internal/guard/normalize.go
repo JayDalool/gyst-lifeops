@@ -10,12 +10,16 @@ import (
 // GYST-204 P3 (S16): the sensitive-value filter. Every detector reads the text
 // after normalize, so a value that is spaced, dashed, full-width, written in
 // another digit script, hidden behind zero-width characters or escaped as
-// HTML, percent or JSON text is still seen. Standard library only: x/text is
-// not in go.mod and age is the only new library this ticket may add, so the
-// full NFKC table is NOT applied. What stands in for it is named here as a
-// limit: full-width ASCII, every decimal-digit script, Cf removal, the dash
-// and space classes, and the small confusable table below. Other compatibility
-// forms (ligatures, circled or superscript digits) are not folded.
+// HTML, percent or JSON text is still seen. The tech review adopted
+// golang.org/x/text/unicode/norm (NFKC) for this, but it is a module that is
+// not in go.mod, and this change is not allowed to touch go.mod or go.sum
+// (GYST-204 P3 review cycle 1); adding it needs its own recorded decision. So
+// NFKC is NOT applied, and what stands in for it is named here as a limit:
+// full-width ASCII (U+FF01..U+FF5E, so U+FF11..U+FF19 are the digits 1 to 9),
+// every decimal-digit script, Cf removal, the dash and space classes, and the
+// small confusable table below. Not done: composition (a decomposed accent,
+// "ve" plus U+0301, does not match the French context word with "e-acute") and
+// other compatibility forms (ligatures, circled or superscript digits).
 
 // forms is the text a detector sees. Folded keeps every character (so key
 // prefixes, PEM headers and context words match); Compact is Folded with a

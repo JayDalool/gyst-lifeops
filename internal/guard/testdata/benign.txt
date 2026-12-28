@@ -39,3 +39,6 @@ Order number 7 in the queue, ticket 112 at the counter
 Grocery list: 2 L milk, 12 eggs, 1 kg oats, 500 g rice, 6 bananas
 Pressure 120 over 80, pulse 64, temperature 36.7 C
 Lab note: ferritin 48 ug/L, vitamin D 72 nmol/L, glucose 5.1 mmol/L
+Moved to Manitoba on 2026-12-28 for the new job
+Winnipeg, Manitoba 204-555-0123 is the new gym
+Unix time 1700000000 ms 568 in the sync log

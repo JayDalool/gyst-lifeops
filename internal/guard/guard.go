@@ -35,19 +35,32 @@ func Screen(text string) Result {
 	return Result{kinds: detect(normalize(text))}
 }
 
-// skipKeys are JSON object keys whose values are identifiers, signatures or
-// binary payloads the model needs byte-exact and that cannot hold typed text:
-// model ids, message and tool ids, signatures, redacted thinking and encrypted
-// content, image data. Skipped by exact key, never by guess. A photo cannot be
-// read by a text filter at all and is a stated limit (S16).
-var skipKeys = map[string]bool{
-	"model": true, "id": true, "tool_use_id": true, "signature": true,
-	"data": true, "encrypted_content": true, "type": true, "role": true,
-	"media_type": true, "stop_reason": true,
+// skipPaths are the exact JSON paths ("[]" is any array element) whose values
+// are identifiers, signatures or binary payloads the model needs byte-exact and
+// that cannot hold typed text: the model id, roles, block types, message and
+// tool ids, signatures, redacted thinking and encrypted content, image data.
+// GYST-204 P3 review: skipping the bare key names at any depth let a card
+// through under a tool_use input "data" or a tool result, so only the paths a
+// request really uses for these are skipped and every other key is read. A
+// photo cannot be read by a text filter at all and is a stated limit (S16).
+var skipPaths = buildSkipPaths()
+
+func buildSkipPaths() map[string]bool {
+	m := map[string]bool{"model": true, "messages.[].role": true}
+	// A content block sits in a message, in a system array, or inside a
+	// tool_result's own content array.
+	blocks := []string{"messages.[].content.[]", "messages.[].content.[].content.[]", "system.[]"}
+	keys := []string{"type", "id", "tool_use_id", "signature", "data", "encrypted_content", "source.type", "source.media_type", "source.data"}
+	for _, b := range blocks {
+		for _, k := range keys {
+			m[b+"."+k] = true
+		}
+	}
+	return m
 }
 
 // ScreenBody reads a whole request body. Every JSON string and number outside
-// skipKeys is joined, in document order, into one text, so a value split over
+// skipPaths is joined, in document order, into one text, so a value split over
 // two text blocks, two turns, or a key and its value is read as one. A body
 // over MaxBody, or one that is not JSON, is a hit.
 func ScreenBody(body []byte) Result {
@@ -64,11 +77,11 @@ func ScreenBody(body []byte) Result {
 	// number split over two text blocks is adjacent) and keys with values (so
 	// "account number" and its value read as one sentence).
 	var plain, keyed strings.Builder
-	collect(&plain, &keyed, v)
+	collect(&plain, &keyed, v, "")
 	return Screen(plain.String() + "\n\n" + keyed.String())
 }
 
-func collect(plain, keyed *strings.Builder, v any) {
+func collect(plain, keyed *strings.Builder, v any, path string) {
 	switch x := v.(type) {
 	case string:
 		plain.WriteString(x)
@@ -82,7 +95,7 @@ func collect(plain, keyed *strings.Builder, v any) {
 		keyed.WriteByte('\n')
 	case []any:
 		for _, e := range x {
-			collect(plain, keyed, e)
+			collect(plain, keyed, e, join(path, "[]"))
 		}
 	case map[string]any:
 		// Keys are visited in the decoder's map order, which is random; sort so
@@ -93,12 +106,20 @@ func collect(plain, keyed *strings.Builder, v any) {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if skipKeys[k] {
+			p := join(path, k)
+			if skipPaths[p] {
 				continue
 			}
 			keyed.WriteString(k)
 			keyed.WriteString(": ")
-			collect(plain, keyed, x[k])
+			collect(plain, keyed, x[k], p)
 		}
 	}
+}
+
+func join(path, k string) string {
+	if path == "" {
+		return k
+	}
+	return path + "." + k
 }
