@@ -22,6 +22,7 @@ scan() {
   # A listing failure must fail the check, never read as "nothing tracked".
   if ! git ls-files -z >"$list"; then
     echo "check-no-key-files: git ls-files failed" >&2
+    rm -f "$list"
     return 1
   fi
 
@@ -36,6 +37,9 @@ scan() {
         ;;
     esac
   done <"$list"
+  # scan runs inside $(...) in the self-test; the EXIT trap does not fire in
+  # that subshell, so scan removes its own list file (GYST-219).
+  rm -f "$list"
 
   if [ "$found" -ne 0 ]; then
     echo "Remove it from the index (git rm --cached) and keep it out of git." >&2
