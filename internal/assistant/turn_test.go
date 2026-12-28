@@ -648,7 +648,7 @@ func TestQuestionIDNotReusedAfterClear(t *testing.T) {
 	if b <= a {
 		t.Fatalf("id %d reused after Clear (was %d)", b, a)
 	}
-	if err := repo.AddAssistantReply(a, "stale", "answer", nil, 0, r.env.Svc.Now()); err == nil {
+	if err := repo.AddAssistantReply(a, "stale", "answer", nil, 0, false, r.env.Svc.Now()); err == nil {
 		t.Fatal("a reply for a cleared question was saved")
 	}
 }
@@ -692,7 +692,7 @@ func TestWithheldMarkOnlyShowsPlainNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice", []string{"by:Tool, X", "kind:card_number"}, 0, r.env.Svc.Now()); err != nil {
+	if err := repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice", []string{"by:Tool, X", "kind:card_number"}, 0, false, r.env.Svc.Now()); err != nil {
 		t.Fatal(err)
 	}
 	view, err := r.svc.View()

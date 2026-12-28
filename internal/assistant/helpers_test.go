@@ -174,14 +174,17 @@ func (r *rig) nothingHappened(err error, want error) {
 	}
 }
 
-func (r *rig) seedPair(q, a string) {
+func (r *rig) seedPair(q, a string) { r.seedPairTainted(q, a, false) }
+
+// seedPairTainted stores a pair whose reply carries the given taint flag.
+func (r *rig) seedPairTainted(q, a string, tainted bool) {
 	r.t.Helper()
 	repo := r.env.Svc.Repo
 	id, err := repo.AddAssistantQuestion(q, r.env.Svc.Now())
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if err := repo.AddAssistantReply(id, a, "answer", nil, 0, r.env.Svc.Now()); err != nil {
+	if err := repo.AddAssistantReply(id, a, "answer", nil, 0, tainted, r.env.Svc.Now()); err != nil {
 		r.t.Fatal(err)
 	}
 }
