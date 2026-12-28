@@ -438,6 +438,17 @@ func TestAssistantOwnSentences(t *testing.T) {
 	}
 }
 
+// GYST-353: the page tells Jay the mail-built replies are removed after 48
+// hours AND that copies can outlive that in server backups. "Kept 48 hours"
+// alone overstated deletion; this pins the exact sentence so a reword fails.
+func TestAssistantPageStatesMailReplyRetentionAndBackups(t *testing.T) {
+	f := newSecFixture(t, secText("x"))
+	f.on()
+	p := f.page()
+	wantAll(t, p, "replies built from them are removed from the app after 48 hours and never sent again; copies can stay in server backups until those backups are deleted)")
+	wantNone(t, p, "kept 48 hours")
+}
+
 // c4: the US$15 warning shows on the page past the line and not below it, and
 // the spending card names Secretary rows.
 func TestAssistantShowsSpendWarning(t *testing.T) {
