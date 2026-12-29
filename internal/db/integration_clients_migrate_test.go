@@ -589,6 +589,10 @@ var laterMigrations = map[string]struct {
 	"20261226100000_assistant_turn_tainted.sql": {
 		newColumns: map[string][]string{"assistant_turns": {"tainted"}},
 	},
+	// GYST-181: the optional serving weight of a My food.
+	"20261226110000_health_food_serving_grams.sql": {
+		newColumns: map[string][]string{"health_foods": {"serving_grams"}},
+	},
 }
 
 type colInfo struct {
