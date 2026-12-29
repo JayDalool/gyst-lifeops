@@ -51,6 +51,7 @@ func tableCount(t *testing.T, e *credEnv, table string) int {
 }
 
 func TestClientSecretRoundTripLivesOnlyInItsOwnTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newCredEnv(t)
 	connect(t, e, fakeRefresh) // a grant credential beside it
@@ -102,6 +103,7 @@ func TestClientSecretRoundTripLivesOnlyInItsOwnTable(t *testing.T) {
 }
 
 func TestClientSecretReplaceEndsTheOldRowAndKeyFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newCredEnv(t)
 	for _, v := range []string{clientSecretValue(), clientSecretValue() + "-2"} {
@@ -132,6 +134,7 @@ func keyFilesIn(t *testing.T, dir string) []string {
 }
 
 func TestSweepKeepsActiveClientKeyAndDeletesARevokedOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e := newCredEnv(t)
 	if err := e.store.Store(ctx, clientStoreInput(clientSecretValue())); err != nil {
@@ -156,6 +159,7 @@ func TestSweepKeepsActiveClientKeyAndDeletesARevokedOne(t *testing.T) {
 }
 
 func TestAllowedOnAClientGateChecksTheKeyFolder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, m := newGateEnv(t, GatedIntegrations...)
 	if err := e.store.Store(ctx, clientStoreInput(clientSecretValue())); err != nil {
@@ -197,6 +201,7 @@ func TestStoreInputClientRules(t *testing.T) {
 // A grant revoke leaves the client secret and its key file alone, and removing
 // the client touches nothing of the grant: the two gates are independent.
 func TestGrantRevokeAndClientRemovalAreIndependent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, m, svc := clientService(t)
 	acct, _ := NewAccountRef()
@@ -243,6 +248,7 @@ func TestGrantRevokeAndClientRemovalAreIndependent(t *testing.T) {
 }
 
 func TestSaveClientRefusesWrongShapesAndShowsOnlyLast4(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, _, svc := clientService(t)
 	sec := func(s string) sealbox.Secret { return sealbox.NewSecret([]byte(s)) }
@@ -291,6 +297,7 @@ func TestSaveClientRefusesWrongShapesAndShowsOnlyLast4(t *testing.T) {
 // The leak scan over every sink of the client path: logs, error texts, audit
 // rows (the store's own hook), the database and the key-file names.
 func TestClientPathLeaksNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, _, svc := clientService(t)
 	var errTexts []byte
@@ -361,6 +368,7 @@ func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r)
 // Each OAuth profile allows its one connection-test read and nothing else, and
 // the registry has the three grants and their client gates.
 func TestOAuthProfilesAllowOnlyTheConnectionTest(t *testing.T) {
+	t.Parallel()
 	_, m := newGateEnv(t, GatedIntegrations...)
 	for _, n := range append(append([]string{}, OAuthGrants...), ClientGates()...) {
 		if !m.known[n] {

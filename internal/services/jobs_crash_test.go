@@ -31,6 +31,8 @@ var jobsKillPoints = []string{
 }
 
 func TestJobsKillPoints(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	env := newJobsEnv(t)
 	at := time.Unix(1796020000, 0)
 	for i := 1; i <= 40; i++ {
@@ -77,6 +79,7 @@ func TestJobsKillPoints(t *testing.T) {
 // Three processes of three workers, random kills and SIGSTOP past the lease,
 // slow sends: still no key twice, DB-only exactly once.
 func TestJobsTwoProcesses(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("long")
 	}
@@ -106,7 +109,13 @@ func TestJobsTwoProcesses(t *testing.T) {
 	}
 	p := newJobsProvider(t, func() time.Duration { return time.Duration(r(120)) * time.Millisecond })
 	kills, stops := 0, 0
-	stop := time.Now().Add(25 * time.Second)
+	// Under -race the window is 12 s (GYST-329): it is the longest pole of the parallel
+	// group; the kills >= 20 floor below still has to hold. Plain job keeps 25 s.
+	chaosWindow := 25 * time.Second
+	if raceBuild {
+		chaosWindow = 12 * time.Second
+	}
+	stop := time.Now().Add(chaosWindow)
 	var wg sync.WaitGroup
 	for w := 0; w < 3; w++ {
 		wg.Add(1)
@@ -203,6 +212,7 @@ func waitExit(c *exec.Cmd, d time.Duration) {
 // N10/c2: a paused owner whose lease ended and whom a second owner replaced
 // wakes up and must not send. Pause points include just after a renewal.
 func TestJobsPausedOwner(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []struct{ pt, class string }{
 		{"after_claim", "internal"}, {"after_claim", "effect"}, {"in_sending_tx", "effect"}, {"after_sending", "effect"},
 		{"mark_locked", "effect"}, {"after_mark_file", "effect"}, {"before_send", "effect"}, {"after_send", "effect"}, {"after_settle", "effect"},
@@ -249,6 +259,7 @@ func TestJobsPausedOwner(t *testing.T) {
 // N10: stopped after the mark, resumed past expires_at while the lease is
 // still live and nobody else owns the job: Permit.Use refuses and nothing is sent.
 func TestJobsPauseOverExpiry(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	at := time.Unix(1796020000, 0)
 	addProbeJob(t, env.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, at, at.Add(20*time.Second))
@@ -276,6 +287,7 @@ func TestJobsPauseOverExpiry(t *testing.T) {
 // N6: killed in the send window; then the expiry passes and more starts
 // follow; then a crash loop. Unknown beats expired, failed and the try limit.
 func TestJobsEndRules(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	at := time.Unix(1796020000, 0)
 	addProbeJob(t, env.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 2, at, at.Add(40*time.Second))
@@ -321,6 +333,7 @@ func TestJobsEndRules(t *testing.T) {
 // N8: a binary that does not know the kind claims nothing but still ends dead
 // jobs by the generic recovery.
 func TestJobsUnknownKindBinary(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	at := time.Unix(1796020000, 0)
 	addProbeJob(t, env.Repo, 1, "probe.effect", repository.LaneNormal, repository.ClassEffect, 1, at, at.Add(100*time.Second))

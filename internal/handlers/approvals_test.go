@@ -111,7 +111,9 @@ func TestConfirmRefusedWhenAuthOffOrSignedOut(t *testing.T) {
 	id, hash := f.proposed(balloons)
 	f.h.AuthDisabled = true
 	for _, path := range []string{"confirm", "dismiss"} {
-		rec := f.do(http.MethodPost, fmt.Sprintf("/approvals/%d/%s", id, path), url.Values{"hash": {hash}})
+		// GYST-230: sign-in off answers only on the recovery listener, so the request must come in there to reach the handler's own refusal.
+		onRecovery := func(r *http.Request) { r.Host = "localhost"; *r = *r.WithContext(WithRecoveryListener(r.Context())) }
+		rec := f.do(http.MethodPost, fmt.Sprintf("/approvals/%d/%s", id, path), url.Values{"hash": {hash}}, onRecovery)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%s with auth off = %d, want 403", path, rec.Code)
 		}
@@ -288,22 +290,38 @@ func rowDump(f *secFixture, id int64) string {
 	return s
 }
 
-// Test 2 (S11), handler side: an answer already in the history taints the next proposal and the card says so.
-func TestProposalAfterAnAnswerIsTainted(t *testing.T) {
-	f := newSecFixture(t, secText("First answer."), proposeTask(balloons), secText("Suggested."))
+// Test 2 (S11), handler side: a turn that read the calendar taints the next proposal and the card says so (GYST-337).
+func TestProposalAfterAnOutsideReadIsTainted(t *testing.T) {
+	f := newSecFixture(t, secTool("get_day_brief"), secText("First answer."), proposeTask(balloons), secText("Suggested."))
 	f.on()
-	if rec := f.ask("hello"); rec.Code != http.StatusSeeOther {
+	if rec := f.ask("What is on today?"); rec.Code != http.StatusSeeOther {
 		t.Fatalf("ask = %d", rec.Code)
 	}
 	id, _ := f.proposed(balloons)
 	if got := f.count(`SELECT tainted FROM approval_requests WHERE id = ?`, id); got != 1 {
-		t.Fatalf("tainted = %d, want 1 after an earlier answer", got)
+		t.Fatalf("tainted = %d, want 1 after an outside read", got)
 	}
 	if !strings.Contains(f.page(), "Suggested after reading calendar or mail text. Check it before you confirm.") {
 		t.Fatal("the card does not carry the fixed label")
 	}
 	if f.tasks() != 0 {
 		t.Fatal("a tainted proposal auto-applied")
+	}
+}
+
+// GYST-337: a plain earlier answer no longer taints the next proposal.
+func TestProposalAfterAPlainAnswerIsClean(t *testing.T) {
+	f := newSecFixture(t, secText("First answer."), proposeTask(balloons), secText("Suggested."))
+	f.on()
+	if rec := f.ask("hello"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("ask = %d", rec.Code)
+	}
+	id, _ := f.proposed(balloons)
+	if got := f.count(`SELECT tainted FROM approval_requests WHERE id = ?`, id); got != 0 {
+		t.Fatalf("tainted = %d, want 0 after a plain answer", got)
+	}
+	if strings.Contains(f.page(), approvals.TaintedLabel) {
+		t.Fatal("a clean proposal shows the tainted label")
 	}
 }
 

@@ -37,6 +37,7 @@ func TestInferDateFromTextSkipsImpossibleDates(t *testing.T) {
 }
 
 func TestImportRoadmapPlanBadMilestoneDateWritesNothing(t *testing.T) {
+	t.Parallel()
 	svc, database := testServiceDB(t)
 	plan := models.RoadmapImportPlan{Projects: []models.RoadmapProjectPlan{{
 		Name:       "P",

@@ -34,6 +34,12 @@ import (
 // message and device (N12), so seven dead devices cannot hold one job past 60 s.
 const PushKind = "push.prayer"
 
+// pushClient never follows a redirect: the 3xx comes back as the answer, so
+// the redirect target is not contacted and the capability URL is not sent to
+// another host (GYST-216 c3). There is no overall Timeout: each attempt's
+// context carries its own deadline.
+var pushClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // PushAdapterName is the adapter name the SQL allows "rejected" for.
 const PushAdapterName = "web_push"
 

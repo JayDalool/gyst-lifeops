@@ -72,7 +72,7 @@ func healthFoodAsCatalogue(f models.HealthFood) models.NutritionFood {
 	return models.NutritionFood{
 		Provider: "user", ProviderID: "health_food:" + strconv.FormatInt(f.ID, 10),
 		Name: f.Name, NormalizedName: NormalizeFoodName(f.Name),
-		Basis: "per_serving", ServingLabel: f.Serving,
+		Basis: "per_serving", ServingLabel: f.Serving, ServingGrams: f.ServingGrams,
 		Nutrients:      models.Nutrients{Kcal: f.Kcal, ProteinG: f.ProteinG, CarbsG: f.CarbsG, FatG: f.FatG, FiberG: f.FiberG},
 		DataProvenance: "user",
 	}

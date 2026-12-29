@@ -189,3 +189,51 @@ func TestParseLocalDate(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLocalClock(t *testing.T) {
+	for _, ok := range []string{"00:00", "09:05", "23:59"} {
+		if got, err := ParseLocalClock(ok); err != nil || got != ok {
+			t.Errorf("ParseLocalClock(%q) = %q, %v", ok, got, err)
+		}
+	}
+	for _, bad := range []string{"", "24:00", "25:99", "9:00", " 14:00", "14:00 x", "14:00\r\nX", "nope", "14:60", "1400"} {
+		if _, err := ParseLocalClock(bad); err == nil {
+			t.Errorf("ParseLocalClock(%q) accepted", bad)
+		}
+	}
+}
+
+func TestBlockEnd(t *testing.T) {
+	good := []struct{ start, end, want string }{
+		{"", "", ""},
+		{"14:00", "15:30", "15:30"},
+		{"14:00", "", "15:00"},
+		{"23:00", "", "23:59"},
+		{"23:58", "", "23:59"},
+		{"00:00", "23:59", "23:59"},
+	}
+	for _, c := range good {
+		if got, err := BlockEnd(c.start, c.end); err != nil || got != c.want {
+			t.Errorf("BlockEnd(%q,%q) = %q, %v; want %q", c.start, c.end, got, err, c.want)
+		}
+	}
+	bad := []struct {
+		start, end string
+		err        error
+	}{
+		{"25:99", "14:00", ErrBadStartTime},
+		{"nope", "", ErrBadStartTime},
+		{"14:00", "24:00", ErrBadEndTime},
+		{"14:00", "9:00", ErrBadEndTime},
+		{"", "15:00", ErrEndWithoutBeg},
+		{"15:00", "14:00", ErrEndNotAfter},
+		{"14:00", "14:00", ErrEndNotAfter},
+		{"23:59", "", ErrNoTimeLeftToday},
+		{"14:00\r\nX-INJECT:1", "", ErrBadStartTime},
+	}
+	for _, c := range bad {
+		if _, err := BlockEnd(c.start, c.end); err != c.err {
+			t.Errorf("BlockEnd(%q,%q) err = %v; want %v", c.start, c.end, err, c.err)
+		}
+	}
+}

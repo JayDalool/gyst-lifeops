@@ -158,7 +158,9 @@ func buildNutritionWeekDays(data *nutritionData, days []models.DayIntake, today 
 	for _, in := range days {
 		switch in.Source {
 		case models.IntakeSourceGYST:
-			if in.Estimated.Items > 0 {
+			// GYST-333: the chart shows calories only, so a day counts as AI
+			// only when its calories include an AI amount (not protein-only).
+			if in.Estimated.Kcal != nil {
 				estimatedDays++
 			}
 			byDate[in.Date] = in.Counted.Kcal

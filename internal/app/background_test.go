@@ -165,6 +165,8 @@ func TestEveryGoStatementIsGuarded(t *testing.T) {
 		"internal/services/jobs_runner.go (*JobRunner).spawn":  true,
 		"internal/services/jobs_runner.go (*JobRunner).Close":  true,
 		"internal/services/jobs_runner.go (*JobRunner).runOne": true,
+		// GYST-216: one goroutine per device send; it recovers, logs the panic type only, and sendPrayerPush joins them.
+		"internal/services/push.go (*Service).sendPrayerPush": true,
 	}
 	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

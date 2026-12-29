@@ -64,6 +64,7 @@ func (m *moveEnv) noKeyAnywhereButTheKeyFile(t *testing.T) {
 }
 
 func TestMoveCopiesTheKeyIntoTheStoreAndClearsTheOldColumnsAndFile(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t, true)
 	ctx := context.Background()
 	if !m.legacyColumns(t) || !exists(m.legacy) {
@@ -96,6 +97,7 @@ func TestMoveCopiesTheKeyIntoTheStoreAndClearsTheOldColumnsAndFile(t *testing.T)
 // A kill before the transaction leaves the old columns working; one after it
 // leaves the new row working and the next start finishes the cleanup.
 func TestMoveCrashBeforeAndAfterTheCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, point := range []string{"store:keyfile", "store:sealed"} {
 		m := newMoveEnv(t, true)
@@ -145,6 +147,7 @@ func TestMoveCrashBeforeAndAfterTheCommit(t *testing.T) {
 }
 
 func TestMarkerOrRevokedGateWinsOverTheOldColumns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// A marker (a restored older database): nothing is copied, columns cleared.
 	m := newMoveEnv(t, true)
@@ -173,6 +176,7 @@ func TestMarkerOrRevokedGateWinsOverTheOldColumns(t *testing.T) {
 }
 
 func TestMoveLeavesADamagedOldKeyAloneAndShowsItUnreadable(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t, true)
 	os.Remove(m.legacy)
 	if err := m.svc.MoveAIKey(context.Background()); err != nil {
@@ -190,6 +194,7 @@ func TestMoveLeavesADamagedOldKeyAloneAndShowsItUnreadable(t *testing.T) {
 }
 
 func TestSaveRemoveAndSwitchThroughTheStore(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t, false)
 	ctx := context.Background()
 	in := AISettingsInput{Provider: AIProviderAnthropic, ChatModel: "claude-sonnet-5", APIKey: moveKey}
@@ -241,6 +246,7 @@ func TestSaveRemoveAndSwitchThroughTheStore(t *testing.T) {
 }
 
 func TestSaveRefusedWhileTheProviderIsRevoked(t *testing.T) {
+	t.Parallel()
 	m := newMoveEnv(t, false)
 	if _, err := m.gate.Revoke(context.Background(), AIProviderAnthropic); err != nil {
 		t.Fatal(err)

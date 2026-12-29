@@ -47,6 +47,7 @@ func newGateEnv(t *testing.T, names ...string) (*credEnv, *Integrations) {
 }
 
 func TestGateNeedsEveryCondition(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, m := newGateEnv(t)
 	if err := m.Allowed(ctx, "hevy_like"); err != nil {
@@ -86,6 +87,7 @@ func TestGateNeedsEveryCondition(t *testing.T) {
 }
 
 func TestRevokeOrderMarkerCommitKeysAndAudit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, m := newGateEnv(t, "google_calendar")
 	acct := connect(t, e, fakeRefresh)
@@ -118,6 +120,7 @@ func TestRevokeOrderMarkerCommitKeysAndAudit(t *testing.T) {
 // A backup taken before the revoke, restored after it: the gate says "on"
 // again, the marker brings it back to revoked before any loop starts.
 func TestRestoredDatabaseIsRevokedAgainFromTheMarker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, m := newGateEnv(t, "hevy_like")
 	bak := filepath.Join(e.dbDir, "before.db")
@@ -153,6 +156,7 @@ func TestRestoredDatabaseIsRevokedAgainFromTheMarker(t *testing.T) {
 }
 
 func TestTurnOnRefusedWhileAKeyIsLeftAndCrashBetweenStaysRevoked(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, m := newGateEnv(t, "google_calendar")
 	connect(t, e, fakeRefresh)
@@ -197,6 +201,7 @@ func TestTurnOnRefusedWhileAKeyIsLeftAndCrashBetweenStaysRevoked(t *testing.T) {
 // Marker that can't be written: the revoke reports it, access stays off, and
 // a retry finishes it once the folder works.
 func TestRevokeWithAnUnwritableMarkerStaysOffAndRetries(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	e, m := newGateEnv(t, "hevy_like")
 	// A regular file where the folder must be fails the write for root too;
@@ -286,6 +291,7 @@ func get(c *http.Client, raw string, hdr map[string]string) error {
 }
 
 func TestScopedTransportAllowsOnlyTheListedOperations(t *testing.T) {
+	t.Parallel()
 	_, m := newGateEnv(t)
 	rec := &recorder{}
 	c := scopedClient(t, m, rec)
@@ -343,6 +349,7 @@ func TestScopedTransportAllowsOnlyTheListedOperations(t *testing.T) {
 }
 
 func TestScopedClientNeverFollowsARedirect(t *testing.T) {
+	t.Parallel()
 	_, m := newGateEnv(t)
 	redirect := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		h := http.Header{}
@@ -461,6 +468,7 @@ func TestRevokeEndsRequestsInFlightAndRefusesLaterOnes(t *testing.T) {
 // Track first, then read the gate: a request tracked just before the revoke is
 // cancelled even if it has not started to read.
 func TestTrackThenGateCancelsARequestTrackedBeforeTheRevoke(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, m := newGateEnv(t)
 	tctx, release, err := m.Track(ctx, "hevy_like")
@@ -481,6 +489,7 @@ func TestTrackThenGateCancelsARequestTrackedBeforeTheRevoke(t *testing.T) {
 
 // A token for a refused request is never read: the source is not called.
 func TestRefusedRequestNeverAsksForTheToken(t *testing.T) {
+	t.Parallel()
 	_, m := newGateEnv(t)
 	calls := 0
 	c, _ := NewScopedClient(m, hevyLike, func(context.Context) (sealbox.Secret, error) {
@@ -496,6 +505,7 @@ func TestRefusedRequestNeverAsksForTheToken(t *testing.T) {
 }
 
 func TestScopedErrorsCarryNoToken(t *testing.T) {
+	t.Parallel()
 	_, m := newGateEnv(t)
 	boom := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: errors.New("dial " + req.Header.Get("api-key"))}

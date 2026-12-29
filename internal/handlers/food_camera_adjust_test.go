@@ -221,8 +221,13 @@ func TestCameraFoodSearch(t *testing.T) {
 	if len(res) != 8 {
 		t.Fatalf("%d results, want the 8 cap", len(res))
 	}
-	for _, m := range res {
-		if !strings.HasPrefix(m.Ref, "nf:") || m.Per100.Kcal == nil || strings.Contains(m.Name, "porridge") || strings.Contains(m.Name, "empty") || m.Source != "database" {
+	// GYST-181: a weightless My food is now offered first, by the serving, with
+	// no per-100 g figure; every other result is a database row by grams.
+	if res[0].Ref != "hf:1" || res[0].Unit != "serving" || res[0].Per100.Any() || res[0].Note == "" {
+		t.Errorf("first result %+v", res[0])
+	}
+	for _, m := range res[1:] {
+		if !strings.HasPrefix(m.Ref, "nf:") || m.Per100.Kcal == nil || strings.Contains(m.Name, "porridge") || strings.Contains(m.Name, "empty") || m.Source != "database" || m.Unit != "" {
 			t.Errorf("unexpected result %+v", m)
 		}
 	}

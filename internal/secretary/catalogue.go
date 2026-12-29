@@ -162,7 +162,8 @@ func asObject(v any) (map[string]any, error) {
 // depth and whatever Go type produced it: values under "title" (TitleCap), under
 // "name" and "exercise" and the strings of an "exercises" list (NameCap). Every
 // other string only loses its hidden characters, as a backstop for a field the
-// key list does not know.
+// key list does not know. Keys are not cleaned: result keys are fixed literals
+// (doc.go Rules, GYST-170), so a data-keyed map would pass through uncleaned.
 func cleanNames(m map[string]any) {
 	for k, v := range m {
 		m[k] = cleanValue(k, v)
@@ -335,8 +336,8 @@ func (c *Catalogue) Tainted() bool {
 }
 
 // MarkTainted records that this turn read outside text. The assistant also
-// calls it when the history already holds a model answer, which cannot be shown
-// to be clean (fail closed).
+// calls it when the history holds a reply whose own turn was tainted, or one with
+// no stored flag (fail closed, GYST-337).
 func (c *Catalogue) MarkTainted() {
 	c.skippedMu.Lock()
 	c.tainted = true

@@ -1,4 +1,6 @@
 {{define "content"}}
+{{/* GYST-248: a Tasks view is always the current day, so it opts in to the day rollover. */}}
+<div class="tasks-day" hidden data-day-page="{{.Today}}" data-day-tz="{{appTimezone}}" data-day-ends="{{appDayEnds .Today}}"></div>
 <div class="page-head">
   <div>
     <h1 class="page-title">Tasks</h1>

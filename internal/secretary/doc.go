@@ -21,6 +21,12 @@
 //   - Free text written by someone else (an event title, a mail subject, a
 //     name) leaves this package inside an Envelope after Clean. Task, project,
 //     course and workout titles are Jay's own and are cleaned and capped.
+//   - Keys in a tool result are fixed snake_case words written in code, never
+//     data (no name, title, date or any text from Jay, a provider or another
+//     person). A reader that groups by data returns a list of objects such as
+//     {"group": name}. cleanNames cleans values only and relies on this; a
+//     reader that must key by data first adds key cleaning with a fixed
+//     collision rule (GYST-170).
 //   - Logs hold the source, the outcome and the duration. Never a title, a name
 //     or a tool result.
 //   - The guard withholds keys, codes and ID numbers it recognises (see "The
@@ -71,10 +77,11 @@
 //     JSON and a repeated key are hits, because decoding would repair or drop
 //     them before the guard could see them.
 //   - Call order for the turn code (GYST-256): CheckText(question), then
-//     CheckRequest(rules, brief, history), both before the chat row is
+//     CheckRequest(rules, now, history), both before the chat row is
 //     stored, before any log of the text and before the spend reservation
 //     (GYST-199). A refused question is never stored and nothing is written or
-//     logged for it. The brief is passed as its own part, not inside System.
+//     logged for it. The turn passes only the app clock as its own part; the day brief is read
+//     through get_day_brief (GYST-337).
 //     When Cause(ctx) is ErrWithheld the turn answers with its sentence.
 //   - Text over 1 MB, or not valid UTF-8, counts as a hit.
 //   - Logs are counts only: secretary.guard.skip with count=1 for each withheld

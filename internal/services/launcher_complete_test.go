@@ -11,6 +11,7 @@ import (
 // GYST-226 c1 and c5: Complete is the task Today's Now shows, not the first in
 // list order; the confirm text, fields and title trim keep their shape.
 func TestLauncherCompleteMatchesTodayNow(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	for _, task := range []models.Task{
 		{Title: "Alpha fictional", Status: "pending", DueDate: "2026-10-05", RepeatType: "none", Priority: "medium", ReminderTime: "18:00"},
@@ -54,6 +55,7 @@ func TestLauncherCompleteMatchesTodayNow(t *testing.T) {
 // GYST-226 c2: no pending task keeps Complete disabled, even when Today's Now
 // would show a study block or a "continue" suggestion.
 func TestLauncherCompleteDisabledWithStudyData(t *testing.T) {
+	t.Parallel()
 	svc := launcherFixture(t)
 	course := models.Course{Name: "Fictional course", Status: "active"}
 	if err := svc.Repo.CreateCourse(&course); err != nil {
@@ -85,6 +87,7 @@ func TestLauncherCompleteDisabledWithStudyData(t *testing.T) {
 // GYST-226 c3: unreadable prayer or study data must not stop the launcher.
 // Behaviour change: Continue learning stays on /courses when study data errors.
 func TestLauncherOpensWhenPrayerOrStudyUnreadable(t *testing.T) {
+	t.Parallel()
 	for _, table := range []string{"app_settings", "learning_blocks"} {
 		t.Run(table, func(t *testing.T) {
 			svc, database := testServiceDB(t)
@@ -117,6 +120,7 @@ func TestLauncherOpensWhenPrayerOrStudyUnreadable(t *testing.T) {
 
 // GYST-226 c4: building the launcher list writes nothing.
 func TestLauncherCommandsWriteNothing(t *testing.T) {
+	t.Parallel()
 	svc, database := testServiceDB(t)
 	pinUTC(t, svc, "2026-10-05T18:00:00Z")
 	if err := svc.Repo.CreateTask(&models.Task{Title: "Fictional errand", Status: "pending", DueDate: "2026-10-05", RepeatType: "none"}); err != nil {
