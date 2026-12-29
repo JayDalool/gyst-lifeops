@@ -26,8 +26,8 @@ Two procedures:
 ## Before you start
 
 Run everything from the repo root on the host (`/srv/server/repos/gyst-lifeops`).
-Once VN-009 makes `data/` mode `700` and root-owned, commands that read it need
-`sudo`; they are written with `sudo`. Check the one tool this needs:
+Once VN-009 makes `data/` mode `700`, and GYST-111 makes it owned by UID/GID
+10001, commands that read it need `sudo`; they are written with `sudo`. Check the one tool this needs:
 
 ```bash
 command -v sqlite3 && docker compose ps gyst-lifeops
@@ -97,7 +97,11 @@ of rows only, and tell Claude.
 
 ### A4. Boot check (no network, no keys, no ports)
 
+The image runs as UID/GID 10001 (GYST-111), so the scratch `data` must be owned
+by it first, mode staying `700`:
+
 ```bash
+sudo chown -R 10001:10001 "${S:?}/data"
 docker run --rm -d --name gyst-restore-drill --network none -v "${S:?}/data:/app/data" "${IMG:?}"
 sleep 5
 docker logs gyst-restore-drill 2>&1 | grep -E 'Application timezone|running at'
@@ -123,7 +127,7 @@ directory:
 sudo rm -r "${S:?}"
 ```
 
-The boot check wrote files into `$S/data` as root, which is why this needs `sudo`.
+The boot check wrote files into `$S/data` as UID 10001, which is why this needs `sudo`.
 
 ## Part B. A real restore (only when needed)
 
@@ -215,7 +219,7 @@ if [ "$(docker inspect -f '{{.State.Status}}' gyst-lifeops)" != exited ]; then
 elif ! sudo test -f data/lifeops.db; then
   echo "STOP: data/lifeops.db is absent. B4 may already have run. Existing pre-restore directories:"
   sudo sh -c 'ls -d data/backups/pre-restore-*'
-  echo "Do not run B4 again. If the live database was lost (no live file ever), set OWN=0:0 MODE=600 and go to B5."
+  echo "Do not run B4 again. If the live database was lost (no live file ever), set OWN=10001:10001 MODE=600 and go to B5."
 else
   T=$(date -u +%Y%m%dT%H%M%SZ)
   OLD=data/backups/pre-restore-$T
@@ -259,7 +263,7 @@ deleted by hand.
 )
 ```
 
-The output must match the owner and mode printed in B4. (If the live file never existed, use `OWN=0:0 MODE=600`.)
+The output must match the owner and mode printed in B4. (If the live file never existed, use `OWN=10001:10001 MODE=600`.)
 
 ### B6. Check before you start
 
@@ -403,8 +407,8 @@ work": a deleted mark closes sends, which is the safe way to fail.
 
 ## Later changes to this runbook
 
-- After VN-076 (non-root container), the scratch `$S/data` must be owned by UID
-  10001 (`sudo chown -R 10001 "$S/data"` before A4).
+- Done in GYST-111 (non-root container): A4 chowns the scratch `$S/data` to
+  10001:10001 before the boot check, and the B4/B5 fallback owner is 10001:10001.
 - After GYST-071 (healthcheck command), the A4 boot check can call
   `/app/lifeops healthcheck` instead of reading log lines.
 - After GYST-069 (off-host backups), an off-host copy is decrypted on a trusted

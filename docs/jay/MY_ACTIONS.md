@@ -1,3 +1,5 @@
+- [ ] GYST-111 · at deploy: backup, stop app, chown data to 10001, start, check id -u · docs/runbooks/non-root.md
+- [ ] GYST-111 · decide: should image-smoke be a required check? · https://github.com/JayDalool/gyst-lifeops/pull/446
 - [ ] GYST-171 · after deploy: no stale CSS/JS; repeat load fetches nothing new · https://github.com/JayDalool/gyst-lifeops/pull/413
 - [ ] GYST-171 · at deploy: reload Caddy with new Caddyfile, then measure repeat load · docs/runbooks/deploy.md
 - [ ] GYST-325 · After deploy: reconnect company mailbox, set Ask every time, send one test mail to yourself · /settings#integrations

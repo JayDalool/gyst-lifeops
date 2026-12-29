@@ -72,6 +72,8 @@ docker compose up -d gyst-lifeops
 
 Then repeat the checks in step 4 against the rollback commit, skipping the "image must differ" check (the rollback image is the recorded one). Rollback is a redeploy of the recorded commit; it does not touch the database.
 
+**Rolling back to a commit before GYST-111 (the app ran as root there):** this is Jay's step, because it touches `data/` ownership. Stop the app, `sudo chown -R 0:0 data`, then start the old image: the old image runs as root, and the key and credential files must belong to the process user (GYST-201). Before any roll-forward to the non-root image, stop the app again and `sudo chown -R 10001:10001 data` (mode stays `700`) first. Files the root image created (`-wal`, `-shm`, backups, `ai_settings.key`) are root-owned and the non-root app fails with `permission denied` or `readonly database` on them. Steps: `docs/runbooks/non-root.md`.
+
 After the rollback checks pass, return the deploy checkout to master so the next `git pull --ff-only origin master` works:
 
 ```bash

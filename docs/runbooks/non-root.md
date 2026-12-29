@@ -27,8 +27,10 @@ cannot be written by 10001). It never falls back to root.
 
 1. `docker compose stop gyst-lifeops`.
 2. Start the recorded `gyst-lifeops:rollback-<sha>` image (or rebuild the old
-   commit as in `deploy.md` step 5). Root can read 10001-owned files, so no
-   chown is needed to roll back.
+   commit as in `deploy.md` step 5). Run `sudo chown -R 0:0 data` first: root
+   can read 10001-owned files, but the key and credential files must belong to
+   the process user (GYST-201), so a root image on 10001-owned files loses the
+   AI key, mail key and connection credentials.
 3. While it runs as root, new files it creates (`lifeops.db-wal`, `-shm`, new
    backups, `ai_settings.key`) are owned by root.
 
@@ -46,12 +48,10 @@ the B4/B5 fallback (`OWN=10001:10001 MODE=600`) follow this.
 
 ## Checks
 
-- Local (agent, done): steps read against `Dockerfile` (runtime stage creates
-  `/app/data` root-owned today; the 10001 `USER`/chown lands with the Dockerfile
-  change) and `docker-compose.yml` (bind mount, no `user:`). A local build of the
-  image started with `--user 10001:10001`, `--network none`, an empty
-  world-writable scratch dir and no env: `id -u` printed 10001 and
-  `lifeops healthcheck` exited 0. CI job `image-smoke` repeats this with a
-  10001-owned 700 dir.
+- Local (agent): steps read against `Dockerfile` (runtime stage creates group
+  and user 10001, `/app/data` owned 10001:10001 mode 700, `USER 10001:10001`)
+  and `docker-compose.yml` (bind mount, no `user:`). CI job `image-smoke` builds
+  the image and starts it with no `--user`, on a 10001-owned 700 dir. The Docker
+  build runs only in CI.
 - Live host (PENDING Jay): the `stat` before/after in the steps above on the
   real `data/`, and the roll back / roll forward round trip. Not run by an agent.

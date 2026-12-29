@@ -292,6 +292,11 @@ The app container has a Docker healthcheck (GYST-VN-016): every 30 s it runs
 has no curl). Docker only marks the container unhealthy; it does not restart
 it. Both containers use the `json-file` log driver capped at 10 MB x 5 files.
 
+The app container runs as fixed UID/GID 10001 (GYST-111; `USER 10001:10001` in
+the Dockerfile, no host account). It owns only `data/` (mode 700); the binary,
+`web`, migrations and seeds stay root-owned and read-only to it. Compose and
+Caddy set no `user:`. Runbook: docs/runbooks/non-root.md.
+
 The root-scoped service worker caches the application shell and handles prayer
 push payloads. `push_subscriptions` stores browser endpoints/keys, while the
 unique `push_deliveries` key prevents duplicate sends across scheduler ticks and
@@ -799,7 +804,7 @@ Summary remains the M1 preview. See [the contract](HEALTH_CORE.md) for details.
 the API key as AES-256-GCM ciphertext and nonce. The provider is the AAD, so a
 ciphertext can't be moved to another provider. The 32-byte data key lives in
 `ai_settings.key` beside the SQLite file (a regular file, never a link, 0600,
-owned by the server's user, root in Docker; created O_EXCL on first save, the
+owned by the server's user, UID 10001 in Docker; created O_EXCL on first save, the
 file and folder fsynced), not in the database, so backups carry ciphertext only. `Handler.coach()`
 resolves the Coach provider on each request: the environment (`Handler.Coach`,
 `AIEnvManaged`) wins, otherwise `Service.AIEffective()` decrypts the saved key.
