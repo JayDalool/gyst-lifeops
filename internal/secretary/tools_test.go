@@ -970,3 +970,125 @@ func TestGetPrayerTimesIshaAfterMidnight(t *testing.T) {
 		t.Fatalf("Fajr flagged next_day: %v", fajr)
 	}
 }
+
+// GYST-356 (S11): a row made from a tainted card taints the turn when a list
+// tool returns it, whatever the scope; clean, hidden and past-limit rows do not.
+func flagTasks(t *testing.T, e *secretarytest.Env, title string) {
+	t.Helper()
+	res, err := e.DB.Exec(`UPDATE tasks SET secretary_tainted = 1 WHERE title = ?`, title)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("%q matched %d rows", title, n)
+	}
+}
+
+func TestListTasksTaintsTurnByTaskIDInEveryScope(t *testing.T) {
+	for _, tc := range []struct{ scope, title string }{
+		{"late", "Renew library card"},
+		{"week", "Call the dentist"},
+		{"today", "Draft the <b>report</b> & send"},
+		{"no_date", "Sort the photos"},
+		{"week", "Water the plants"}, // repeating: its occurrences carry the one task id
+	} {
+		t.Run(tc.scope+"/"+tc.title, func(t *testing.T) {
+			e := secretarytest.New(t)
+			e.SeedTasks()
+			cat := catalogue(t, e)
+			run(t, cat, "list_tasks", `{"scope":"`+tc.scope+`"}`)
+			if cat.Tainted() {
+				t.Fatal("clean tasks tainted the turn")
+			}
+			flagTasks(t, e, tc.title)
+			cat = catalogue(t, e)
+			run(t, cat, "list_tasks", `{"scope":"`+tc.scope+`"}`)
+			if !cat.Tainted() {
+				t.Fatal("a flagged task came back without tainting the turn")
+			}
+		})
+	}
+}
+
+func TestListTasksFlaggedRowOutsideTheResultDoesNotTaint(t *testing.T) {
+	e := secretarytest.New(t)
+	e.SeedTasks()
+	flagTasks(t, e, "Sort the photos") // no due date: not in the "late" scope
+	cat := catalogue(t, e)
+	run(t, cat, "list_tasks", `{"scope":"late"}`)
+	if cat.Tainted() {
+		t.Fatal("a flagged task that was not returned tainted the turn")
+	}
+	// Past the limit: the model never sees it.
+	cat = catalogue(t, e)
+	run(t, cat, "list_tasks", `{"scope":"no_date","limit":1}`)
+	if !cat.Tainted() {
+		t.Fatal("the single returned flagged task did not taint")
+	}
+	e2 := secretarytest.New(t)
+	e2.SeedTasks()
+	flagTasks(t, e2, "Book a table")
+	cat = catalogue(t, e2)
+	run(t, cat, "list_tasks", `{"scope":"week","limit":1}`)
+	if cat.Tainted() {
+		t.Fatal("a flagged task past the limit tainted the turn")
+	}
+}
+
+func TestListTasksHiddenFlaggedRowDoesNotTaint(t *testing.T) {
+	e := secretarytest.New(t)
+	addTask(t, e, "Your sign-in code is 482913", secretarytest.Today, "")
+	flagTasks(t, e, "Your sign-in code is 482913")
+	cat := catalogue(t, e)
+	run(t, cat, "list_tasks", `{}`)
+	if cat.Tainted() {
+		t.Fatal("a row hidden as sensitive tainted the turn")
+	}
+}
+
+func TestListTasksLookupErrorTaints(t *testing.T) {
+	e := secretarytest.New(t)
+	e.SeedTasks()
+	// The listing still works without the column only if it is not read; dropping it
+	// makes the flag lookup fail while the list queries (explicit columns) succeed.
+	if _, err := e.DB.Exec(`ALTER TABLE tasks DROP COLUMN secretary_tainted`); err != nil {
+		t.Fatal(err)
+	}
+	cat := catalogue(t, e)
+	run(t, cat, "list_tasks", `{}`)
+	if !cat.Tainted() {
+		t.Fatal("a failed flag lookup did not taint (fail closed)")
+	}
+}
+
+func TestListProjectsTaintsTurnByProjectID(t *testing.T) {
+	e := secretarytest.New(t)
+	p := e.SeedProjects()
+	cat := catalogue(t, e)
+	run(t, cat, "list_projects", `{"state":"all"}`)
+	if cat.Tainted() {
+		t.Fatal("clean projects tainted the turn")
+	}
+	// A flagged task with the same id must not taint a project listing.
+	if _, err := e.DB.Exec(`UPDATE tasks SET secretary_tainted = 1`); err != nil {
+		t.Fatal(err)
+	}
+	cat = catalogue(t, e)
+	run(t, cat, "list_projects", `{"state":"all"}`)
+	if cat.Tainted() {
+		t.Fatal("a flagged task tainted list_projects")
+	}
+	if _, err := e.DB.Exec(`UPDATE projects SET secretary_tainted = 1 WHERE id = ?`, p.Planned); err != nil {
+		t.Fatal(err)
+	}
+	cat = catalogue(t, e)
+	run(t, cat, "list_projects", `{"state":"active"}`)
+	if cat.Tainted() {
+		t.Fatal("a flagged planned project tainted an active-only listing")
+	}
+	cat = catalogue(t, e)
+	run(t, cat, "list_projects", `{"state":"planned"}`)
+	if !cat.Tainted() {
+		t.Fatal("a flagged project came back without tainting the turn")
+	}
+}

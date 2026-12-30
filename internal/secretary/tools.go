@@ -155,11 +155,34 @@ func (c *Catalogue) listTasks(_ context.Context, input json.RawMessage) (any, er
 	}
 	c.noteSkips(hidden)
 	out := kept[:min(len(kept), limit)]
+	c.taintIfCardText(out, c.deps.Service.Repo.SecretaryTaintedTaskIDs)
 	res := map[string]any{"scope": in.Scope, "date": today.Date, "weekday": today.Weekday, "total": len(kept), "tasks": out, "more": len(kept) - len(out)}
 	if hidden > 0 {
 		res["hidden_sensitive"] = hidden
 	}
 	return res, nil
+}
+
+// taintIfCardText marks the turn tainted when a row that reaches the model was
+// created from a tainted Secretary card (GYST-356, S11): its text came from outside
+// and must stay marked when it comes back, even after Clear. Matching is by row id,
+// so every scope (late, today, week, no_date, repeating occurrences) is covered.
+// A failed lookup taints too (fail closed, as brief.go does).
+func (c *Catalogue) taintIfCardText(out []map[string]any, load func() (map[int64]bool, error)) {
+	if len(out) == 0 {
+		return
+	}
+	ids, err := load()
+	if err != nil {
+		c.MarkTainted()
+		return
+	}
+	for _, m := range out {
+		if id, _ := m["id"].(int64); ids[id] {
+			c.MarkTainted()
+			return
+		}
+	}
 }
 
 // privacyOf names a project's effective privacy. Local-only wins over private
@@ -229,6 +252,7 @@ func (c *Catalogue) listProjects(_ context.Context, input json.RawMessage) (any,
 	}
 	c.noteSkips(hidden)
 	out := kept[:min(len(kept), limit)]
+	c.taintIfCardText(out, repo.SecretaryTaintedProjectIDs)
 	res := map[string]any{"state": in.State, "projects": out, "more": len(kept) - len(out)}
 	if hidden > 0 {
 		res["hidden_sensitive"] = hidden

@@ -86,7 +86,9 @@ func safeError(err error) error {
 }
 
 // outsideReaders are the tools that read text other people wrote (S11). A call
-// taints the turn even when the result holds no event.
+// taints the turn even when the result holds no event. S11 also covers text that
+// came back from a stored card: list_tasks and list_projects taint the turn when a
+// returned row was created from a tainted card (GYST-356), so they are not listed here.
 var outsideReaders = map[string]bool{"get_day_brief": true, "list_mail": true}
 
 type gateKey struct{}
