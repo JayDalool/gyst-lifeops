@@ -169,6 +169,19 @@ func TestSettingsSpendLevels(t *testing.T) {
 	}
 }
 
+// GYST-203 c3 (Jay's wording, 2026-11-30): the ledger can't tell included
+// credits from paid spend, so the card says so and points to the Console.
+func TestSettingsSpendSaysItCannotTellCreditsFromPaid(t *testing.T) {
+	f := newSpendFixture(t)
+	wantAll(t, f.settings(t), "Estimated use at list price.", "can't tell included credits from paid", "Billing page in the Console is the record")
+	f2 := newSpendFixture(t)
+	f2.seed(t, "coach", "claude-sonnet-5-5", "settled", 5_000_000, 5_000_000, time.Hour)
+	if _, err := f2.db.Exec(`DROP TABLE ai_spend_corrections`); err != nil {
+		t.Fatal(err)
+	}
+	wantNone(t, f2.settings(t), "list price")
+}
+
 func TestSettingsSpendBarIsCappedAtThirty(t *testing.T) {
 	f := newSpendFixture(t)
 	f.seed(t, "coach", "claude-sonnet-5-5", "settled", 31_000_000, 31_000_000, time.Hour)
