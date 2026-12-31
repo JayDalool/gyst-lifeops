@@ -12,7 +12,8 @@ first (RULES 3.1). Agents do not run these steps.
 ## Roll forward to the non-root image
 
 1. `getent passwd 10001` prints nothing (no host account uses the id).
-2. `lifeops backup`; `docker tag <current image> gyst-lifeops:rollback-<sha>`.
+2. `docker compose exec -T gyst-lifeops /app/lifeops backup`; then
+   `docker tag <current image> gyst-lifeops:rollback-<sha>`.
 3. `docker compose build gyst-lifeops && docker compose stop gyst-lifeops`.
 4. `sudo stat -c '%u:%g %a %n' data data/*` (record "before").
 5. `sudo chown -R 10001:10001 data && sudo chmod 700 data`.
@@ -26,12 +27,14 @@ cannot be written by 10001). It never falls back to root.
 ## Roll back to the root image
 
 1. `docker compose stop gyst-lifeops`.
-2. Start the recorded `gyst-lifeops:rollback-<sha>` image (or rebuild the old
-   commit as in `deploy.md` step 5). Run `sudo chown -R 0:0 data` first: root
-   can read 10001-owned files, but the key and credential files must belong to
-   the process user (GYST-201), so a root image on 10001-owned files loses the
-   AI key, mail key and connection credentials.
-3. While it runs as root, new files it creates (`lifeops.db-wal`, `-shm`, new
+2. `sudo chown -R 0:0 data`. Root can read 10001-owned files, but the key and
+   credential files must belong to the process user (GYST-201), so a root image
+   on 10001-owned files loses the AI key, mail key and connection credentials.
+3. Start the recorded image: `img=$(docker compose config --images)`, then
+   `docker tag gyst-lifeops:rollback-<sha> "$img"` and
+   `docker compose up -d --no-build gyst-lifeops`. (Or rebuild the old commit as
+   in `deploy.md` step 5.)
+4. While it runs as root, new files it creates (`lifeops.db-wal`, `-shm`, new
    backups, `ai_settings.key`) are owned by root.
 
 ## Before any roll-forward after a rollback

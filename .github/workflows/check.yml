@@ -190,8 +190,8 @@ jobs:
         run: sh scripts/check-caddy-cache.sh
 
   # GYST-111: the image must start as the fixed non-root UID 10001. Runs the image
-  # with --user 10001:10001 and a synthetic, empty data dir: no env, no secrets, no
-  # ports, no network. A normal job, not a required check (Jay, answer 109).
+  # without --user (its own USER decides) on a synthetic, empty data dir: no
+  # secrets, no ports, no network. A normal job, not a required check (Jay, answer 109).
   image-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -201,11 +201,24 @@ jobs:
       - name: Build the image
         run: docker build --build-arg GIT_COMMIT="$GITHUB_SHA" -t gyst-smoke .
 
+      # c1: the process user can write nothing under /app except /app/data, and
+      # /app/data itself is 10001:10001 mode 700. find -writable tests the image's
+      # own user (no --user), so a stray writable file fails the job. Bounded.
+      - name: Nothing writable outside /app/data
+        run: |
+          set -eu
+          [ "$(timeout 60 docker run --rm --network none --entrypoint id gyst-smoke -u)" = "10001" ]
+          bad=$(timeout 60 docker run --rm --network none --entrypoint find gyst-smoke \
+            /app -writable -not -path /app/data -not -path '/app/data/*')
+          [ -z "$bad" ] || { echo "writable for 10001 outside /app/data:"; echo "$bad"; exit 1; }
+          [ "$(timeout 60 docker run --rm --network none --entrypoint stat gyst-smoke \
+            -c '%u:%g %a' /app/data)" = "10001:10001 700" ]
+
       - name: Start as UID 10001 on an empty data dir
         run: |
           set -eu
           mkdir smoke-data
-          # chmod first: once root-owned for 10001, the runner user cannot chmod it.
+          # chmod first: once chowned to 10001, the runner user cannot chmod it.
           chmod 700 smoke-data
           sudo chown 10001:10001 smoke-data
           # No --user: the image's own USER must make it 10001 (GYST-111).
@@ -227,6 +240,33 @@ jobs:
             sleep 2
           done
           [ -n "$ok" ] || { docker logs "$c"; exit 1; }
+
+      # c3: a backup of the synthetic database must pass SQLite's integrity check.
+      - name: Backup verifies with integrity_check
+        run: |
+          set -eu
+          out=$(timeout 60 docker exec "gyst-smoke-$GITHUB_RUN_ID" /app/lifeops backup 2>&1) \
+            || { echo "$out"; exit 1; }
+          echo "$out"
+          echo "$out" | grep -F "integrity_check ok"
+
+      # c4: a data dir the image user cannot write must make startup fail, never
+      # fall back to root. rc 0 (started) and 124 (timeout killed it, so it hung)
+      # both fail the job; only a real non-zero exit with a permission error passes.
+      - name: Root-owned data dir fails startup
+        run: |
+          set -eu
+          mkdir smoke-root-data
+          chmod 700 smoke-root-data
+          sudo chown 0:0 smoke-root-data
+          rc=0
+          out=$(timeout 90 docker run --rm --network none \
+            -e DB_PATH=/app/data/lifeops.db \
+            -v "$PWD/smoke-root-data:/app/data" gyst-smoke 2>&1) || rc=$?
+          echo "$out"
+          echo "exit code: $rc"
+          [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]
+          echo "$out" | grep -iF "permission denied"
 
       - name: Remove the container
         if: always()

@@ -66,8 +66,9 @@ when it is removed.
   It is never logged. A key file that is missing, not 32 bytes, not a regular
   file (a symlink is refused), readable by group or other, or owned by a
   different user than the server process is treated as "no key", and a save
-  fails with a fixed message. In Docker the server runs as root (the Dockerfile
-  has no USER line and compose sets no user), so the file must be owned by root.
+  fails with a fixed message. In Docker the server runs as UID/GID 10001 (the
+  Dockerfile's USER line; compose sets no user), so the file must be owned by
+  10001.
 - **Tampering.** A ciphertext that fails authentication (or a missing key file)
   counts as not configured: the Coach stays off and Settings says the saved
   key can't be read and to enter it again.
@@ -76,8 +77,8 @@ when it is removed.
 - **Backups and restore.** `lifeops backup` (VACUUM INTO) copies the database
   only, so a backup holds the ciphertext and never the data key. After a
   restore, either put the original `ai_settings.key` back beside the database
-  as a regular file (not a link), mode 0600, owned by root (the container's
-  user: `chown root` and `chmod 600`; keep a copy somewhere private, with the
+  as a regular file (not a link), mode 0600, owned by 10001 (the container's
+  user: `chown 10001:10001` and `chmod 600`, as the restore runbook does for the data dir; keep a copy somewhere private, with the
   same care as the database) or enter the
   API key again in Settings. Without the key file the saved key is unreadable,
   and the next save creates a new key file. Do not copy `ai_settings.key` into
