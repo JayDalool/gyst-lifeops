@@ -180,8 +180,11 @@ func TestSavedFoodLabelledOnEverySurface(t *testing.T) {
 			}
 			// the real Plan page, with a cycle and a past complete day
 			plan := estGetPage(t, h, "/health/plan")
-			if got := strings.Contains(plan, "Includes AI estimates on 1 of 1 days counted"); got != labelled {
-				t.Errorf("Plan page labelled = %v, want %v", got, labelled)
+			if got := strings.Contains(plan, "Calories include AI estimates on 1 of 1 days counted"); got != want.Kcal {
+				t.Errorf("Plan page calories note = %v, want %v", got, want.Kcal)
+			}
+			if got := strings.Contains(plan, "Protein includes AI estimates on 1 of 1 days counted"); got != want.ProteinG {
+				t.Errorf("Plan page protein note = %v, want %v", got, want.ProteinG)
 			}
 			// Swap/Add list and the diary search
 			var list []photoMatch

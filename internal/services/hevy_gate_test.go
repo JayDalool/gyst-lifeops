@@ -59,6 +59,7 @@ func hevyEnv(t *testing.T, rec http.RoundTripper) (*credEnv, *Service, *Integrat
 }
 
 func TestHevyThroughTheScopedClientSendsTodaysRequestsOnly(t *testing.T) {
+	t.Parallel()
 	rec := &hevyRecorder{}
 	_, svc, _ := hevyEnv(t, rec)
 	if err := svc.SyncTraining(context.Background()); err != nil {
@@ -80,6 +81,7 @@ func TestHevyThroughTheScopedClientSendsTodaysRequestsOnly(t *testing.T) {
 }
 
 func TestHevyRevokedSyncsNothing(t *testing.T) {
+	t.Parallel()
 	rec := &hevyRecorder{}
 	_, svc, m := hevyEnv(t, rec)
 	if _, err := m.Revoke(context.Background(), IntegrationHevy); err != nil {
@@ -129,6 +131,7 @@ func TestHevyRevokeMidSyncSavesNothingAndNoFailureRow(t *testing.T) {
 }
 
 func TestHevyOnAScopedClientRefusesAForeignPath(t *testing.T) {
+	t.Parallel()
 	rec := &hevyRecorder{}
 	_, _, m := hevyEnv(t, rec)
 	hc, _ := NewScopedClient(m, HevyProfile(), func(context.Context) (sealbox.Secret, error) {
@@ -149,6 +152,7 @@ func TestHevyOnAScopedClientRefusesAForeignPath(t *testing.T) {
 // Links of a revoked provider are refused before any request, for each
 // provider the link sync supports.
 func TestRevokedLinkProviderMakesNoRequestAndSavesNothing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range syncCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := syncService(t, tc)

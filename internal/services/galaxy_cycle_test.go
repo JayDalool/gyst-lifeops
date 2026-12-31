@@ -59,6 +59,7 @@ func planetKeys(t *testing.T, p models.GalaxyPlanet) []string {
 
 // Without a cycle the Galaxy data is exactly what the parent links say.
 func TestGalaxyDataAcyclicUnchanged(t *testing.T) {
+	t.Parallel()
 	svc, database := serviceWithDB(t)
 	a := galaxyProject(t, svc, "Fictional Atlas", 0)
 	b := galaxyProject(t, svc, "Orbit Alpha", a.ID)
@@ -95,6 +96,7 @@ func TestGalaxyDataAcyclicUnchanged(t *testing.T) {
 // A parent cycle has no root; its lowest ID becomes the planet and the other a
 // moon, so neither world disappears.
 func TestGalaxyDataShowsParentCycle(t *testing.T) {
+	t.Parallel()
 	svc, database := serviceWithDB(t)
 	a := galaxyProject(t, svc, "Fictional Atlas", 0)
 	b := galaxyProject(t, svc, "Orbit Alpha", a.ID)
@@ -117,6 +119,7 @@ func TestGalaxyDataShowsParentCycle(t *testing.T) {
 
 // A phase named like its main used to be linked to itself and vanish.
 func TestImportMarkdownPhaseNamedLikeMainKeepsMainAsParent(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	if _, err := svc.ImportRoadmapMarkdown("# Goal: Fictional\n\n## Fictional Atlas\n\n### Fictional Atlas\n"); err != nil {
 		t.Fatalf("import: %v", err)

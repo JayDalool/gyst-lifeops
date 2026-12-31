@@ -37,6 +37,8 @@ func newInbox(t *testing.T, env *jobsEnv) *JobInbox {
 }
 
 func TestInboxSameEventThreeTimesIsOneJobOneRun(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	env := newJobsEnv(t)
 	in := newInbox(t, env)
 	at := inboxNow.Add(-time.Minute)
@@ -78,6 +80,7 @@ func TestInboxSameEventThreeTimesIsOneJobOneRun(t *testing.T) {
 
 // Ten goroutines over two pools on one file.
 func TestInboxConcurrentTwoPools(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	d2, err := db.Open(env.Path)
 	if err != nil {
@@ -113,6 +116,7 @@ func TestInboxConcurrentTwoPools(t *testing.T) {
 }
 
 func TestInboxRefusals(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	in := newInbox(t, env)
 	ctx := context.Background()
@@ -154,6 +158,7 @@ func TestInboxRefusals(t *testing.T) {
 
 // The SQL, not only the Go check, refuses a pre-restore event.
 func TestInboxSQLRefusesPreRestoreEvent(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	env.Repo.HoldJobs(context.Background(), inboxNow, env.Gate.ID, 0)
 	_, err := env.DB.Exec(`INSERT INTO job_webhook_events (source,event_hash,event_at,received_at) VALUES ('s',?,?,?)`,
@@ -165,6 +170,7 @@ func TestInboxSQLRefusesPreRestoreEvent(t *testing.T) {
 
 // Only a hash is stored: the provider id appears in no table.
 func TestInboxStoresOnlyAHash(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	in := newInbox(t, env)
 	const marker = "PROVIDER-ID-MARKER-7731"
@@ -188,6 +194,7 @@ func TestInboxStoresOnlyAHash(t *testing.T) {
 
 // An effect job from a webhook takes the signed time for due and expiry, not now.
 func TestInboxEffectJobFollowsSignedTime(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	in := NewJobInbox(env.Repo, func() time.Time { return inboxNow })
 	in.RegisterWebhookSource(WebhookSource{Name: "eff_src", Kind: "probe.effect", Lane: "normal", Class: "effect", Expiry: time.Hour,
@@ -208,6 +215,7 @@ func TestInboxEffectJobFollowsSignedTime(t *testing.T) {
 
 // ---- crash and two-process cases ----
 
+// Not parallel (GYST-329): child-process entry point, not a real test.
 func TestInboxChild(t *testing.T) {
 	if os.Getenv("GYST_INBOX_CHILD") != "1" {
 		t.Skip("child process only")
@@ -242,6 +250,7 @@ func spawnInboxChild(path string, extra ...string) *exec.Cmd {
 
 // A kill before the commit leaves none; after it, both. The next delivery makes exactly one.
 func TestInboxCrashIsNoneOrBoth(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		point string
 		rows  int
@@ -268,6 +277,7 @@ func TestInboxCrashIsNoneOrBoth(t *testing.T) {
 // Two processes: the first is stopped inside its transaction (uncommitted);
 // the second delivers the same event and waits for the write lock, then sees it.
 func TestInboxTwoProcessesFirstUncommitted(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	a := spawnInboxChild(env.Path, "JOBS_PAUSE=in_webhook_tx")
 	a.Start()
@@ -318,6 +328,7 @@ func scanInboxCallers(fset *gotoken.FileSet, name string, src any) (calls, regis
 }
 
 func TestWebhookCallersRegisterASource(t *testing.T) {
+	t.Parallel()
 	fset := gotoken.NewFileSet()
 	type pkgCount struct{ calls, regs int }
 	pkgs := map[string]*pkgCount{}
@@ -342,6 +353,7 @@ func TestWebhookCallersRegisterASource(t *testing.T) {
 }
 
 func TestWebhookGuardSeesPlantedCode(t *testing.T) {
+	t.Parallel()
 	fset := gotoken.NewFileSet()
 	bad := `package x
 func route(in interface{ AcceptWebhook() }) { in.AcceptWebhook() }`
@@ -358,6 +370,7 @@ func setup(in interface{ RegisterWebhookSource() }) { in.RegisterWebhookSource()
 // Today's /api/automation/events rule is pinned and left alone (c3 is record
 // only there): the same event id three times is one stored row.
 func TestAutomationDuplicateRuleStaysTheSame(t *testing.T) {
+	t.Parallel()
 	svc, _ := autoSvc(t)
 	in := AutomationEventInput{EventID: "dup-1", WorkflowID: "wf_backup", Status: "started", OccurredAt: autoPinned.Format(time.RFC3339)}
 	results := []string{}

@@ -399,6 +399,10 @@ type DiaryItemInsert struct {
 	// AIKept is the per-value decision made at confirmation (GYST-195); the
 	// zero value writes four NULLs.
 	AIKept models.AIKept
+	// Mirror, when set, is the My food's catalogue version this item points at:
+	// it is made current inside the meal's transaction and FoodID, FoodVersion
+	// and NutritionProv are taken from it (GYST-181).
+	Mirror *models.NutritionFood
 }
 
 // DiaryMealInsert is the meal row for CreateMealWithItems.
@@ -426,6 +430,14 @@ func (r *Repository) CreateMealWithItems(ctx context.Context, m DiaryMealInsert,
 		}
 		created = true
 		for _, it := range items {
+			if it.Mirror != nil {
+				food, e := upsertNutritionFoodTx(ctx, conn, *it.Mirror, m.CreatedAt)
+				if e != nil {
+					return e
+				}
+				id, ver := food.ID, food.Version
+				it.FoodID, it.FoodVersion, it.NutritionProv = &id, &ver, food.DataProvenance
+			}
 			var est models.Nutrients
 			if it.AIEst != nil {
 				est = *it.AIEst

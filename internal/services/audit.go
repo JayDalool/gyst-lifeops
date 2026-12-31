@@ -141,6 +141,11 @@ var auditSecretMarkers = []string{
 	"x-api-key", "private_key", "private-key", "$2a$", "$2b$", "$2y$",
 }
 
+// Benign words that merely contain a marker ("secretary" holds "secret").
+// GYST-278: they are removed before the marker scan so a Secretary turn label
+// is not redacted; a real key next to them ("secretary_token") still is.
+var auditBenignWords = strings.NewReplacer("secretaries", " ", "secretary", " ", "tokenizers", " ", "tokenizer", " ")
+
 // Value shapes that look like a credential whatever the words around them.
 var auditSecretShapes = regexp.MustCompile(
 	`[A-Za-z0-9+/=_.-]{32,}` + // long opaque run: base64, base64url, hex, hashes
@@ -217,8 +222,9 @@ func validateAudit(e repository.AuditEvent) error {
 func sanitizeAuditDetail(s string) string {
 	s = stripAuditRunes(strings.ToValidUTF8(s, ""))
 	norm := normalizeForAudit(s)
+	words := auditBenignWords.Replace(norm)
 	for _, m := range auditSecretMarkers {
-		if strings.Contains(norm, m) {
+		if strings.Contains(words, m) {
 			return auditRedacted
 		}
 	}

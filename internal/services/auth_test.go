@@ -29,6 +29,7 @@ func testAuthConfig(t *testing.T, password string) AuthConfig {
 }
 
 func TestVerifyPassword(t *testing.T) {
+	t.Parallel()
 	config := testAuthConfig(t, "correct horse battery staple")
 
 	if err := config.VerifyPassword("correct horse battery staple"); err != nil {
@@ -57,6 +58,7 @@ func TestUnconfiguredPasswordFailsClosed(t *testing.T) {
 }
 
 func TestSessionLifecycle(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 
 	rawToken, expiresAt, err := service.CreateSession()
@@ -83,6 +85,7 @@ func TestSessionLifecycle(t *testing.T) {
 }
 
 func TestValidateSessionRejectsUnknownAndEmptyTokens(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 
 	if err := service.ValidateSession(""); !errors.Is(err, ErrNoSession) {
@@ -97,6 +100,7 @@ func TestValidateSessionRejectsUnknownAndEmptyTokens(t *testing.T) {
 // of the database - a backup, a stolen disk - must not be able to mint a
 // cookie from what is stored.
 func TestRawTokenIsNeverStored(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	repo := service.Repo
 
@@ -122,6 +126,7 @@ func TestRawTokenIsNeverStored(t *testing.T) {
 }
 
 func TestSessionsAreUnique(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 
 	seen := map[string]bool{}
@@ -138,6 +143,7 @@ func TestSessionsAreUnique(t *testing.T) {
 }
 
 func TestExpiredSessionIsRejectedAndRemoved(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	repo := service.Repo
 
@@ -166,6 +172,7 @@ func TestExpiredSessionIsRejectedAndRemoved(t *testing.T) {
 // TestRollingExpiryIsThrottled pins the behaviour the review asked for: the
 // session rolls forward, but not with a database write on every request.
 func TestRollingExpiryIsThrottled(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	repo := service.Repo
 
@@ -221,6 +228,7 @@ func TestRollingExpiryIsThrottled(t *testing.T) {
 }
 
 func TestSweepExpiredSessionsLeavesLiveOnes(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	repo := service.Repo
 
@@ -337,6 +345,7 @@ func TestSessionSweeperDeletesExpiredOnTick(t *testing.T) {
 }
 
 func TestSessionSweeperDoesNothingWithoutTick(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := sweeperFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := runOnTicks(ctx, svc, make(chan time.Time))
@@ -348,6 +357,7 @@ func TestSessionSweeperDoesNothingWithoutTick(t *testing.T) {
 }
 
 func TestSweepSessionsAtStartSweepsSynchronously(t *testing.T) {
+	t.Parallel()
 	svc, _, live := sweeperFixture(t)
 	svc.SweepSessionsAtStart()
 	if n, _ := svc.Repo.CountSessions(); n != 1 {
@@ -382,6 +392,7 @@ func TestSessionSweeperContinuesAfterError(t *testing.T) {
 // The sweep must never delete a session Validate still accepts: a session
 // lapses exactly at expires_at, and one second earlier it is live.
 func TestSweepExpiredSessionsBoundary(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	now := time.Date(2030, 6, 1, 0, 0, 0, 0, time.UTC)
 	svc.Now = func() time.Time { return now }
@@ -412,6 +423,7 @@ func TestSweepExpiredSessionsBoundary(t *testing.T) {
 }
 
 func TestRunSessionSweeperStopsOnCancel(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := sweeperFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

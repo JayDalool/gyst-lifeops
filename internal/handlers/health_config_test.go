@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -260,5 +261,106 @@ func TestChecklistToggleConcurrent(t *testing.T) {
 	items, _ := h.Service.Repo.ListHealthChecklistItems("2026-10-07")
 	if len(items) != 1 {
 		t.Fatalf("items %+v", items)
+	}
+}
+
+// GYST-181: the weight and the per-100 g basis reach storage through the form
+// handler. The form field and its label are the screen slice; this pins the
+// server side with fictional values.
+func TestFoodsWeightStoredFromTheForm(t *testing.T) {
+	h := testHandler(t)
+	add := url.Values{"name": {"Test powder"}, "serving": {"1 scoop (30 g)"}, "serving_grams": {"40"}, "basis": {"per100"}, "kcal": {"250"}, "active": {"1"}}
+	if w := cfgPost(h, "/health/foods", add, "http://example.com"); w.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d %s", w.Code, w.Body.String())
+	}
+	foods, _ := h.Service.Repo.ListHealthFoods(true)
+	if len(foods) != 1 || foods[0].ServingGrams == nil || *foods[0].ServingGrams != 40 || *foods[0].Kcal != 100 {
+		t.Fatalf("stored %+v", foods)
+	}
+	id := idString(foods[0].ID)
+	// A weight-only edit leaves the values; a blank weight clears it to unknown.
+	if w := cfgPost(h, "/health/foods/"+id, url.Values{"name": {"Test powder"}, "kcal": {"100"}, "serving_grams": {"50"}, "active": {"1"}}, ""); w.Code != http.StatusSeeOther {
+		t.Fatalf("edit: %d", w.Code)
+	}
+	if f, _ := h.Service.Repo.GetHealthFood(foods[0].ID); *f.ServingGrams != 50 || *f.Kcal != 100 {
+		t.Fatalf("weight-only edit: %+v", f)
+	}
+	if w := cfgPost(h, "/health/foods/"+id, url.Values{"name": {"Test powder"}, "kcal": {"100"}, "serving_grams": {""}, "active": {"1"}}, ""); w.Code != http.StatusSeeOther {
+		t.Fatalf("clear: %d", w.Code)
+	}
+	if f, _ := h.Service.Repo.GetHealthFood(foods[0].ID); f.ServingGrams != nil {
+		t.Fatalf("a blank weight must be unknown, got %v", *f.ServingGrams)
+	}
+	bad := url.Values{"name": {"Test bad"}, "serving_grams": {"0"}, "active": {"1"}}
+	if w := cfgPost(h, "/health/foods", bad, "http://example.com"); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Weight is a number of grams from 1 to 5000") {
+		t.Fatalf("weight 0: %d", w.Code)
+	}
+}
+
+// zeroGrams is a "0 g" shown as a weight: a lone 0 (not the end of 10 or 0.5) before " g".
+var zeroGrams = regexp.MustCompile(`(^|[^\d.,])0(\.0)? g\b`)
+
+// GYST-181 c1 and c2 on the screens: a food without a weight shows a blank Weight
+// field, "no weight" in the list and a note on its page, and never "0 g"; the
+// serving text proposes "Use 30 g" but nothing saves it by itself. Fictional values.
+func TestFoodsWeightScreens(t *testing.T) {
+	h := testHandler(t)
+	// A food saved before the change: weightless, with a serving text that names a weight.
+	old := models.HealthFood{Name: "Test scoop", Serving: "1 scoop (30 g)", Kcal: gramsPtr(120), ProteinG: gramsPtr(24), Active: true}
+	if err := h.Service.Repo.CreateHealthFood(&old); err != nil {
+		t.Fatal(err)
+	}
+	list := cfgGet(t, h, "/health/foods")
+	row := list[strings.Index(list, "Test scoop"):]
+	if !strings.Contains(row[:strings.Index(row, "</a>")], "no weight") {
+		t.Error("the list line must say no weight")
+	}
+	for name, body := range map[string]string{"list": list, "page": cfgGet(t, h, "/health/foods/"+idString(old.ID))} {
+		if zeroGrams.MatchString(body) {
+			t.Errorf("%s shows 0 g for an unknown weight", name)
+		}
+		if !strings.Contains(body, `name="serving_grams"`) || !strings.Contains(body, `name="basis"`) {
+			t.Errorf("%s lacks the weight field or the per 100 g choice", name)
+		}
+	}
+	page := cfgGet(t, h, "/health/foods/"+idString(old.ID))
+	if !strings.Contains(page, `name="serving_grams" id="food-serving-grams" inputmode="decimal" autocomplete="off" placeholder="unknown" value=""`) {
+		t.Error("the weight field must be blank, not 0")
+	}
+	// GYST-181 user check: at 375 px the half-width weight field cut a longer placeholder
+	// ("blank = unknowr"). A placeholder of at most 8 characters fits it; pin the text.
+	m := regexp.MustCompile(`id="food-serving-grams"[^>]*placeholder="([^"]*)"`).FindStringSubmatch(page)
+	if m == nil || m[1] != "unknown" || len(m[1]) > 8 {
+		t.Errorf("the weight placeholder must be the short 'unknown': %v", m)
+	}
+	if !strings.Contains(page, `id="food-weight-note"`) || !strings.Contains(page, `data-grams="30"`) || !strings.Contains(page, "Use 30 g") {
+		t.Error("the page lacks the missing-weight note or Use 30 g")
+	}
+	if !strings.Contains(page, `<option value="serving" selected>`) {
+		t.Error("the edit page must open on per serving")
+	}
+	// Reading the page and saving with the field blank change nothing: nothing fills it in by itself.
+	if w := cfgPost(h, "/health/foods/"+idString(old.ID), url.Values{"name": {"Test scoop"}, "serving": {"1 scoop (30 g)"}, "kcal": {"120"}, "protein": {"24"}, "serving_grams": {""}, "active": {"1"}}, ""); w.Code != http.StatusSeeOther {
+		t.Fatalf("save: %d", w.Code)
+	}
+	if f, _ := h.Service.Repo.GetHealthFood(old.ID); f.ServingGrams != nil || *f.Kcal != 120 || *f.ProteinG != 24 {
+		t.Fatalf("saved with a blank weight: %+v", f)
+	}
+	// With a weight: the list shows it, the note and the button are gone, the value shows.
+	if w := cfgPost(h, "/health/foods/"+idString(old.ID), url.Values{"name": {"Test scoop"}, "serving": {"1 scoop (30 g)"}, "kcal": {"120"}, "serving_grams": {"31,5"}, "active": {"1"}}, ""); w.Code != http.StatusSeeOther {
+		t.Fatalf("weight: %d", w.Code)
+	}
+	list = cfgGet(t, h, "/health/foods")
+	page = cfgGet(t, h, "/health/foods/"+idString(old.ID))
+	if !strings.Contains(list, "31.5 g a serving") || strings.Contains(list, "no weight") {
+		t.Error("the weighted food must show its weight in the list")
+	}
+	if strings.Contains(page, `id="food-weight-note"`) || strings.Contains(page, "Use 30 g") || !strings.Contains(page, `value="31.5"`) {
+		t.Error("the weighted food's page is wrong")
+	}
+	// A refused weight keeps what was typed, in the one banner.
+	w := cfgPost(h, "/health/foods", url.Values{"name": {"Test bad"}, "serving": {"2 kg bag"}, "serving_grams": {"5001"}, "basis": {"per100"}}, "")
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Weight is a number of grams from 1 to 5000") || !strings.Contains(w.Body.String(), `value="5001"`) || !strings.Contains(w.Body.String(), `<option value="per100" selected>`) {
+		t.Fatalf("refused weight: %d", w.Code)
 	}
 }

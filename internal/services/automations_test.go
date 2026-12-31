@@ -62,6 +62,7 @@ func TestParseWorkflows(t *testing.T) {
 }
 
 func TestRecordAutomationEventWindowBothDirections(t *testing.T) {
+	t.Parallel()
 	svc, _ := autoSvc(t)
 	for _, test := range []struct {
 		name   string
@@ -85,6 +86,7 @@ func TestRecordAutomationEventWindowBothDirections(t *testing.T) {
 }
 
 func TestRecordAutomationEventNormalisesAndUsesServerReceiveTime(t *testing.T) {
+	t.Parallel()
 	svc, _ := autoSvc(t)
 	offset := time.FixedZone("x", -5*3600)
 	at := autoPinned.Add(-time.Minute).In(offset).Add(250 * time.Millisecond)
@@ -98,6 +100,7 @@ func TestRecordAutomationEventNormalisesAndUsesServerReceiveTime(t *testing.T) {
 }
 
 func TestRecordAutomationEventDuplicateAndUnregistered(t *testing.T) {
+	t.Parallel()
 	svc, _ := autoSvc(t)
 	in := AutomationEventInput{EventID: "e1", WorkflowID: "wf_backup", Status: "started", OccurredAt: autoPinned.Format(time.RFC3339)}
 	if res, _, _ := svc.RecordAutomationEvent(in, autoWF); res != AutomationApplied {
@@ -126,6 +129,7 @@ func TestAutomationSummaryIsCappedAt200Runes(t *testing.T) {
 }
 
 func TestAutomationStatesAndOutOfOrderArrival(t *testing.T) {
+	t.Parallel()
 	svc, now := autoSvc(t)
 	if got := statusOf(t, svc, "wf_backup"); got.State != AutomationStateNoEvents || got.LastRunAt != "" {
 		t.Fatalf("empty: %+v", got)
@@ -167,6 +171,7 @@ func TestAutomationStatesAndOutOfOrderArrival(t *testing.T) {
 }
 
 func TestAutomationSameInstantFinishBeatsStart(t *testing.T) {
+	t.Parallel()
 	svc, now := autoSvc(t)
 	record(t, svc, now, "e1", "wf_backup", "succeeded", autoPinned, "")
 	record(t, svc, now, "e2", "wf_backup", "started", autoPinned, "")
@@ -176,6 +181,7 @@ func TestAutomationSameInstantFinishBeatsStart(t *testing.T) {
 }
 
 func TestAutomationStaleStartAloneIsNoEvents(t *testing.T) {
+	t.Parallel()
 	svc, now := autoSvc(t)
 	record(t, svc, now, "e1", "wf_backup", "started", autoPinned, "")
 	*now = autoPinned.Add(3 * time.Hour)
@@ -185,6 +191,7 @@ func TestAutomationStaleStartAloneIsNoEvents(t *testing.T) {
 }
 
 func TestAutomationConsecutiveFailureSeverity(t *testing.T) {
+	t.Parallel()
 	svc, now := autoSvc(t)
 	record(t, svc, now, "s0", "wf_backup", "succeeded", autoPinned, "")
 	for i := 1; i <= 4; i++ {
@@ -203,6 +210,7 @@ func TestAutomationConsecutiveFailureSeverity(t *testing.T) {
 }
 
 func TestAutomationFailedWorkflowsSortFirst(t *testing.T) {
+	t.Parallel()
 	svc, now := autoSvc(t)
 	record(t, svc, now, "e1", "wf_backup", "succeeded", autoPinned, "")
 	record(t, svc, now, "e2", "wf_digest", "failed", autoPinned, "x")
@@ -213,6 +221,7 @@ func TestAutomationFailedWorkflowsSortFirst(t *testing.T) {
 }
 
 func TestAutomationPruneAt30Days(t *testing.T) {
+	t.Parallel()
 	svc, now := autoSvc(t)
 	old := autoPinned
 	record(t, svc, now, "old", "wf_backup", "succeeded", old, "")
@@ -238,6 +247,7 @@ func TestAutomationPruneAt30Days(t *testing.T) {
 // GYST-131 (Codex P2): sub-second order must survive storage, or a finish at
 // .100 followed by a start at .900 in the same second would read as Healthy.
 func TestAutomationSubSecondOrderKeepsRunning(t *testing.T) {
+	t.Parallel()
 	svc, now := autoSvc(t)
 	record(t, svc, now, "e1", "wf_backup", "succeeded", autoPinned.Add(100*time.Millisecond), "")
 	record(t, svc, now, "e2", "wf_backup", "started", autoPinned.Add(900*time.Millisecond), "")
@@ -249,6 +259,7 @@ func TestAutomationSubSecondOrderKeepsRunning(t *testing.T) {
 // GYST-131 (Codex P2): the insert has committed, so a failing prune must not
 // turn the response into an error (n8n would retry a stored event).
 func TestAutomationFailingPruneStillReportsApplied(t *testing.T) {
+	t.Parallel()
 	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
 	if _, err := database.Exec(`CREATE TRIGGER fail_prune BEFORE DELETE ON automation_events
@@ -276,6 +287,7 @@ func TestAutomationFailingPruneStillReportsApplied(t *testing.T) {
 // GYST-131 (Codex round 2): same-instant events must give the same state and
 // streak whichever arrives first.
 func TestAutomationSameInstantTiesIgnoreDeliveryOrder(t *testing.T) {
+	t.Parallel()
 	type ev struct{ id, status string }
 	a, b := ev{"e-a", "succeeded"}, ev{"e-b", "failed"}
 	var want AutomationStatus
@@ -297,6 +309,7 @@ func TestAutomationSameInstantTiesIgnoreDeliveryOrder(t *testing.T) {
 }
 
 func TestAutomationEventIDAllowsSpaceRejectsControl(t *testing.T) {
+	t.Parallel()
 	svc, _ := autoSvc(t)
 	in := AutomationEventInput{EventID: "run 42", WorkflowID: "wf_backup", Status: "started", OccurredAt: autoPinned.Format(time.RFC3339)}
 	if _, _, err := svc.RecordAutomationEvent(in, autoWF); err != nil {

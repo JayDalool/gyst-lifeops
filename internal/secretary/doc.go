@@ -77,10 +77,11 @@
 //     JSON and a repeated key are hits, because decoding would repair or drop
 //     them before the guard could see them.
 //   - Call order for the turn code (GYST-256): CheckText(question), then
-//     CheckRequest(rules, brief, history), both before the chat row is
+//     CheckRequest(rules, now, history), both before the chat row is
 //     stored, before any log of the text and before the spend reservation
 //     (GYST-199). A refused question is never stored and nothing is written or
-//     logged for it. The brief is passed as its own part, not inside System.
+//     logged for it. The turn passes only the app clock as its own part; the day brief is read
+//     through get_day_brief (GYST-337).
 //     When Cause(ctx) is ErrWithheld the turn answers with its sentence.
 //   - Text over 1 MB, or not valid UTF-8, counts as a hit.
 //   - Logs are counts only: secretary.guard.skip with count=1 for each withheld

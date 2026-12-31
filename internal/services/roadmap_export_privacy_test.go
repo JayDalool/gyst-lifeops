@@ -73,6 +73,7 @@ func projectIDByName(t *testing.T, svc *Service, name string) int64 {
 }
 
 func TestPublicExportOmitsPhasesOfPrivateProject(t *testing.T) {
+	t.Parallel()
 	svc, _ := exportPrivacyService(t)
 	pub, err := svc.ExportRoadmap(true)
 	if err != nil {
@@ -100,6 +101,7 @@ func TestPublicExportOmitsPhasesOfPrivateProject(t *testing.T) {
 }
 
 func TestPublicExportTotalsCountVisibleProjectsOnly(t *testing.T) {
+	t.Parallel()
 	svc, _ := exportPrivacyService(t)
 	pub, err := svc.ExportRoadmap(true)
 	if err != nil {
@@ -127,6 +129,7 @@ func TestPublicExportTotalsCountVisibleProjectsOnly(t *testing.T) {
 }
 
 func TestPublicExportHidesPhasesAfterParentFlippedPrivate(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"private", "local"} {
 		svc, _ := exportPrivacyService(t)
 		id := projectIDByName(t, svc, "Fictional Open Book")
@@ -163,6 +166,7 @@ func TestPublicExportHidesPhasesAfterParentFlippedPrivate(t *testing.T) {
 }
 
 func TestPublicExportResourcesUnchanged(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	// Migration 006 makes the default roadmap private; this test covers
 	// resource export, so make that roadmap public first.
@@ -189,6 +193,7 @@ func TestPublicExportResourcesUnchanged(t *testing.T) {
 }
 
 func TestPublicExportFailsClosedOnPrivacyError(t *testing.T) {
+	t.Parallel()
 	svc, database := exportPrivacyService(t)
 	if _, err := database.Exec(`DROP TABLE roadmap_project_meta`); err != nil {
 		t.Fatal(err)
@@ -199,6 +204,7 @@ func TestPublicExportFailsClosedOnPrivacyError(t *testing.T) {
 }
 
 func TestPublicExportDoesNotLeakProjectImportedPrivateDuringExport(t *testing.T) {
+	t.Parallel()
 	svc, _ := exportPrivacyService(t)
 	armed := true
 	svc.Now = func() time.Time {
@@ -220,6 +226,7 @@ func TestPublicExportDoesNotLeakProjectImportedPrivateDuringExport(t *testing.T)
 }
 
 func TestPublicExportOmitsProjectsOfPrivateRoadmap(t *testing.T) {
+	t.Parallel()
 	svc, database := exportPrivacyService(t)
 	names := []string{"Fictional Garden Planner", "Seed Catalog", "Seed Labels", "Fictional Open Book", "Open Chapter"}
 	// Put the default roadmap back to private (the migration 006 default).

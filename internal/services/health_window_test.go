@@ -17,6 +17,7 @@ func windowInput(date string) models.HealthSyncRequest {
 }
 
 func TestHealthSyncWindowBoundaries(t *testing.T) {
+	t.Parallel()
 	// 2026-10-11 18:00Z is Oct 11 in Winnipeg.
 	now := time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC)
 	for _, test := range []struct {
@@ -55,6 +56,7 @@ func TestHealthSyncWindowBoundaries(t *testing.T) {
 }
 
 func TestHealthSyncWindowFollowsLocalMidnight(t *testing.T) {
+	t.Parallel()
 	// America/Winnipeg is CDT (UTC-5) on these dates.
 	for _, test := range []struct {
 		now          time.Time
@@ -77,6 +79,7 @@ func TestHealthSyncWindowFollowsLocalMidnight(t *testing.T) {
 }
 
 func TestHealthSyncWindowAcrossDSTAndOtherZone(t *testing.T) {
+	t.Parallel()
 	// Winnipeg's last fall-back was 2025-11-02; the window must still be
 	// seven civil days.
 	s := testService(t)
@@ -120,6 +123,7 @@ func TestHealthSyncWindowAcrossDSTAndOtherZone(t *testing.T) {
 }
 
 func TestHealthSyncMalformedDateStaysValidationError(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	s.Now = func() time.Time { return time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC) }
 	_, err := s.SyncHealth(windowInput("2026-02-30"))

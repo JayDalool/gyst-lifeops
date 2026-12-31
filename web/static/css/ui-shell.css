@@ -30,11 +30,10 @@
 :root body.galaxy-page .galaxy-stage { --text: #e7f2fb; --muted: #b5c0d0; --quiet: #a6b4c5; --accent: #53c6e4; --border: #344155; --border-strong: #64748b; }
 /* Galaxy keeps its scene and controls; only its available shell rectangle changes. */
 :root body.galaxy-page .wrap.gyst-main { padding-top: 0; padding-inline: 0; max-width: none; }
-:root body.galaxy-page .galaxy-stage { height: calc(100vh - var(--gyst-header-clearance) - var(--gyst-nav-clearance) - var(--gyst-subnav-clearance)); height: calc(100dvh - var(--gyst-header-clearance) - var(--gyst-nav-clearance) - var(--gyst-subnav-clearance)); min-height: 0; }
 /* GYST-VN-039 Projects areas: a sticky segmented control below 1024 px, sidebar sub-items (as Health's) at 1024 px and wider. */
 .gyst-projects-sub { display: none; }
 .gyst-projects-subnav { position: sticky; top: var(--gyst-safe-top); z-index: 90; }
-/* GYST-177: on Galaxy the bar is static (the top bar is not sticky, so a sticky bar would cover the stage's zoom and Reset view once the page scrolls) and takes the gutter that Galaxy's main drops. Stage height gives back its 4 + 44 + 4 px so scrollHeight stays as before the bar. */
+/* GYST-177: on Galaxy the bar is static (the top bar is not sticky, so a sticky bar would cover the stage's zoom and Reset view once the page scrolls) and takes the gutter that Galaxy's main drops. The stage height lives in ui-galaxy.css; the bar's real height (it wraps at large text) is measured in app.js (GYST-190), and the 52px below is the first-paint fallback. */
 :root body.galaxy-page .gyst-projects-subnav { position: static; margin-inline: max(16px,var(--gyst-safe-left)) max(16px,var(--gyst-safe-right)); }
 :root .page-head + .gyst-projects-subnav { margin-top: var(--vn-s4); }
 /* Desktop uses a sidebar; phone and tablet use the same five bottom links. */

@@ -163,6 +163,9 @@ func (r *Repository) CreateLearningBlock(b *models.LearningBlock) error {
 	if err := checkDates(b.DueDate); err != nil {
 		return err
 	}
+	if err := checkBlockTimes(b.StartTime, b.EndTime); err != nil {
+		return err
+	}
 	b.BlockType = clean(b.BlockType, "lesson")
 	b.Status = clean(b.Status, "pending")
 	b.RepeatType = clean(b.RepeatType, "none")

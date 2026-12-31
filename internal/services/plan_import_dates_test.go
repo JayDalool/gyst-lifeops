@@ -33,6 +33,7 @@ func TestParseAIPlanDropsBadDueDates(t *testing.T) {
 }
 
 func TestImportAIPlanBadSecondProjectDateWritesNothing(t *testing.T) {
+	t.Parallel()
 	svc, database := testServiceDB(t)
 	plan := models.AIPlan{Projects: []models.AIPlanProject{
 		{Name: "First", TargetDate: "2026-09-30", Tasks: []models.AIPlanTask{{Title: "A"}}},
@@ -47,6 +48,7 @@ func TestImportAIPlanBadSecondProjectDateWritesNothing(t *testing.T) {
 }
 
 func TestImportAIPlanBadTaskDueIntoExistingProjectWritesNothing(t *testing.T) {
+	t.Parallel()
 	svc, database := testServiceDB(t)
 	project := models.Project{Name: "Existing"}
 	if err := svc.Repo.CreateProject(&project); err != nil {

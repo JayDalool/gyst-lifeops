@@ -38,6 +38,8 @@ var synthetic = []struct {
 }{
 	{"GYST_PASSWORD_HASH", "gen-hash-0001", func(c Config) string { return c.PasswordHash }, "gen-hash-0001"},
 	{"GYST_AUTH_DISABLED", "1", func(c Config) string { return fmt.Sprint(c.AuthDisabled) }, "true"},
+	{"GYST_RECOVERY_ADDR", "127.0.0.1:8082", func(c Config) string { return c.RecoveryAddr }, "127.0.0.1:8082"},
+	{"GYST_TAILNET_IP", "100.64.0.9", func(c Config) string { return c.TailnetIP }, "100.64.0.9"},
 	{"GYST_LAB_VOICE", "1", func(c Config) string { return fmt.Sprint(c.LabVoice) }, "true"},
 	{"GYST_HEALTH_SYNC_TOKEN", "gen-sync-0002", func(c Config) string { return c.HealthSyncToken }, "gen-sync-0002"},
 	{"GYST_N8N_EVENT_TOKEN", "gen-n8n-0003-" + strings.Repeat("x", 24), func(c Config) string { return c.N8NEventToken }, "gen-n8n-0003-" + strings.Repeat("x", 24)},

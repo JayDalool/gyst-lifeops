@@ -9,6 +9,7 @@ import (
 // become March 1. In a non-leap year the deadline is stored empty and the rest
 // of the import still goes through. Names and dates are synthetic.
 func TestRoadmapImportFeb29DeadlineNeverRollsToMarch(t *testing.T) {
+	t.Parallel()
 	source := "# Fictional Plan\n\n" +
 		"## Project: Alpha\nDeadline: Feb 29\n- [ ] Task one\n\n" +
 		"## Project: Beta\nDeadline: 2026-09-30\n"
