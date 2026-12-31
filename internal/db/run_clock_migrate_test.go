@@ -10,7 +10,7 @@ import (
 // data, changes nothing that existed, starts the counter at 0 with no marks,
 // and the trigger list is the contract (a drop in a later migration shows here).
 func TestRunClockMigrationKeepsDataAndHasItsTriggers(t *testing.T) {
-	const file = "20261226100000_run_clock.sql"
+	const file = "20261231100000_run_clock.sql"
 	dir := filepath.Join(t.TempDir(), "migrations")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

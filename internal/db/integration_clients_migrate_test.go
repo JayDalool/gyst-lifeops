@@ -587,7 +587,7 @@ var laterMigrations = map[string]struct {
 		newColumns: map[string][]string{"approval_requests": {"send_after", "attempt_at"}},
 	},
 	// GYST-202 R0: two tables, their indexes and the triggers that guard the counter and the ids.
-	"20261226100000_run_clock.sql": {
+	"20261231100000_run_clock.sql": {
 		newObjects: []string{"table run_clock", "table run_marks", "index idx_run_marks_seconds", "index idx_run_marks_max",
 			"trigger run_clock_one", "trigger run_clock_keep", "trigger run_clock_step", "trigger run_marks_insert", "trigger run_marks_step",
 			"trigger run_marks_chat", "trigger run_marks_audit", "trigger chat_id_fixed", "trigger chat_id_positive",
