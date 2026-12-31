@@ -19,6 +19,14 @@
     if (el.dataset.autosubmit === "plain") el.form.submit();
     else el.form.requestSubmit();
   });
+  // GYST-242 (c1): a food tile's own or product photo can 404; the browser then
+  // draws a broken-image glyph over the category icon. An image error does not
+  // bubble, so listen in the capture phase and drop only the failed tile image,
+  // which leaves the 40x40 tile with its icon. No inline onerror (CSP).
+  document.addEventListener("error", function (event) {
+    var img = event.target;
+    if (img && img.tagName === "IMG" && img.closest && img.closest(".hv3-food-pic")) img.remove();
+  }, true);
   document.addEventListener("submit", function (event) {
     var form = event.target;
     if (form && form.matches && form.matches("form[data-confirm]") && !window.confirm(form.dataset.confirm)) {

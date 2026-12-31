@@ -332,3 +332,31 @@ func TestCameraFindListPhotoOverlay(t *testing.T) {
 		}
 	}
 }
+
+// GYST-242 (c1): a food tile photo that fails to load (404) must not stay as a
+// broken-image glyph over the category icon. The real app.js removes only that
+// image, in the capture phase because image errors do not bubble.
+func TestFoodTilePhotoErrorRemovesImage(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatalf("node is required to run web/static/js/app.js: %v", err)
+	}
+	root, _ := filepath.Abs(filepath.Join("..", ".."))
+	script, _ := filepath.Abs(filepath.Join("testdata", "food_pic_error.cjs"))
+	raw, err := exec.Command(node, script, root).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, raw)
+	}
+	var got struct {
+		Capture      bool `json:"capture"`
+		N            int  `json:"n"`
+		TileRemoved  bool `json:"tileRemoved"`
+		OtherRemoved bool `json:"otherRemoved"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	if got.N != 1 || !got.Capture || !got.TileRemoved || got.OtherRemoved {
+		t.Errorf("got %+v", got)
+	}
+}
