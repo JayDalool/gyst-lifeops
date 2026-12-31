@@ -28,7 +28,7 @@ under `/var/lib/docker/volumes` and are not touched.
 
 | Bind-mounted path | Container | Process user (verified) | Owner of path | Safe at 700/600? |
 |---|---|---|---|---|
-| `repos/gyst-lifeops/data` | gyst-lifeops | uid 0 (root) | root | yes |
+| `repos/gyst-lifeops/data` | gyst-lifeops | uid 10001 (after GYST-111; uid 0 before) | 10001 (root before GYST-111) | yes |
 | `apps/nginx-proxy-manager/data`, `…/letsencrypt` | nginx-proxy-manager | uid 0 (all processes, including the nginx workers) | root | yes |
 | `apps/minecraft/data` | minecraft | **uid 1000 (jay)**, not root | jay | yes (owner is the same uid) |
 | `repos/gyst-lifeops/Caddyfile` | gyst-caddy | read-only file, not matched | — | not touched |
@@ -46,10 +46,10 @@ jay: for example `repos/*/src/data`, minecraft `world/data`, and smoke-test `dat
 under `artifacts`. Setting those to `700` only removes other accounts' access. `.env.*`
 also matches files like `.env.test`, which is intended.
 
-**Side effect to accept:** with `gyst-lifeops/data` at `700` root, reading the production
+**Side effect to accept:** with `gyst-lifeops/data` at `700` (owned by 10001 after GYST-111), reading the production
 DB from the host needs `sudo`. That includes the OPS1 runbook and agents'
 `sqlite3 -readonly` checks. Backups still work, because
-`docker compose exec -T gyst-lifeops /app/lifeops backup` runs inside the root container.
+`docker compose exec -T gyst-lifeops /app/lifeops backup` runs inside the container as UID 10001 (GYST-111), which owns `data/` (before GYST-111: as root).
 
 ## 0. Get the script (≈1 min)
 The script lives on `master` once PR #36 is merged. Until then, use the PR worktree:

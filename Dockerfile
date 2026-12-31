@@ -34,9 +34,20 @@ COPY migrations /app/migrations
 COPY migrations_sync /app/migrations_sync
 COPY seeds /app/seeds
 
-RUN mkdir -p /app/data
+# GYST-111: the app runs as fixed UID/GID 10001 (no host account). Only /app/data
+# is writable by it; the binary, web, migrations and seeds stay root-owned. Jay
+# chowns the live data/ to 10001 after a backup (docs/runbooks/non-root.md).
+RUN groupadd --system --gid 10001 gyst \
+ && useradd --system --uid 10001 --gid 10001 --no-create-home \
+    --home-dir /nonexistent --shell /usr/sbin/nologin gyst \
+ && mkdir -p /app/data \
+ && chown 10001:10001 /app/data \
+ && chmod 700 /app/data
 
 EXPOSE 8080
+
+# GYST-111: numeric USER so a missing passwd entry can never fall back to root.
+USER 10001:10001
 
 CMD ["/app/lifeops"]
 

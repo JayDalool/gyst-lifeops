@@ -160,6 +160,16 @@ func Open(path string) (*sql.DB, error) {
 				return nil, err
 			}
 		}
+		// GYST-111: open the file ourselves first. sql.Open is lazy, so an
+		// unwritable data directory only surfaced at the first PRAGMA as
+		// SQLite's "unable to open database file (14)", which carries no OS
+		// error; the non-root container then exited without saying why. The OS
+		// error names the cause ("permission denied") and the uid says who.
+		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("database %s: %w (the data directory must be writable by uid %d)", path, err, os.Getuid())
+		}
+		file.Close()
 	}
 
 	database, err := sql.Open("sqlite", dsn)
