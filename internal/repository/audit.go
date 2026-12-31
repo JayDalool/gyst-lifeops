@@ -45,6 +45,25 @@ func (r *Repository) DeleteAuditEventsBefore(ctx context.Context, cutoff string,
 // write lock for long (GYST-202 R0).
 const auditPruneBatch = 2000
 
+// auditPruneGap is the pause between two full batches. Without it a 200,000-row
+// backlog runs 100 transactions back to back and the writer busy-loops on
+// SQLITE_BUSY while other writers wait their turn (GYST-202 R0, Jay's Q506
+// answer: add a short pause between the batches).
+const auditPruneGap = 10 * time.Millisecond
+
+// auditPrunePause waits one gap or until ctx ends. A variable so a test can count
+// the pauses instead of timing them.
+var auditPrunePause = func(ctx context.Context) error {
+	t := time.NewTimer(auditPruneGap)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // PruneAuditBatches deletes audit rows that are old by the running-time
 // counter, or old by the counter's near mark and by `at` as well, in batches of
 // 2,000 ids, one transaction each. actions and include narrow it as in
@@ -90,6 +109,9 @@ func (r *Repository) PruneAuditBatches(ctx context.Context, cutoff string, actio
 		})
 		total += n
 		if err != nil || n < auditPruneBatch {
+			return total, err
+		}
+		if err := auditPrunePause(ctx); err != nil {
 			return total, err
 		}
 	}

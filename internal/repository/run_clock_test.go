@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -346,5 +347,32 @@ INSERT INTO audit_events (at, actor_type, actor_ref, ingress, action, outcome) S
 	}
 	if _, err := r.PruneAuditBatches(context.Background(), "", nil, false, time.Hour, nil); err == nil {
 		t.Fatal("empty cutoff accepted")
+	}
+}
+
+// A backlog of more than two batches is deleted with one pause after each full
+// batch and none after the last short one (GYST-202 R0, Q506). The pause is
+// counted, not timed, so a slow machine cannot fail it.
+func TestPruneAuditBatchesPausesBetweenBatches(t *testing.T) {
+	r, _, _ := newClockRepo(t)
+	rows := 2*auditPruneBatch + 5
+	if _, err := r.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?)
+		INSERT INTO audit_events (at, actor_type, actor_ref, ingress, action, outcome)
+		SELECT ?, 'human', 'x', 'public', 'login.failed', 'denied' FROM n`, rows, atDay(0)); err != nil {
+		t.Fatal(err)
+	}
+	pauses := 0
+	old := auditPrunePause
+	auditPrunePause = func(context.Context) error { pauses++; return nil }
+	t.Cleanup(func() { auditPrunePause = old })
+	all := func(context.Context, *sql.Conn, string, time.Duration) (int64, int64, error) {
+		return 1 << 40, 1 << 40, nil
+	}
+	n, err := r.PruneAuditBatches(context.Background(), atDay(1), nil, false, 365*24*time.Hour, all)
+	if err != nil || n != int64(rows) || auditCount(t, r) != 0 {
+		t.Fatalf("deleted %d of %d, err %v, left %d", n, rows, err, auditCount(t, r))
+	}
+	if pauses != 2 {
+		t.Fatalf("%d pauses for 3 batches, want 2", pauses)
 	}
 }
