@@ -1106,6 +1106,8 @@ func TestMailSwitchOnSurvivesAFailedSyncQueue(t *testing.T) {
 // GYST-321: a valid unread page over 1 MiB (long made-up recipient lists) is
 // counted; the card does not turn Unreachable.
 func TestMailSyncCountsAnUnreadPageOverOneMiB(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connectOff(t)
@@ -1131,6 +1133,8 @@ func TestMailSyncCountsAnUnreadPageOverOneMiB(t *testing.T) {
 // GYST-321: Stored and StoredHeaders race a Disconnect and a reconnect. Each call
 // returns a result or ErrMailNotConnected; none may panic.
 func TestMailStoredAndStoredHeadersSurviveDisconnect(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	ctx := context.Background()
 	m := newMailEnv(t)
 	m.connect(t)
@@ -1200,6 +1204,8 @@ func TestMailStoredAndStoredHeadersSurviveDisconnect(t *testing.T) {
 // a Disconnect in between turns into a panic. Read from the source so the check
 // has no timing in it.
 func TestStoredReadersLookUpTheAccountOnce(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	fset := gotoken.NewFileSet()
 	f, err := parser.ParseFile(fset, "mail_sync.go", nil, 0)
 	if err != nil {
