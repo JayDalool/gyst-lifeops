@@ -471,6 +471,7 @@ audit_events
 | Events recorded |
 |---|
 | login.failed · login.succeeded · logout · session.revoked_all · reauth.succeeded / failed |
+| settings.calendar_feed.create / replace / revoke (GYST-220: password step-up, same transaction as the change; detail empty or "already off", never the token or its digest) |
 | credential.created / rotated / revoked / denied (throttled) |
 | github.write (create/edit/label/comment) · github.webhook.rejected |
 | agent.ready_set · agent.approval (class) · agent.queued / started / stopped / finished / failed / policy_violation |

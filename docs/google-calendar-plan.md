@@ -65,14 +65,32 @@ stays gated.
 | `/calendar/feed/{token}/courses.ics` | Courses |
 | `/calendar/feed/{token}/projects.ics` | Projects + tasks + items + milestones |
 
-- Generate / rotate / revoke the token under **Settings → Private Feed URL**.
-- The token is 32 random bytes (64 hex chars) from `crypto/rand`, stored in
-  `app_settings`. It is shown in Settings so you can copy the URL, but is **never
-  logged**. Validation is constant-time; a wrong token returns `404`.
+- Make, replace (**New links**) or turn off the feed under **Settings → Calendar
+  feed**. Each needs your GYST password and writes one audit row
+  (`settings.calendar_feed.create`, `.replace` or `.revoke`) in the same
+  transaction as the change (GYST-220).
+- The token is 32 random bytes (64 hex chars) from `crypto/rand`. Only its
+  SHA-256 is stored, in `app_settings` (`calendar_feed_sha256`), so the links
+  are **shown once**, on the page that made them, and never again: to add a
+  calendar later, make new links (the old ones stop working). The token is
+  never logged. The check hashes the token in the URL and compares the digests
+  in constant time; a wrong token returns `404`. Feed answers send
+  `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+- Builds before GYST-220 kept the token itself under `calendar_token`. That row
+  is ignored, so its old links `404`; its bytes leave the database file only in
+  GYST-220's second part (startup cleanup and `lifeops scrub`).
 - Projects marked Private or Local only (or under such a parent), with their missions and milestones, never appear in any feed.
 - **Anyone with the URL can read the feed** (that's how unauthenticated calendar
-  fetchers work) — the Settings page warns about this. Regenerate to invalidate a
-  leaked link.
+  fetchers work) — the Settings page warns about this. Make new links to
+  invalidate a leaked one.
+- GYST keeps the feed token out of its own logs, pages, referrers, audit rows
+  and errors, but the public path also runs through Cloudflare and the tunnel,
+  which GYST cannot see or test, so Jay checks once that no request log,
+  Logpush job, Security (WAF) event or debug tunnel log level keeps full feed
+  URLs (`docs/jay/MY_ACTIONS.md`, GYST-220); calendar apps keep the URL by
+  design.
+- Restoring a backup made before a revoke brings back the feed links it held;
+  after any restore, turn the feed off in Settings or make new links.
 - To use behind Cloudflare Access: add a **Bypass / Service Auth** policy for the
   path `"/calendar/feed/*"` so only that route skips the login wall.
 

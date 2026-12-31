@@ -75,6 +75,17 @@ func (r *Repository) InsertAuditEventTx(tx *sql.Tx, e AuditEvent) error {
 	return err
 }
 
+// insertAuditEventConn is InsertAuditEvent on the connection of the caller's
+// immediate transaction (GYST-220 c2): the feed digest change and its audit row
+// commit or roll back together.
+func insertAuditEventConn(ctx context.Context, conn *sql.Conn, e AuditEvent) error {
+	_, err := conn.ExecContext(ctx, `INSERT INTO audit_events
+		(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.At, e.ActorType, e.ActorRef, e.Ingress, e.Action, e.TargetRef, e.Outcome, e.Detail, e.RequestID)
+	return err
+}
+
 // RecentAuditEvents returns up to limit rows, newest first by at then id.
 func (r *Repository) RecentAuditEvents(ctx context.Context, limit int) ([]AuditEvent, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, at, actor_type, actor_ref, ingress, action,

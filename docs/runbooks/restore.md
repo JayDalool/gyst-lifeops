@@ -312,6 +312,13 @@ docker compose exec -T gyst-lifeops /app/lifeops backup
 It must print `verified: integrity_check ok`. The files in `$OLD` stay where they
 are until Jay removes them by hand, later.
 
+Then the calendar feed (GYST-220): restoring a backup made before a revoke
+brings back the feed links it held; after any restore, turn the feed off in
+Settings or make new links. Before rolling back to a build older than GYST-220,
+turn the feed off first: an older build shows the feed as off and cannot
+remove the digest a newer build stored, so its links work again once a newer
+build runs.
+
 ## Part C. Rollback of a real restore
 
 Use this if B6 or B7 fails. It works in a fresh shell. It refuses to run, and

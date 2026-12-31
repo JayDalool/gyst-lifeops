@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -469,7 +468,7 @@ func (h *Handler) calendarFeed(w http.ResponseWriter, r *http.Request, segments 
 		return
 	}
 
-	if !h.validCalendarToken(token) {
+	if !h.Service.ValidCalendarFeedToken(token) {
 		notFound(w, r)
 		return
 	}
@@ -490,19 +489,6 @@ func (h *Handler) calendarFeed(w http.ResponseWriter, r *http.Request, segments 
 		return
 	}
 	h.writeICS(w, ics, "gyst.ics")
-}
-
-// validCalendarToken compares the supplied token against the stored one in
-// constant time. Empty/unset tokens never validate.
-func (h *Handler) validCalendarToken(token string) bool {
-	if token == "" {
-		return false
-	}
-	stored, err := h.Service.CalendarToken()
-	if err != nil || stored == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(stored), []byte(token)) == 1
 }
 
 // --- form parsing + helpers ------------------------------------------------
