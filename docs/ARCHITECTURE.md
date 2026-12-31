@@ -548,25 +548,84 @@ failed `RecordAudit` and continue; an audit failure never changes an auth
 decision.
 
 Rollback: deploy the older binary and leave the table, index and
-`schema_migrations` row in place. The old binary ignores the table.
+`schema_migrations` row in place. The old binary ignores the table. Since
+GYST-202 R0 (`migrations/20261231100000_run_clock.sql`) the table also carries
+triggers, and they stay in force under any older binary: no audit row can be
+updated, replaced, or stored with an id of 0 or less, and every insert reads
+`run_marks` (so does every Coach message). If `run_marks` is lost, every audit
+insert and every Coach message fails: repair it with
+`docs/runbooks/run-marks-repair.sql` (below). A binary from before R0 does not
+tick the counter and prunes by date alone, as it did; the counter stands still
+while it runs, which only makes deletion later after the next upgrade.
 
-### Retention (GYST-VN-084)
+### Retention (GYST-VN-084, GYST-202 R0)
 
 `Service.PruneAuditAtStart` (synchronous, in `internal/app/app.go`) prunes
 once at startup, then `go Service.RunAuditPruneLoop` repeats every 24 hours
-until `App.Close` cancels it. Clock-jump guard: the cutoff of the shortest
-retention in use (lifecycle, 180 days, when `lifecycleActions` is non-empty;
-otherwise security, 365 days) is compared with the newest row. If it is later
-(a clock far in the future) the whole run is skipped before any DELETE and
-logs one ERROR; an empty table is a no-op. Security rows
-(every action not in `lifecycleActions`) are deleted when `at` is more than
-365 days old; lifecycle rows more than 180 days old. `lifecycleActions` is
-empty today, so only the 365-day rule runs. A row exactly at the cutoff is
-kept. Each run logs one INFO line with `deleted_security` and
-`deleted_lifecycle` counts only; a failure logs one ERROR line and the next
-tick retries. No migration: `idx_audit_events_at` serves the range. Backups
-include `audit_events`, so pruned rows can still exist in older backups until
-those expire. A viewer in Settings is a later change.
+until `App.Close` cancels it. Security rows (every action not in
+`lifecycleActions`) are kept 365 days, lifecycle rows 180 days;
+`lifecycleActions` is empty today, so only the 365-day rule runs. A day is 24
+hours, so a calendar year with a leap day is one day longer than the rule.
+
+The age of a row is not taken from the wall clock alone (GYST-202 R0, migration
+`20261231100000_run_clock.sql`):
+
+- `run_clock` holds one counter: the seconds the app has run, summed from
+  monotonic differences inside one process (`clock.Monotonic`), never from the
+  wall clock. The app ticks it once at start, before the first prune, then every
+  5 minutes. One tick adds at most 15 minutes (a trigger enforces it), so a
+  suspended host or a stopped process can't push it ahead. Each write changes a
+  random nonce, and a process adds its time only if the nonce is the one it saw
+  last, so two processes on one file never count the same time.
+- `run_marks` records, at most once per counted day, the highest `audit_events`
+  and `health_coach_messages` id together with the counter at that moment. A
+  row stored later under an id a mark already covers lowers that mark.
+- A row goes when the counter has grown by its retention since a mark covered
+  its id, or by the retention less 7 days while `at` is also past the date
+  cutoff. Under any wall clock error a row therefore goes at most 7 days (8
+  with a day's mark spacing) early; a date that is garbage, empty or in the
+  future goes by the counter alone at the full retention.
+- Later only: by downtime, a suspended host, a restore, a counter that can't
+  be read, and restarts. There is no tick at shutdown (the server has no
+  signal handling, so a stop never reaches `App.Close`): each restart loses up
+  to 5 minutes, and a process that restarts more often than every 5 minutes
+  never counts at all.
+- No credit for rows from before R0: every row that exists when R0 first starts
+  gets the first mark, so the prune deletes nothing for about 173 days
+  (lifecycle, 180 less 7) and about 358 days (security, 365 less 7) after R0
+  first starts.
+- With no usable counter (row missing, doubled or not an integer) nothing is
+  deleted and the run logs one ERROR; a lost counter row comes back on the next
+  tick no higher than the newest mark.
+
+The old clock-jump guard stays in front: the cutoff of the shortest retention
+in use is compared with the newest row, and if it is later (a clock far in the
+future) the whole run is skipped before any DELETE and logs one ERROR; an empty
+table is a no-op. A row exactly at the cutoff is kept.
+
+Deletes run in batches of 2,000 ids, one write transaction each. A writer that
+goes through the write queue (GYST-207) gets a turn after a batch or two. A
+writer on its own connection, as the sign-in rows are, has only SQLite's busy
+wait and is not helped by the batches: on 200,000 rows it waited up to about
+0.8 s in the test, bounded by the 5 s busy timeout. Each run logs one INFO line
+with `deleted_security` and `deleted_lifecycle` counts only; a failure logs one
+ERROR line and the next tick retries. Backups include `audit_events`, so pruned
+rows can still exist in older backups until those backups are deleted (nothing
+on this server deletes them).
+
+Settings > Data > Running time shows the counted time and when it last moved,
+warns "Stopped" when it has not grown for a day of running time, and says "Not
+readable" when the last tick failed; otherwise the rule would fail late and
+silently.
+
+Repair of a lost or damaged `run_marks`: with the app stopped (restore.md B3),
+`sudo sqlite3 -bail <data folder>/lifeops.db < docs/runbooks/run-marks-repair.sql`,
+then start the app and check the Running time row. The file puts the table back
+empty with the migration's own table, indexes and triggers
+(`TestRunMarksRepairStep` runs it). Empty marks are late, never early. The
+migration's header says to restore the table from the backup; the tested step
+is this file instead, because a backup's marks are right only for that file's
+own ids. A full restore of the database (restore.md) is also consistent.
 
 ### Sign-in and sign-out rows (GYST-VN-007)
 
