@@ -274,6 +274,41 @@ func TestPruneYearsDailyTicksDeleteByCounterAndDate(t *testing.T) {
 	}
 }
 
+// GYST-202 review: the slack path (id within the near mark AND at before the
+// cutoff) is what bounds "never more than 8 days early". With the wall clock far
+// ahead every row is old by date, so only the counter decides: the row goes at
+// counted day 358 (365 less the 7 day slack), never at 357. With the wall saying
+// the row is young, the near mark alone deletes nothing before day 365. Mutants
+// that turn this red: a larger RunClockSlack, or the near branch removed.
+func TestPruneSlackPathGoesAtCountedDay358AndNotBefore(t *testing.T) {
+	const year = 365 * 24 * time.Hour
+	for _, tc := range []struct {
+		name   string
+		days   int    // counted days after the row's first mark
+		cutoff string // what the wall clock makes of "365 days ago"
+		gone   bool
+	}{
+		{"wall ahead, day 357", 357, atDay(3650), false},
+		{"wall ahead, day 358", 358, atDay(3650), true},
+		{"wall says young, day 364", 364, atDay(0), false},
+		{"wall says young, day 365", 365, atDay(0), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, m, k := newClockRepo(t)
+			addAudit(t, r, atDay(0))
+			tick(t, k, m, 0) // mark: the row at 0 counted s
+			warp(t, r, k, tc.days)
+			n, err := r.PruneAuditBatches(context.Background(), tc.cutoff, nil, false, year, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gone := n == 1; gone != tc.gone || auditCount(t, r) != 1-int(n) {
+				t.Fatalf("counted day %d, cutoff %s: deleted %d, want gone=%v", tc.days, tc.cutoff, n, tc.gone)
+			}
+		})
+	}
+}
+
 func TestPruneCounterAloneDeletesAtPeriodWhateverTheDateSays(t *testing.T) {
 	r, m, k := newClockRepo(t)
 	addAudit(t, r, "2999-01-01T00:00:00.000000000Z") // a date in the far future
