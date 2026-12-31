@@ -635,7 +635,7 @@ func TestSignInAndStatePageAssetVersions(t *testing.T) {
 			t.Errorf("SHELL lists %s", a)
 		}
 	}
-	for _, want := range []string{"/static/css/ui-signin.css?v=signin-2", "/static/css/ui-nav.css?v=nav-8", "/static/js/theme.js?v=appearance-2"} {
+	for _, want := range []string{"/static/css/ui-signin.css?v=signin-2", "/static/css/ui-nav.css?v=nav-9", "/static/js/theme.js?v=appearance-2"} {
 		if !strings.Contains(state, want) {
 			t.Errorf("the state page does not load %s", want)
 		}
@@ -645,7 +645,7 @@ func TestSignInAndStatePageAssetVersions(t *testing.T) {
 	for _, want := range []string{
 		"/static/js/theme.js?v=appearance-2", "/static/fonts/Geist-Variable.woff2?v=1.3.0", "/static/css/ui-tokens.css?v=aurora-2",
 		"/static/css/ui-accents.css?v=aurora-1", "/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1",
-		"/static/css/ui-nav.css?v=nav-8", "/static/css/ui-signin.css?v=signin-2", "/static/icons.svg?v=r7-7#i-out",
+		"/static/css/ui-nav.css?v=nav-9", "/static/css/ui-signin.css?v=signin-2", "/static/icons.svg?v=r7-7#i-out",
 	} {
 		if !strings.Contains(signedOut, want) {
 			t.Errorf("the signed-out page does not load %s", want)
