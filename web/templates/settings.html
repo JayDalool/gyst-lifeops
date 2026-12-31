@@ -304,6 +304,7 @@
   {{else}}
     <p class="mt-8"><b>This month: {{.Spend.Month}}</b>{{if .Spend.CAD}} <span class="meta">({{.Spend.CAD}})</span>{{end}}</p>
     <p class="meta mt-8">{{.Spend.CADNote}}</p>
+    <p class="meta mt-8">Estimated use at list price. GYST can't tell included credits from paid; the Billing page in the Console is the record.</p>
     {{with .Spend.PriceNotice}}<p class="warn-note mt-8" role="status">{{.}}</p>{{end}}
     <progress class="mt-8" max="30" value="{{.Spend.BarValue}}" aria-label="AI spending this month against the US$20 and US$30 lines">{{.Spend.Month}}</progress>
     <p class="meta">US$15 warning, US$20 stops questions and photos, US$30 stops all AI.</p>
