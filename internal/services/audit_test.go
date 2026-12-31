@@ -35,6 +35,7 @@ func auditRows(t *testing.T, svc *Service) []repository.AuditEvent {
 }
 
 func TestRecordAuditStampsClockAndIgnoresCallerAt(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	e := goodAudit()
 	e.At = "1999-01-01T00:00:00.000000000Z"
@@ -55,6 +56,7 @@ func TestRecordAuditStampsClockAndIgnoresCallerAt(t *testing.T) {
 }
 
 func TestRecordAuditRejectsInvalidAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	cases := map[string]func(*repository.AuditEvent){
 		"unknown action":      func(e *repository.AuditEvent) { e.Action = "login.bypass" },
@@ -85,6 +87,7 @@ func TestRecordAuditRejectsInvalidAndWritesNothing(t *testing.T) {
 }
 
 func TestRecordAuditAcceptsEveryAllowedAction(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	for a := range auditActions {
 		e := goodAudit()
@@ -99,6 +102,7 @@ func TestRecordAuditAcceptsEveryAllowedAction(t *testing.T) {
 }
 
 func TestRecordAuditRedactsSecretLookingDetail(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	details := []string{
 		"password=hunter2-fictional",
@@ -160,6 +164,7 @@ func TestRecordAuditRedactsSecretLookingDetail(t *testing.T) {
 }
 
 func TestRecordAuditKeepsNormalDetail(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	want := []string{"link 42 refreshed", "host example.test", "task-12 done", "attempt 3 of 5", "caf\u00e9 \u65e5\u672c"}
 	for _, d := range want {
@@ -178,6 +183,7 @@ func TestRecordAuditKeepsNormalDetail(t *testing.T) {
 }
 
 func TestRecordAuditStoredDetailHasNoInvisibleRunes(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	e := goodAudit()
 	e.Detail = "ok\u200b\u202e\u2066value\ufeff"
@@ -190,6 +196,7 @@ func TestRecordAuditStoredDetailHasNoInvisibleRunes(t *testing.T) {
 }
 
 func TestRecordAuditDetailControlCharsAndTruncation(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	e := goodAudit()
 	e.Detail = "line one\r\nline two\x00\x1b[0m"
@@ -211,6 +218,7 @@ func TestRecordAuditDetailControlCharsAndTruncation(t *testing.T) {
 }
 
 func TestSessionActorRef(t *testing.T) {
+	t.Parallel()
 	raw := "fictional-raw-session-token-0123456789abcdef"
 	got := SessionActorRef(raw)
 	hash := hashSessionToken(raw)
@@ -231,6 +239,7 @@ func TestSessionActorRef(t *testing.T) {
 }
 
 func TestRecordAuditSurvivesCancelledContext(t *testing.T) {
+	t.Parallel()
 	svc := auditService(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

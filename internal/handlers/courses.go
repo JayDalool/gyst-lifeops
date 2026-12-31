@@ -247,6 +247,9 @@ func (h *Handler) courseBlocks(w http.ResponseWriter, r *http.Request, courseID 
 		if !formDatesOK(w, r, "due_date") {
 			return
 		}
+		if !formBlockTimesOK(w, block) {
+			return
+		}
 		block.CourseID = courseID
 		if err := h.Service.Repo.CreateLearningBlock(&block); err != nil {
 			serverError(w, err)
@@ -547,4 +550,15 @@ func requestBaseURL(r *http.Request) string {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host
+}
+
+// formBlockTimesOK applies the one block-time rule (clock.BlockEnd) to the
+// trimmed form values. A refusal is a 400 that names the field and never echoes
+// the value; the caller returns before any write.
+func formBlockTimesOK(w http.ResponseWriter, block models.LearningBlock) bool {
+	if _, err := clock.BlockEnd(block.StartTime, block.EndTime); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
 }

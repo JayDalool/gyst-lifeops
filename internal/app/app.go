@@ -279,6 +279,7 @@ func New(cfg Config) (*App, error) {
 	webHandler.N8NURL = cfg.N8NURL
 	webHandler.Auth = services.AuthConfig{PasswordHash: cfg.PasswordHash}
 	webHandler.AuthDisabled = cfg.AuthDisabled
+	webHandler.RecoveryHosts = cfg.RecoveryHosts()
 	webHandler.LabVoice = cfg.LabVoice
 	webHandler.Meter = spendMeter
 	webHandler.Ledger = spendLedger
@@ -311,7 +312,8 @@ func New(cfg Config) (*App, error) {
 	if cfg.AuthDisabled {
 		log.Println("=======================================================")
 		log.Println("SECURITY: GYST_AUTH_DISABLED is set.")
-		log.Println("Every route is served without authentication.")
+		log.Println("Pages are answered only on the recovery address (" + cfg.RecoveryAddr + "); there, anyone who can reach it can read and change all data.")
+		log.Println("The normal address refuses everything but the health, automation and calendar-feed routes.")
 		log.Println("Unset it as soon as you can sign in again.")
 		log.Println("=======================================================")
 	} else if cfg.PasswordHash == "" {

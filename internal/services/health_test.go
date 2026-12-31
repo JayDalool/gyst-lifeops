@@ -17,6 +17,7 @@ func cycleFixture() models.HealthCycle {
 	return models.HealthCycle{Title: "Autumn", PrimaryGoal: "Consistency", StartDate: "2026-09-10", EndDate: "2026-12-03", DailyCalorieTarget: 2300, ProteinTargetG: 180}
 }
 func TestHealthCycleService(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	c := cycleFixture()
 	if err := s.CreateHealthCycle(&c); err != nil {
@@ -97,6 +98,7 @@ func TestHealthCycleValidation(t *testing.T) {
 	}
 }
 func TestConcurrentHealthCyclesDoNotOverlap(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
@@ -157,6 +159,7 @@ func TestObservedHealthEnergy(t *testing.T) {
 	}
 }
 func TestHealthSyncAndLocalToday(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	s.Now = func() time.Time { return time.Date(2026, 9, 11, 1, 0, 0, 0, time.UTC) } // Sep 10 in Winnipeg.
 	input := models.HealthSyncRequest{Date: "2026-09-10", Source: "apple_shortcuts", HealthMetrics: models.HealthMetrics{DietaryCalories: healthFloat(130)}}
@@ -188,6 +191,7 @@ func TestHealthSyncAndLocalToday(t *testing.T) {
 	}
 }
 func TestHealthWeightService(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	w := models.HealthWeightEntry{MeasuredAt: "2026-09-10T09:00:00-05:00", WeightKg: 80.2, Source: "manual"}
 	if err := s.CreateHealthWeightEntry(&w); err != nil {

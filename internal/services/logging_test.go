@@ -64,6 +64,7 @@ func TestUserMessageOnlyForUserErrors(t *testing.T) {
 }
 
 func TestRevokeSessionReportsOnlyRealRevocations(t *testing.T) {
+	t.Parallel()
 	s := testService(t)
 	if revoked, err := s.RevokeSession("never-issued-fictional"); err != nil || revoked {
 		t.Fatalf("unknown token: revoked=%v err=%v", revoked, err)

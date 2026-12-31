@@ -20,6 +20,7 @@ func fixToday(svc *Service, date string) {
 // A self-paced course needs no schedule: a block with no due date, no times,
 // and no repeat must save and list cleanly, and show up on the Learning Deck.
 func TestSelfPacedCourseWithoutSchedule(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	course := models.Course{Name: "Complete SQL Bootcamp", Provider: "Udemy", Status: "active", ProgressPercent: 20}
 	if err := svc.Repo.CreateCourse(&course); err != nil {
@@ -49,6 +50,7 @@ func TestSelfPacedCourseWithoutSchedule(t *testing.T) {
 
 // Course URL and per-block lesson URL must round-trip.
 func TestCourseAndBlockURLsSave(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	course := models.Course{Name: "AI Course", Status: "active", URL: "https://udemy.com/ai"}
 	if err := svc.Repo.CreateCourse(&course); err != nil {
@@ -70,6 +72,7 @@ func TestCourseAndBlockURLsSave(t *testing.T) {
 
 // Today must surface a course block due today (with course name attached).
 func TestTodayShowsLearningBlock(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	fixToday(svc, "2026-06-30")
 	course := models.Course{Name: "API Course", Status: "active"}
@@ -99,6 +102,7 @@ func TestTodayShowsLearningBlock(t *testing.T) {
 // Today suggests a study block (UI hint only, no row written) when an active
 // course has nothing scheduled.
 func TestTodaySuggestsStudyWhenIdle(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	fixToday(svc, "2026-06-30")
 	course := models.Course{Name: "Idle Course", Status: "active"}
@@ -123,6 +127,7 @@ func TestTodaySuggestsStudyWhenIdle(t *testing.T) {
 // Postponing marks the original 'postponed' and creates exactly one pending
 // catch-up block due the next day.
 func TestPostponeCreatesCatchup(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	course := models.Course{Name: "Bootcamp", Status: "active"}
 	if err := svc.Repo.CreateCourse(&course); err != nil {
@@ -189,6 +194,7 @@ func parseICS(t *testing.T, ics string) {
 // The unified feed must include course blocks AND project/task deadlines, and be
 // structurally valid (CRLF, UID+DTSTAMP+DTSTART per event).
 func TestUnifiedICSIncludesAllSources(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	// Migration 006 makes the default roadmap private; this test covers feed
 	// structure and project events, so make that roadmap public first.
@@ -256,6 +262,7 @@ func TestUnifiedICSIncludesAllSources(t *testing.T) {
 // All-day items (due-date only) use VALUE=DATE; timed blocks use a floating
 // local DTSTART with a time component.
 func TestICSAllDayVsTimed(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	course := models.Course{Name: "Live Course", Status: "active"}
 	svc.Repo.CreateCourse(&course)
@@ -303,6 +310,7 @@ func TestDecorateCourseCounts(t *testing.T) {
 
 // Later on the only block, then completing its catch-up, reads "1 of 1".
 func TestCourseDeckReachesAllAfterLater(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	course := models.Course{Name: "Fictional Course", Status: "active"}
 	if err := svc.Repo.CreateCourse(&course); err != nil {

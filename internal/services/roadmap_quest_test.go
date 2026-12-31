@@ -53,6 +53,7 @@ Unlock Notes: Start after portfolio shell is done.
 }
 
 func TestImportResolvesForwardDependencyByProjectName(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	service.Now = func() time.Time { return time.Date(2026, time.June, 24, 12, 0, 0, 0, time.UTC) }
 	source := `# Campaign
@@ -82,6 +83,7 @@ Status: active
 }
 
 func TestImportPersistsStructuredMissionRewards(t *testing.T) {
+	t.Parallel()
 	service := testService(t)
 	service.Now = func() time.Time { return time.Date(2026, time.June, 24, 12, 0, 0, 0, time.UTC) }
 	source := `# Campaign

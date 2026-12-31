@@ -655,7 +655,7 @@ func TestAssistantPageNamesWithheldToolAndKindAfterReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.env.Svc.Repo.AddAssistantReply(qid, secretary.ErrWithheld.Error(), "notice",
-		[]string{"by:tool get_health_today", "kind:card_number"}, 0, f.env.Svc.Now()); err != nil {
+		[]string{"by:tool get_health_today", "kind:card_number"}, 0, false, f.env.Svc.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ { // the second GET is the reload

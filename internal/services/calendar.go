@@ -63,6 +63,20 @@ func addHour(hm string) string {
 	return end.Format("15:04")
 }
 
+// timesFormatOK is the format-only guard for every timed event: the start must
+// be exact HH:MM and a given end too.
+func timesFormatOK(start, end string) bool {
+	if _, err := clock.ParseLocalClock(start); err != nil {
+		return false
+	}
+	if end != "" {
+		if _, err := clock.ParseLocalClock(end); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // BuildICS renders a valid VCALENDAR from events. Timed events use floating
 // local wall-clock (no TZID needed): for a single-user app the viewer's
 // calendar renders them in the local zone, which is the application timezone
@@ -95,6 +109,10 @@ func BuildICS(events []CalendarEvent, baseURL string, now time.Time, timezone st
 			if _, err := clock.ParseLocalDate(nextDay(e.Date)); err != nil {
 				continue
 			}
+		} else if !timesFormatOK(e.StartTime, e.EndTime) {
+			// A stored time that is not exactly HH:MM would emit a broken or
+			// injected line (GYST-254); leave the event out, change nothing.
+			continue
 		}
 		write("BEGIN:VEVENT")
 		write("UID:" + e.UID)
@@ -145,6 +163,12 @@ func courseBlockEvents(blocks []models.LearningBlock) []CalendarEvent {
 		if b.DueDate == "" {
 			continue
 		}
+		// The same rule as on save; the effective end is passed on so BuildICS
+		// never computes a block's default end itself (GYST-254).
+		end, err := clock.BlockEnd(b.StartTime, b.EndTime)
+		if err != nil {
+			continue
+		}
 		summary := b.Title
 		if b.CourseName != "" {
 			summary = b.CourseName + ": " + b.Title
@@ -168,7 +192,7 @@ func courseBlockEvents(blocks []models.LearningBlock) []CalendarEvent {
 			URL:         url,
 			Date:        b.DueDate,
 			StartTime:   b.StartTime,
-			EndTime:     b.EndTime,
+			EndTime:     end,
 		})
 	}
 	return events

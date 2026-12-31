@@ -9,6 +9,21 @@
   function num(v) {
     return v == null || !isFinite(v) ? '' : String(Math.round(v * 10) / 10);
   }
+  // num2 shows servings to 0.01, what the server stores for a serving row (GYST-181).
+  function num2(v) {
+    return v == null || !isFinite(v) ? '' : String(Math.round(v * 100) / 100);
+  }
+  // servingMacro is a My food's nutrient at `s` servings: per serving x servings to
+  // 0.1, the server's own order (services.CameraScale with grams = servings, per = 1).
+  function servingMacro(per, s) {
+    return per == null || !(s > 0) ? '' : num(per * s);
+  }
+  // spokenServing is the sentence after a servings change: "Protein bar: 1.5 servings, 300 kcal".
+  function spokenServing(name, s, kcal) {
+    if (!(s > 0)) return '';
+    var has = kcal != null && !isNaN(kcal);
+    return name + ': ' + num2(s) + (s === 1 ? ' serving' : ' servings') + (has ? ', ' + num(kcal) + ' kcal' : '');
+  }
   // prefill is the nutrient shown for a food with `per` per 100 g at the grams
   // as typed (not rounded). Same operation order as the Go side: (per*g)/100.
   function prefill(per, g) {
@@ -131,7 +146,7 @@
     var n = 0;
     return {next: function () { return ++n; }, invalidate: function () { n++; }, isCurrent: function (id) { return id === n; }};
   }
-  var api = {num: num, prefill: prefill, prefillEst: prefillEst, followAI: followAI, estimateHolds: estimateHolds, whole: whole, estimateNote: estimateNote, spokenFood: spokenFood, parseAmount: parseAmount, typedRatio: typedRatio, captureRatios: captureRatios, followValues: followValues, showTyped: showTyped, followTyped: followTyped, latest: latest};
+  var api = {num: num, num2: num2, servingMacro: servingMacro, spokenServing: spokenServing, prefill: prefill, prefillEst: prefillEst, followAI: followAI, estimateHolds: estimateHolds, whole: whole, estimateNote: estimateNote, spokenFood: spokenFood, parseAmount: parseAmount, typedRatio: typedRatio, captureRatios: captureRatios, followValues: followValues, showTyped: showTyped, followTyped: followTyped, latest: latest};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FoodCameraMath = api;
 })(typeof self !== 'undefined' ? self : this);

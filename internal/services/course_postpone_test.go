@@ -37,6 +37,7 @@ func countCatchups(t *testing.T, svc *Service, courseID int64) int {
 }
 
 func TestPostponeTwiceCreatesOneCatchup(t *testing.T) {
+	t.Parallel()
 	svc, course, block := postponeFixture(t)
 	ok, err := svc.Repo.PostponeLearningBlock(course.ID, block.ID, "2026-07-01")
 	if err != nil || !ok {
@@ -56,6 +57,7 @@ func TestPostponeTwiceCreatesOneCatchup(t *testing.T) {
 }
 
 func TestPostponeCompletedBlockIsNoOp(t *testing.T) {
+	t.Parallel()
 	svc, course, block := postponeFixture(t)
 	if err := svc.Repo.SetLearningBlockStatus(course.ID, block.ID, "completed"); err != nil {
 		t.Fatalf("complete: %v", err)
@@ -87,6 +89,7 @@ func TestPostponeCompletedBlockIsNoOp(t *testing.T) {
 }
 
 func TestPostponeSkippedOrPostponedIsNoOp(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"skipped", "postponed"} {
 		svc, course, block := postponeFixture(t)
 		if err := svc.Repo.SetLearningBlockStatus(course.ID, block.ID, status); err != nil {
@@ -107,6 +110,7 @@ func TestPostponeSkippedOrPostponedIsNoOp(t *testing.T) {
 }
 
 func TestPostponeWrongCourseWritesNothing(t *testing.T) {
+	t.Parallel()
 	svc, course, block := postponeFixture(t)
 	ok, err := svc.Repo.PostponeLearningBlock(course.ID+999, block.ID, "2026-07-01")
 	if err != nil || ok {
@@ -123,6 +127,7 @@ func TestPostponeWrongCourseWritesNothing(t *testing.T) {
 }
 
 func TestPostponeConcurrent(t *testing.T) {
+	t.Parallel()
 	svc, course, block := postponeFixture(t)
 	const workers = 8
 	var wg sync.WaitGroup

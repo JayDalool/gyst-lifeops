@@ -23,6 +23,9 @@ type HealthFood struct {
 	CarbsG   *float64
 	FatG     *float64
 	FiberG   *float64
-	Notes    string
-	Active   bool
+	// ServingGrams is the weight of one serving, 1 to 5000 g; nil means unknown,
+	// never shown as 0 (GYST-181).
+	ServingGrams *float64
+	Notes        string
+	Active       bool
 }
