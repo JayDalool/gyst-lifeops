@@ -36,6 +36,10 @@ const (
 	// RunClockSlack is how much earlier than the counter proves a row may go
 	// when the wall clock agrees: bounds "never over 8 days early".
 	RunClockSlack = 7 * 24 * time.Hour
+	// RunClockStuckAfter: Settings warns when the counter has not grown for this
+	// much of this process's running time (GYST-202 B12). The rule then fails
+	// late and silently otherwise.
+	RunClockStuckAfter = 24 * time.Hour
 )
 
 // runMarkTypes pairs a run_marks type with the table whose newest id it records.
@@ -49,6 +53,57 @@ type RunClock struct {
 	base bool          // last is a usable baseline
 	last time.Duration // monotonic reading at the last counted tick
 	mine string        // nonce this process wrote or saw last
+
+	// What Settings shows (GYST-202 B12). A mutex of its own, so a page never
+	// waits for a tick that waits for the write queue.
+	smu    sync.Mutex
+	sKnown bool          // the last tick read a usable counter
+	sSeen  bool          // a tick has read one at all
+	sSec   int64         // the counter at the last good tick
+	sMoved bool          // this process has seen it grow
+	sAt    time.Duration // monotonic reading when it last grew, or first read
+}
+
+// RunClockStatus is the counter as this process last read it.
+type RunClockStatus struct {
+	Known     bool          // false: the last tick could not read or write it
+	Seconds   int64         // the counted running time
+	Moved     bool          // it has grown since this process started
+	SinceMove time.Duration // running time since it last grew (or since the first read)
+	Stuck     bool          // SinceMove is RunClockStuckAfter or more
+}
+
+// Status reads only memory: no database, no lock that a tick holds.
+func (k *RunClock) Status() RunClockStatus {
+	if k == nil {
+		return RunClockStatus{}
+	}
+	k.smu.Lock()
+	defer k.smu.Unlock()
+	if !k.sKnown {
+		return RunClockStatus{}
+	}
+	since := max(k.mono()-k.sAt, 0)
+	return RunClockStatus{Known: true, Seconds: k.sSec, Moved: k.sMoved, SinceMove: since, Stuck: since >= RunClockStuckAfter}
+}
+
+// note records a tick's result for Status. A value lower than the last one (a
+// lost row put back) is not a move.
+func (k *RunClock) note(ok bool, sec int64, at time.Duration) {
+	k.smu.Lock()
+	defer k.smu.Unlock()
+	k.sKnown = ok
+	if !ok {
+		return
+	}
+	switch {
+	case !k.sSeen:
+		k.sSeen, k.sSec, k.sAt = true, sec, at
+	case sec > k.sSec:
+		k.sSec, k.sAt, k.sMoved = sec, at, true
+	default:
+		k.sSec = sec
+	}
 }
 
 // NewRunClock takes the monotonic source; nil means clock.Monotonic().
@@ -86,6 +141,7 @@ func (k *RunClock) Tick(ctx context.Context) error {
 	}
 	next := hex.EncodeToString(b)
 	var at time.Duration
+	var counted int64
 	seen := ""
 	err := k.r.immediateTx(ctx, func(c *sql.Conn) error {
 		// Read while holding the write lock: the intervals of two processes
@@ -140,13 +196,16 @@ func (k *RunClock) Tick(ctx context.Context) error {
 				return err
 			}
 		}
+		counted = sec
 		return nil
 	})
 	if err != nil {
 		k.base = false // the write may or may not have landed: count nothing until the next baseline
+		k.note(false, 0, 0)
 		return err
 	}
 	k.base, k.last, k.mine = true, at, seen
+	k.note(true, counted, at)
 	return nil
 }
 

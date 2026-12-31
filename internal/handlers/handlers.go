@@ -388,6 +388,51 @@ type SettingsData struct {
 	Secretary     secretaryCard
 	Integrations  integrationsCard
 	Jobs          jobsRow
+	RunClock      runClockRow
+}
+
+// runClockRow is the Data card's running-time line (GYST-202 B12). The audit
+// prune deletes by this counter, so a counter that stands still or can't be
+// read must show here: otherwise deletion only fails late and silently.
+type runClockRow struct {
+	Known   bool
+	Counted string // e.g. "12 days, 3 hours"
+	Moved   string // local date and time it last grew; empty if not since this start
+	Stuck   bool   // no growth for a day of running time
+}
+
+func (h *Handler) runClockRow() runClockRow {
+	if h.Service == nil {
+		return runClockRow{}
+	}
+	st := h.Service.RunClock.Status()
+	if !st.Known {
+		return runClockRow{}
+	}
+	v := runClockRow{Known: true, Counted: countedText(st.Seconds), Stuck: st.Stuck}
+	if st.Moved {
+		v.Moved = h.appClock().InLocal(h.Service.Now().Add(-st.SinceMove)).Format("Jan 2, 2006, 3:04 PM")
+	}
+	return v
+}
+
+// countedText gives the two largest units, so the line stays short.
+func countedText(sec int64) string {
+	unit := func(n int64, word string) string {
+		if n == 1 {
+			return "1 " + word
+		}
+		return strconv.FormatInt(n, 10) + " " + word + "s"
+	}
+	days, hours, minutes := sec/86400, sec%86400/3600, sec%3600/60
+	switch {
+	case days > 0:
+		return unit(days, "day") + ", " + unit(hours, "hour")
+	case hours > 0:
+		return unit(hours, "hour") + ", " + unit(minutes, "minute")
+	default:
+		return unit(minutes, "minute")
+	}
 }
 
 // backupView is the Data card's backup line (GYST-184). It holds fixed words
