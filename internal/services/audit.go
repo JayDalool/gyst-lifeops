@@ -66,6 +66,10 @@ const (
 	// Saved foods (GYST-241). Detail is a fixed phrase, never a name or a value.
 	AuditActionNutritionFoodUpdate  = "nutrition.food.update"
 	AuditActionNutritionFoodArchive = "nutrition.food.archive"
+	// Saved-food photos (GYST-245). Detail is a fixed word, never a file name,
+	// a food name or an image byte.
+	AuditActionNutritionFoodPhotoSet    = "nutrition.food.photo.set"
+	AuditActionNutritionFoodPhotoRemove = "nutrition.food.photo.remove"
 
 	// Integration credential store (GYST-201). Detail is a fixed word, never an
 	// id, scope or value; the target is "credential:<integration>".
@@ -112,6 +116,7 @@ var auditActions = map[string]bool{
 	AuditActionHealthSyncRefused:   true,
 	AuditActionNutritionMealCreate: true, AuditActionNutritionMealUpdate: true, AuditActionNutritionMealArchive: true,
 	AuditActionNutritionFoodUpdate: true, AuditActionNutritionFoodArchive: true,
+	AuditActionNutritionFoodPhotoSet: true, AuditActionNutritionFoodPhotoRemove: true,
 	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true, AuditActionAIUsageCorrect: true,
 	AuditActionSecretaryOn: true, AuditActionSecretaryOff: true,
 	AuditActionSecretaryMailOn: true, AuditActionSecretaryMailOff: true,

@@ -51,7 +51,28 @@ var (
 	ErrUnsupported  = errors.New("That photo type isn't supported. Use JPEG or PNG (iPhone: Settings > Camera > Formats > Most Compatible)")
 	ErrCorrupt      = errors.New("That photo couldn't be read. Try another one")
 	ErrDimensions   = errors.New("That photo's dimensions are too large. Try a smaller photo")
+	// ErrTooBigAfterResize: even the lowest quality of a size-capped profile is
+	// over its byte cap (GYST-245).
+	ErrTooBigAfterResize = errors.New("That photo is too detailed to keep. Try a simpler one")
 )
+
+// Options is one output profile. The zero value is the camera profile
+// (MaxEdge, quality 85, no byte cap), so Normalize and ReadUpload keep their
+// bytes exactly (GYST-245: the analyze path stays at 1024 px).
+type Options struct {
+	// MaxEdge is the long edge in pixels; 0 means the package MaxEdge.
+	MaxEdge int
+	// MaxBytes caps the encoded size; 0 means no cap. Quality steps down
+	// through qualityLadder until the JPEG fits.
+	MaxBytes int
+}
+
+// qualityLadder is tried in order for a profile with MaxBytes.
+var qualityLadder = []int{85, 75, 65, 55, 45}
+
+// StoredPhoto is the profile of a photo kept on a saved food (GYST-245, 19A F2):
+// 800 px on the long edge and at most 250 KB.
+var StoredPhoto = Options{MaxEdge: 800, MaxBytes: 250000}
 
 // Kind is a sniffed image type.
 type Kind string
@@ -86,6 +107,11 @@ func Sniff(b []byte) Kind {
 // entirely in memory, and returns the normalised JPEG. It streams the body
 // with MultipartReader so nothing is spilled to a temp file.
 func ReadUpload(w http.ResponseWriter, r *http.Request, field string) ([]byte, error) {
+	return ReadUploadAs(w, r, field, Options{})
+}
+
+// ReadUploadAs is ReadUpload with an output profile.
+func ReadUploadAs(w http.ResponseWriter, r *http.Request, field string, o Options) ([]byte, error) {
 	mt, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
 		return nil, ErrNotMultipart
@@ -111,7 +137,7 @@ func ReadUpload(w http.ResponseWriter, r *http.Request, field string) ([]byte, e
 		if len(raw) > MaxUpload {
 			return nil, ErrTooLarge
 		}
-		return Normalize(raw)
+		return NormalizeAs(raw, o)
 	}
 	return nil, ErrNoFile
 }
@@ -126,7 +152,10 @@ func readErr(err error) error {
 
 // Normalize validates raw image bytes and returns a metadata-free JPEG no
 // larger than MaxEdge on its long edge.
-func Normalize(raw []byte) (out []byte, err error) {
+func Normalize(raw []byte) (out []byte, err error) { return NormalizeAs(raw, Options{}) }
+
+// NormalizeAs is Normalize with an output profile.
+func NormalizeAs(raw []byte, o Options) (out []byte, err error) {
 	// Belt and braces: a decoder panic on hostile input becomes an ordinary
 	// "unreadable" error instead of a crashed request.
 	defer func() {
@@ -162,27 +191,44 @@ func Normalize(raw []byte) (out []byte, err error) {
 	if kind == KindJPEG {
 		orient = jpegOrientation(raw)
 	}
-	return encode(src, orient)
+	return encode(src, orient, o)
 }
 
 // encode flattens onto white (JPEG has no alpha), scales to MaxEdge and
 // writes a fresh JPEG with no metadata.
-func encode(src image.Image, orient int) ([]byte, error) {
+func encode(src image.Image, orient int, o Options) ([]byte, error) {
+	edge := o.MaxEdge
+	if edge <= 0 {
+		edge = MaxEdge
+	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
-	if w > MaxEdge || h > MaxEdge {
+	if w > edge || h > edge {
 		if w >= h {
-			h, w = max(1, h*MaxEdge/w), MaxEdge
+			h, w = max(1, h*edge/w), edge
 		} else {
-			w, h = max(1, w*MaxEdge/h), MaxEdge
+			w, h = max(1, w*edge/h), edge
 		}
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(dst, dst.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, b, xdraw.Over, nil)
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, applyOrientation(dst, orient), &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return nil, ErrCorrupt
+	oriented := applyOrientation(dst, orient)
+	if o.MaxBytes <= 0 {
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, oriented, &jpeg.Options{Quality: jpegQuality}); err != nil {
+			return nil, ErrCorrupt
+		}
+		return out.Bytes(), nil
 	}
-	return out.Bytes(), nil
+	for _, q := range qualityLadder {
+		var out bytes.Buffer
+		if err := jpeg.Encode(&out, oriented, &jpeg.Options{Quality: q}); err != nil {
+			return nil, ErrCorrupt
+		}
+		if out.Len() <= o.MaxBytes {
+			return out.Bytes(), nil
+		}
+	}
+	return nil, ErrTooBigAfterResize
 }

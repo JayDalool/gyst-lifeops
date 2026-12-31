@@ -593,6 +593,10 @@ var laterMigrations = map[string]struct {
 	"20261226110000_health_food_serving_grams.sql": {
 		newColumns: map[string][]string{"health_foods": {"serving_grams"}},
 	},
+	// GYST-245: a new table and one trigger on health_foods; no column added.
+	"20261226120000_nutrition_food_photos.sql": {
+		newObjects: []string{"table nutrition_food_photos", "trigger trg_health_foods_delete_photo"},
+	},
 	// GYST-356: the taint flag of a task or project made from a tainted Secretary card.
 	"20261229100000_secretary_tainted_rows.sql": {
 		newColumns: map[string][]string{"tasks": {"secretary_tainted"}, "projects": {"secretary_tainted"}},
