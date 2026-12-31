@@ -725,7 +725,7 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		matched = append(matched, f)
-		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok && !strings.HasPrefix(f.Ref, "hf:") {
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
 			keys = append(keys, k)
 		}
 		if len(matched) == photoFoodsResults {
@@ -736,7 +736,7 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 	for _, f := range matched {
 		m, _ := matchOf(f)
 		pic := otherPicture()
-		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok && !strings.HasPrefix(f.Ref, "hf:") {
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
 			pic = pics.of(k)
 		}
 		m.Picture = &pic
