@@ -12,17 +12,12 @@ import (
 // shorten it.
 var runClockInterval = repository.RunClockTick
 
-// runClockLastTick bounds the tick at shutdown, which runs on a fresh context
-// because the loop's own is already cancelled.
-const runClockLastTick = 5 * time.Second
-
 func (s *Service) tickRunClock(ctx context.Context) {
 	if s.RunClock == nil {
 		return
 	}
 	if err := s.RunClock.Tick(ctx); err != nil && ctx.Err() == nil {
-		// Counts only: never a row. Settings is not changed here; the counter
-		// standing still shows as a prune that deletes nothing.
+		// Counts only: never a row.
 		slog.Error("run clock tick failed", "event", "run_clock.tick_failed", "error", err.Error())
 	}
 }
@@ -33,18 +28,17 @@ func (s *Service) RunClockAtStart(ctx context.Context) {
 	s.tickRunClock(ctx)
 }
 
-// RunRunClockLoop ticks every runClockInterval and once more when ctx ends: a
-// process that restarts more often than the interval would otherwise never
-// count and the prune would never delete.
+// RunRunClockLoop ticks every runClockInterval until ctx ends. There is no tick
+// at shutdown (GYST-202 B12): the server has no signal handling, so a stop never
+// reaches App.Close. Each restart therefore loses the time since the last tick
+// (at most one interval), and a process that restarts more often than every
+// interval never counts at all. Both only make deletion later, never earlier.
 func (s *Service) RunRunClockLoop(ctx context.Context) {
 	ticker := time.NewTicker(runClockInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			last, cancel := context.WithTimeout(context.Background(), runClockLastTick)
-			defer cancel()
-			s.tickRunClock(last)
 			return
 		case <-ticker.C:
 			s.tickRunClock(ctx)

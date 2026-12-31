@@ -7,10 +7,11 @@ import (
 	"lifeops-tracker/internal/db"
 )
 
-// GYST-202 R0: the app ticks the counter at start (marks the newest ids before
-// the first prune), once more as it stops, and a start whose counter has no history deletes nothing
-// whatever the dates say.
-func TestAppTicksTheRunClockAtStartAndAtClose(t *testing.T) {
+// GYST-202 R0: the app ticks the counter at start (a baseline and the newest
+// ids, before the first prune), and a start whose counter has no history deletes
+// nothing whatever the dates say. B12: there is no tick at Close, because a stop
+// in production never reaches Close; the time since the last tick is lost.
+func TestAppTakesABaselineAtStartAndCountsNothingAtClose(t *testing.T) {
 	cfg := timezoneConfig(t, filepath.Join(t.TempDir(), "clock.db"), "")
 	a, err := New(cfg)
 	if err != nil {
@@ -25,12 +26,14 @@ func TestAppTicksTheRunClockAtStartAndAtClose(t *testing.T) {
 	}
 	defer database.Close()
 	var last string
-	if err := database.QueryRow(`SELECT nonce FROM run_clock`).Scan(&last); err != nil {
+	var seconds int64
+	if err := database.QueryRow(`SELECT nonce, seconds FROM run_clock`).Scan(&last, &seconds); err != nil {
 		t.Fatal(err)
 	}
-	// The start tick only takes a baseline; only a tick that counts changes the nonce.
-	if last == "00000000000000000000000000000000" {
-		t.Fatal("no counting tick at Close")
+	// Only a counting tick changes the nonce: the start tick is a baseline, and
+	// Close adds no tick of its own.
+	if last != "00000000000000000000000000000000" || seconds != 0 {
+		t.Fatalf("run_clock after a start and a stop: nonce %s, seconds %d; want the untouched row", last, seconds)
 	}
 }
 

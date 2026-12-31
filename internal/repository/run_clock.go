@@ -21,8 +21,9 @@ import (
 var ErrRunClock = errors.New("run clock not usable")
 
 const (
-	// RunClockTick is how often the app calls Tick. An app that restarts more
-	// often than this (and has no tick at shutdown) would never count.
+	// RunClockTick is how often the app calls Tick. There is no tick at
+	// shutdown (GYST-202 B12), so an app that restarts more often than this never
+	// counts, and each restart loses up to one tick: later deletion, never earlier.
 	RunClockTick = 5 * time.Minute
 	// runClockCap is the most one tick may add; the same number as the
 	// run_clock_step trigger, so a suspended host or a stopped process can't

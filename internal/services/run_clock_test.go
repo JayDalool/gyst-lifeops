@@ -56,25 +56,38 @@ func TestPruneWithAFreshCounterDeletesNothingEvenWithOldDates(t *testing.T) {
 	}
 }
 
-func TestRunClockLoopTicksAtTheEndToo(t *testing.T) {
+// GYST-202 B12: the loop ticks on its interval and stops when ctx ends, with no
+// last tick (the server never reaches App.Close on a stop, so a claim of one
+// would be untrue). The loss per restart is at most one interval.
+func TestRunClockLoopTicksOnItsIntervalAndNotAtTheEnd(t *testing.T) {
 	svc, database := testServiceDB(t)
 	svc.RunClock = svc.Repo.NewRunClock(nil)
 	prev := runClockInterval
-	runClockInterval = time.Hour // no interval tick can happen: only the last one
+	runClockInterval = 20 * time.Millisecond
 	t.Cleanup(func() { runClockInterval = prev })
 	svc.RunClockAtStart(context.Background())
 	before := runClockNonce(t, database)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { svc.RunRunClockLoop(ctx); close(done) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for runClockNonce(t, database) == before {
+		if time.Now().After(deadline) {
+			t.Fatal("no interval tick within 10 s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	runClockInterval = time.Hour // read by a new loop only; this one keeps its ticker
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the loop did not end")
 	}
-	if runClockNonce(t, database) == before {
-		t.Fatal("no tick at shutdown: a restart more often than every 5 minutes would never count")
+	last := runClockNonce(t, database)
+	time.Sleep(50 * time.Millisecond)
+	if runClockNonce(t, database) != last {
+		t.Fatal("the counter was written after the loop ended")
 	}
 }
 
