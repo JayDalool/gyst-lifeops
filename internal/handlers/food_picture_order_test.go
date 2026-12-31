@@ -354,11 +354,12 @@ func TestFoodTilePhotoErrorRemovesImage(t *testing.T) {
 		OtherRemoved bool `json:"otherRemoved"`
 		SweepBroken  bool `json:"sweepBrokenRemoved"`
 		SweepLoaded  bool `json:"sweepLoadedRemoved"`
+		SweepLazy    bool `json:"sweepLazyRemoved"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatalf("%v\n%s", err, raw)
 	}
-	if got.N != 1 || !got.Capture || !got.TileRemoved || got.OtherRemoved || !got.SweepBroken || got.SweepLoaded {
+	if got.N != 1 || !got.Capture || !got.TileRemoved || got.OtherRemoved || !got.SweepBroken || got.SweepLoaded || got.SweepLazy {
 		t.Errorf("got %+v", got)
 	}
 }

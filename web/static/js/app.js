@@ -28,9 +28,11 @@
     if (img && img.tagName === "IMG" && img.closest && img.closest(".hv3-food-pic")) img.remove();
   }, true);
   // app.js is deferred, so a server-rendered tile photo may have failed before the
-  // listener above existed; sweep those once at start (complete with no width = failed).
+  // listener above existed; sweep those once at start (has a source, complete, no width = failed).
   Array.prototype.forEach.call(document.querySelectorAll(".hv3-food-pic img"), function (img) {
-    if (img.complete && img.naturalWidth === 0) img.remove();
+    // currentSrc is required: a lazy photo that has not started loading is also
+    // complete with width 0 in some browsers, but has no currentSrc; a failed request does.
+    if (img.currentSrc && img.complete && img.naturalWidth === 0) img.remove();
   });
   document.addEventListener("submit", function (event) {
     var form = event.target;
