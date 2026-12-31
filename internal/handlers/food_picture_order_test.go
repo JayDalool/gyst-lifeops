@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -316,8 +317,18 @@ func TestCameraFindListPhotoOverlay(t *testing.T) {
 	if i := got.Rows[0].Imgs[0]; i.Src != "/static/example/zqc-pear.png" || i.Alt != "" || i.W != 40 || i.H != 40 {
 		t.Errorf("img %+v", i)
 	}
-	js, _ := exec.Command("grep", "-c", "innerHTML.*picture", filepath.Join(root, "web/static/js/food-camera.js")).Output()
-	if strings.TrimSpace(string(js)) != "0" {
-		t.Error("the picture code uses innerHTML")
+	// GYST-242 review: the whole file, not just picture lines, must build nodes
+	// with DOM APIs. Comment lines may mention the word; code may not.
+	src, err := os.ReadFile(filepath.Join(root, "web/static/js/food-camera.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, line := range strings.Split(string(src), "\n") {
+		if c := strings.Index(line, "//"); c >= 0 {
+			line = line[:c]
+		}
+		if strings.Contains(line, "innerHTML") || strings.Contains(line, "insertAdjacentHTML") {
+			t.Errorf("food-camera.js:%d builds markup from a string", n+1)
+		}
 	}
 }
