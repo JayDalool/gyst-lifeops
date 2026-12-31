@@ -214,6 +214,20 @@ jobs:
           [ "$(timeout 60 docker run --rm --network none --entrypoint stat gyst-smoke \
             -c '%u:%g %a' /app/data)" = "10001:10001 700" ]
 
+      # c1: not writable is not enough. A file owned by 10001 can be chmod-ed back
+      # to writable by the app itself, so the code it runs and the schema it
+      # applies must belong to root. The user check found this only inferred from
+      # COPY without --chown (GYST-111); a later --chown or chown in the Dockerfile
+      # must fail here. The stat lines print the owners into the job log.
+      - name: Root owns the binary, migrations and seeds
+        run: |
+          set -eu
+          timeout 60 docker run --rm --network none --entrypoint stat gyst-smoke \
+            -c '%u:%g %n' /app/lifeops /app/migrations /app/migrations_sync /app/seeds
+          bad=$(timeout 60 docker run --rm --network none --entrypoint find gyst-smoke \
+            /app/lifeops /app/migrations /app/migrations_sync /app/seeds -not -uid 0)
+          [ -z "$bad" ] || { echo "not owned by uid 0:"; echo "$bad"; exit 1; }
+
       - name: Start as UID 10001 on an empty data dir
         run: |
           set -eu
