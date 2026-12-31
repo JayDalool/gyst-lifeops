@@ -104,7 +104,7 @@
     <div class="hv3-macs">
       {{range .Today.Nutrients}}
       <a class="hv3-card hv3-mac {{.Key}}" href="/health/nutrition">
-        <span class="hv3-mac-h"><span class="hv3-mac-dot" aria-hidden="true"></span>{{.Short}}</span>
+        <span class="hv3-mac-h"><span class="hv3-mac-dot" aria-hidden="true"></span>{{.Short}}{{if .AI}} <small>(AI estimate)</small>{{end}}</span>
         {{if .Target.Present}}<span class="hv3-bar{{if not .HasBar}} empty{{end}}" aria-hidden="true"><i style="width:{{.BarPercent}}%"></i></span>{{end}}
         <span class="hv3-mac-v">{{if .Consumed.Present}}{{.Consumed.Value}}{{else}}<span class="hv3-absent">—</span>{{end}}{{if .Target.Present}}<small> / {{.Target.Value}} {{.Target.Unit}}</small>{{else if .Consumed.Present}}<small> {{.Consumed.Unit}}</small>{{end}}</span>
         {{if eq .State "warn"}}<span class="hv3-mac-note warn">{{template "gyst.icon" "circle-alert"}}{{.Note}}</span>

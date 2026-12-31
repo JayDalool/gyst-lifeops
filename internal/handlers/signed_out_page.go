@@ -31,7 +31,7 @@ var signedOutPage = template.Must(template.New("signedout").Parse(`<!doctype htm
 <link rel="stylesheet" href="/static/css/ui-tokens.css?v=aurora-2">
 <link rel="stylesheet" href="/static/css/ui-accents.css?v=aurora-1">
 <link rel="stylesheet" href="/static/css/ui-components.css?v=icons-1.aurora-1.listfocus-1.alerts-1">
-<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">
+<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-9">
 <link rel="stylesheet" href="/static/css/ui-signin.css?v=signin-2">
 </head>
 <body class="gyst-statepage is-alone">

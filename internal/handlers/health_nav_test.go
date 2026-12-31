@@ -455,6 +455,10 @@ func TestHealthNavStyles(t *testing.T) {
 			((strings.Contains(r.Selector, "gyst-launch-search") || strings.Contains(r.Selector, "a.gyst-tile")) && strings.Contains(r.Selector, ":focus"))
 		if strings.Contains(r.Selector, "gyst-tabbar") {
 			tabbarRules++
+			// GYST-343: a tab label must never split inside a word ("Projects" at 200% text).
+			if v := r.Decls["overflow-wrap"]; v == "anywhere" || v == "break-word" {
+				t.Errorf("ui-nav.css: %s sets overflow-wrap: %s; a tab label may wrap between words, not inside one", r.Selector, v)
+			}
 		}
 		for prop, value := range r.Decls {
 			for _, m := range ref.FindAllStringSubmatch(value, -1) {
@@ -476,7 +480,7 @@ func TestHealthNavStyles(t *testing.T) {
 
 	// Never on Galaxy: its page must not gain a stylesheet.
 	layout := readTemplate(t, "layout.html")
-	link := `{{if ne .Page "galaxy"}}<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">{{end}}`
+	link := `{{if ne .Page "galaxy"}}<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-9">{{end}}`
 	if !strings.Contains(layout, link) || strings.Count(layout, "ui-nav.css") != 1 {
 		t.Errorf("layout.html must link ui-nav.css once, as %s", link)
 	}
@@ -484,7 +488,7 @@ func TestHealthNavStyles(t *testing.T) {
 		t.Error("/galaxy links ui-nav.css")
 	}
 	for _, path := range []string{"/health", "/today"} {
-		if !strings.Contains(cfgGet(t, h, path), `<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">`) {
+		if !strings.Contains(cfgGet(t, h, path), `<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-9">`) {
 			t.Errorf("%s does not link ui-nav.css", path)
 		}
 	}
@@ -505,7 +509,7 @@ func TestHealthNavAssets(t *testing.T) {
 		count[path]++
 		count[a]++
 	}
-	for _, a := range []string{m[1], "/static/css/ui-nav.css?v=nav-8"} {
+	for _, a := range []string{m[1], "/static/css/ui-nav.css?v=nav-9"} {
 		path, _, _ := strings.Cut(a, "?")
 		if count[a] != 1 || count[path] != 1 {
 			t.Errorf("SHELL must hold %s exactly once and under no other version", a)
