@@ -455,6 +455,10 @@ func TestHealthNavStyles(t *testing.T) {
 			((strings.Contains(r.Selector, "gyst-launch-search") || strings.Contains(r.Selector, "a.gyst-tile")) && strings.Contains(r.Selector, ":focus"))
 		if strings.Contains(r.Selector, "gyst-tabbar") {
 			tabbarRules++
+			// GYST-343: a tab label must never split inside a word ("Projects" at 200% text).
+			if v := r.Decls["overflow-wrap"]; v == "anywhere" || v == "break-word" {
+				t.Errorf("ui-nav.css: %s sets overflow-wrap: %s; a tab label may wrap between words, not inside one", r.Selector, v)
+			}
 		}
 		for prop, value := range r.Decls {
 			for _, m := range ref.FindAllStringSubmatch(value, -1) {
@@ -476,7 +480,7 @@ func TestHealthNavStyles(t *testing.T) {
 
 	// Never on Galaxy: its page must not gain a stylesheet.
 	layout := readTemplate(t, "layout.html")
-	link := `{{if ne .Page "galaxy"}}<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">{{end}}`
+	link := `{{if ne .Page "galaxy"}}<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-9">{{end}}`
 	if !strings.Contains(layout, link) || strings.Count(layout, "ui-nav.css") != 1 {
 		t.Errorf("layout.html must link ui-nav.css once, as %s", link)
 	}
@@ -484,7 +488,7 @@ func TestHealthNavStyles(t *testing.T) {
 		t.Error("/galaxy links ui-nav.css")
 	}
 	for _, path := range []string{"/health", "/today"} {
-		if !strings.Contains(cfgGet(t, h, path), `<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-8">`) {
+		if !strings.Contains(cfgGet(t, h, path), `<link rel="stylesheet" href="/static/css/ui-nav.css?v=nav-9">`) {
 			t.Errorf("%s does not link ui-nav.css", path)
 		}
 	}
@@ -505,7 +509,7 @@ func TestHealthNavAssets(t *testing.T) {
 		count[path]++
 		count[a]++
 	}
-	for _, a := range []string{m[1], "/static/css/ui-nav.css?v=nav-8"} {
+	for _, a := range []string{m[1], "/static/css/ui-nav.css?v=nav-9"} {
 		path, _, _ := strings.Cut(a, "?")
 		if count[a] != 1 || count[path] != 1 {
 			t.Errorf("SHELL must hold %s exactly once and under no other version", a)
@@ -518,7 +522,7 @@ func TestHealthNavAssets(t *testing.T) {
 	// The stylesheet's bytes are pinned to the ?v it ships under. A changed file with the old pin leaves
 	// installed apps on a cached copy (GYST-179: the screen CSS shipped under hv3-12 until review caught
 	// it), so change the file, bump ?v in layout.html and SHELL, move CACHE, then update this pair.
-	const hv3Version, hv3Hash = "hv3-16", "d583dc01460b698a12681fb4b82f44211a71caf223da0237f8242e143470eae0"
+	const hv3Version, hv3Hash = "hv3-17", "042977613414c27fa603c2f00fdcee41691b0390c00781284e57e9b05a41012a"
 	sum := sha256.Sum256([]byte(readStatic(t, "css/ui-health-v3.css")))
 	if got := hex.EncodeToString(sum[:]); got != hv3Hash {
 		t.Errorf("ui-health-v3.css changed (sha256 %s): bump ?v in layout.html and SHELL, move CACHE, and update hv3Version and hv3Hash here", got)

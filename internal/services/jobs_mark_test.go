@@ -47,6 +47,8 @@ func sendOne(t *testing.T, f *engineFixture, i int) {
 }
 
 func TestMarkNewDatabaseThenNormal(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	env := newJobsEnv(t) // first start already created the file
 	m, err := env.Mark.Read()
 	if err != nil || m.Seq != 0 || len(m.ID) != 32 {
@@ -63,6 +65,7 @@ func TestMarkNewDatabaseThenNormal(t *testing.T) {
 
 // N3: a database restored to before some sends is held once; the second start is normal.
 func TestMarkRestoreHoldsOnce(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	backup := filepath.Join(f.Dir, "backup.db")
 	if _, err := f.DB.Exec(`VACUUM INTO '` + backup + `'`); err != nil {
@@ -118,6 +121,7 @@ func TestMarkRestoreHoldsOnce(t *testing.T) {
 
 // A sending row settled above the file's number holds: the file is the older one (Part C).
 func TestMarkFileBehindDatabaseWithSettledSendHolds(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	sendOne(t, f, 1)
 	// the file loses its last write (restored file, older)
@@ -132,6 +136,7 @@ func TestMarkFileBehindDatabaseWithSettledSendHolds(t *testing.T) {
 
 // Another database's file: held, then carries the file's id.
 func TestMarkOtherIDHolds(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	other := newMarkID()
 	if err := NewMark(env.Dir).Create(other, 0); err != nil {
@@ -145,6 +150,7 @@ func TestMarkOtherIDHolds(t *testing.T) {
 
 // C3: no file and a database this start did not create: closed; adopt opens it; adopt refuses while a server runs.
 func TestMarkMissingFileClosesUntilAdopt(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	sendOne(t, f, 1)
 	os.Remove(f.Mark.Path())
@@ -178,6 +184,7 @@ func TestMarkMissingFileClosesUntilAdopt(t *testing.T) {
 }
 
 func TestMarkTornFileClosesUnreadable(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	for _, body := range []string{"", "garbage", "abc 1 2 3 4\n", strings.Repeat("a", 32) + " 1 2"} {
 		os.WriteFile(env.Mark.Path(), []byte(body), 0o600)
@@ -189,6 +196,7 @@ func TestMarkTornFileClosesUnreadable(t *testing.T) {
 
 // N2: lock busy at start keeps sends closed; the check can be repeated.
 func TestMarkLockBusyAtStart(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	m := NewMark(env.Dir)
 	m.lockWait = 150 * time.Millisecond
@@ -206,6 +214,7 @@ func TestMarkLockBusyAtStart(t *testing.T) {
 }
 
 // N2: flock held by another holder: no send, the effect is unknown 'mark', bounded.
+// Not parallel (GYST-329): asserts a wall-clock bound (time.Since), which parallel load would break.
 func TestMarkLockBusyBlocksSend(t *testing.T) {
 	f := newEngineFixture(t)
 	f.Mark.lockWait = 150 * time.Millisecond
@@ -227,6 +236,7 @@ func TestMarkLockBusyBlocksSend(t *testing.T) {
 
 // N2: three writers never lower the number.
 func TestMarkRaiseNeverLowers(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	id := env.Gate.ID
 	var wg sync.WaitGroup
@@ -266,6 +276,7 @@ func TestMarkRaiseNeverLowers(t *testing.T) {
 
 // C1 identity: a copy of the data folder gets new inodes and opens closed. In-place restore, folder rename and restart keep it open.
 func TestMarkIdentity(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	sendOne(t, f, 1)
 	copyDir := func(args ...string) string {
@@ -328,6 +339,7 @@ func TestMarkIdentity(t *testing.T) {
 }
 
 func TestMarkFolderRenameKeepsOpen(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	env.DB.Close()
 	newDir := env.Dir + "-moved"
@@ -347,6 +359,7 @@ func TestMarkFolderRenameKeepsOpen(t *testing.T) {
 }
 
 // C2: a send that lands between the two reads of the start check is never a false hold.
+// Not parallel (GYST-329): sets the package global startCheckGap, which every newJobsEnv reads through StartCheck.
 func TestMarkStartCheckBesideLiveSender(t *testing.T) {
 	f := newEngineFixture(t)
 	sendOne(t, f, 1)
@@ -384,6 +397,7 @@ func TestMarkStartCheckBesideLiveSender(t *testing.T) {
 
 // restoring only the file side: Kill inside hold leaves a state the next start finishes.
 func TestMarkHoldIsOneTransaction(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	sendOne(t, f, 1)
 	if err := NewMark(f.Dir).Create(newMarkID(), 7); err != nil {
@@ -404,6 +418,7 @@ var _ = sql.ErrNoRows
 // lands between the two reads only makes the database look ahead, which is
 // normal. Reading the database first turns this into a false hold.
 func TestMarkStartCheckAgainstContinuousSender(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -459,6 +474,7 @@ func TestMarkStartCheckAgainstContinuousSender(t *testing.T) {
 
 // A crash between the temp file's fsync and the rename leaves a temp file; the next start removes it.
 func TestMarkStartRemovesLeftoverTempFiles(t *testing.T) {
+	t.Parallel()
 	env := newJobsEnv(t)
 	tmp := env.Mark.Path() + "." + newMarkID() + ".tmp"
 	os.WriteFile(tmp, []byte("junk"), 0o600)

@@ -13,6 +13,7 @@ import (
 // A VACUUM INTO backup carries ciphertext only: neither the API key nor the
 // data key is in it, so a restore without the key file leaves the key unread.
 func TestAIBackupHoldsCiphertextOnly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	database := migratedDBAt(t, filepath.Join(dir, "lifeops.db"))
 	t.Cleanup(func() { database.Close() })

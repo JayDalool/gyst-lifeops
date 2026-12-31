@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,11 +37,10 @@ func catalogueFood(t *testing.T, s *Service, id, name string, kcal, protein, fib
 	return f
 }
 
-var keyCounter int
+var keyCounter atomic.Int64
 
 func newKey() string {
-	keyCounter++
-	return fmt.Sprintf("%032x", keyCounter)
+	return fmt.Sprintf("%032x", keyCounter.Add(1))
 }
 
 func addOats(t *testing.T, s *Service, food models.NutritionFood, grams float64) DiaryResult {
@@ -55,6 +55,7 @@ func addOats(t *testing.T, s *Service, food models.NutritionFood, grams float64)
 }
 
 func TestDiaryDayCountsGYSTAndKeepsAppleHealthAsReference(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	date := s.TodayString()
 	// Apple Health synced 1800 kcal for today; no diary yet.
@@ -114,6 +115,7 @@ func TestDiaryDayCountsGYSTAndKeepsAppleHealthAsReference(t *testing.T) {
 }
 
 func TestDiaryRestoreOnlyInsideWindow(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	res := addOats(t, s, oats, 40)
@@ -137,6 +139,7 @@ func TestDiaryRestoreOnlyInsideWindow(t *testing.T) {
 }
 
 func TestDiaryPastDaysAreRefused(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	res := addOats(t, s, oats, 40)
@@ -156,6 +159,7 @@ func TestDiaryPastDaysAreRefused(t *testing.T) {
 }
 
 func TestDiaryEditingCatalogueDoesNotChangeLoggedTotals(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	date := s.TodayString()
 	v1 := catalogueFood(t, s, "oats-1", "Test oats", fp(380), fp(13), nil)
@@ -194,6 +198,7 @@ func TestDiaryEditingCatalogueDoesNotChangeLoggedTotals(t *testing.T) {
 }
 
 func TestDiaryNullNutrientsStayNullAndMarkPartial(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	date := s.TodayString()
 	noFiber := catalogueFood(t, s, "a", "Test oats", fp(380), fp(13), nil)
@@ -211,6 +216,7 @@ func TestDiaryNullNutrientsStayNullAndMarkPartial(t *testing.T) {
 }
 
 func TestDiaryIdempotentSubmit(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	ctx := context.Background()
@@ -234,6 +240,7 @@ func TestDiaryIdempotentSubmit(t *testing.T) {
 }
 
 func TestDiaryIdempotencyUnderConcurrency(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	key := newKey()
@@ -272,6 +279,7 @@ func TestDiaryIdempotencyUnderConcurrency(t *testing.T) {
 }
 
 func TestDiaryValidation(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	ctx := context.Background()
@@ -316,6 +324,7 @@ func TestDiaryValidation(t *testing.T) {
 }
 
 func TestDiaryAuditHasDecisionsNeverData(t *testing.T) {
+	t.Parallel()
 	s, cur := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), fp(13), nil)
 	ctx := context.Background()
@@ -371,6 +380,7 @@ func countAudit(t *testing.T, s *Service, action string) int {
 }
 
 func TestSearchFoodsEscapesWildcardsAndMirrorsMyFoods(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	ctx := context.Background()
 	catalogueFood(t, s, "a", "100% test oats", fp(380), nil, nil)
@@ -469,6 +479,7 @@ func TestSearchFoodsEscapesWildcardsAndMirrorsMyFoods(t *testing.T) {
 }
 
 func TestDiaryOversizedScaledValuesAreValidationErrors(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	ctx := context.Background()
 	oats := catalogueFood(t, s, "oats-big", "Test big oats", fp(380), fp(13), nil)
@@ -503,11 +514,99 @@ func TestDiaryOversizedScaledValuesAreValidationErrors(t *testing.T) {
 }
 
 func TestDiaryFractionalGramsAreStoredAsTyped(t *testing.T) {
+	t.Parallel()
 	s, _ := diaryService(t)
 	oats := catalogueFood(t, s, "oats-1", "Test oats", fp(380), nil, nil)
 	res := addOats(t, s, oats, 40.123)
 	it, err := s.Repo.GetDiaryItem(res.ItemID)
 	if err != nil || it.Grams == nil || *it.Grams != 40.123 || it.Amount != 40.123 {
 		t.Fatalf("fractional grams: %+v %v", it, err)
+	}
+}
+
+// GYST-181 c4: a My food's serving weight is added, changed and cleared after it
+// was logged, by hand and as a photo serving row. The logged items and the day
+// total keep their numbers, the next log is a new mirror version, and an old item
+// still rescales from the version it was logged against. Fictional values.
+func TestDiaryMyFoodWeightChangeLeavesLoggedMealsAlone(t *testing.T) {
+	s, _ := diaryService(t)
+	ctx := context.Background()
+	date := s.TodayString()
+	mine := models.HealthFood{Name: "Test loose", Serving: "1 scoop", Kcal: fp(150), ProteinG: fp(10), Active: true}
+	if err := s.Repo.CreateHealthFood(&mine); err != nil {
+		t.Fatal(err)
+	}
+	manual, err := s.AddDiaryItem(ctx, DiaryActor{}, models.NewDiaryItem{IdempotencyKey: newKey(), MealSlot: "snack", HealthFoodID: mine.ID, Unit: "serving", Amount: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := mine
+	if _, err := s.AddCameraMeal(ctx, DiaryActor{}, CameraMeal{IdempotencyKey: strings.Repeat("d", 32), MealSlot: "lunch", Items: []CameraItem{
+		{Name: "Test loose", Unit: "serving", Servings: 1, Nutrients: models.Nutrients{Kcal: fp(150), ProteinG: fp(10)}, MyFood: &live},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	deref := func(p *float64) string {
+		if p == nil {
+			return "nil"
+		}
+		return fmt.Sprint(*p)
+	}
+	snap := func() string {
+		items, err := s.Repo.ListDiaryItems(date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := ""
+		for _, it := range items {
+			ver := int64(0)
+			if it.FoodVersion != nil {
+				ver = *it.FoodVersion
+			}
+			out += fmt.Sprintf("%s %s %v grams=%s kcal=%s protein=%s v%d %s %s|", it.Name, it.Unit, it.Amount, deref(it.Grams), deref(it.Kcal), deref(it.ProteinG), ver, it.QuantityProvenance, it.NutritionProvenance)
+		}
+		in, _ := s.DayIntake(date)
+		return out + "total=" + deref(in.Counted.Kcal)
+	}
+	before := snap()
+	if !strings.Contains(before, "total=450") {
+		t.Fatalf("setup: %s", before)
+	}
+	versionOf := func() int64 {
+		rows, err := s.Repo.SearchNutritionFoods("test loose", 10)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("mirror: %v %v", rows, err)
+		}
+		return rows[0].Version
+	}
+	if v := versionOf(); v != 1 {
+		t.Fatalf("both logs share one version, got %d", v)
+	}
+	prev := int64(1)
+	for _, w := range []*float64{fp(30), fp(45), nil} { // add, change, clear
+		mine.ServingGrams = w
+		if err := s.Repo.UpdateHealthFood(mine); err != nil {
+			t.Fatal(err)
+		}
+		if got := snap(); got != before {
+			t.Fatalf("logged meals changed with the weight %v:\nbefore %s\nafter  %s", deref(w), before, got)
+		}
+		// The next log writes a new version; the old items keep theirs.
+		if _, err := s.AddDiaryItem(ctx, DiaryActor{}, models.NewDiaryItem{IdempotencyKey: newKey(), MealSlot: "snack", HealthFoodID: mine.ID, Unit: "serving", Amount: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if v := versionOf(); v != prev+1 {
+			t.Fatalf("weight %v: version %d, want %d", deref(w), v, prev+1)
+		}
+		prev++
+		before = snap() // now with the newer item, for the next round
+	}
+	// The first item still rescales from the version it was logged against (150 kcal a serving).
+	if err := s.UpdateDiaryItemAmount(ctx, DiaryActor{}, manual.ItemID, 3); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := s.Repo.GetDiaryItem(manual.ItemID)
+	if *it.Kcal != 450 || *it.FoodVersion != 1 {
+		t.Fatalf("rescale: kcal %v version %v", deref(it.Kcal), *it.FoodVersion)
 	}
 }

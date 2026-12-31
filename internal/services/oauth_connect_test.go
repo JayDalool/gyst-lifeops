@@ -39,6 +39,8 @@ func codeOf(err error) string {
 
 // c1: the registry holds the exact scopes, and refuses a send scope.
 func TestRegistryHoldsTheExactScopesAndRefusesSendScopes(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test, no package globals or wall-clock bounds; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
 	reg, err := NewOAuthRegistry("ca")
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +110,7 @@ func TestRegistryHoldsTheExactScopesAndRefusesSendScopes(t *testing.T) {
 
 // c1: redirect URI, state, PKCE.
 func TestRedirectIsByteForByteAndStateIsSingleUse(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	ctx := context.Background()
 	state, p := env.start(t, IntegrationGoogleMail, LabelMain)
@@ -189,6 +192,7 @@ func TestRedirectIsByteForByteAndStateIsSingleUse(t *testing.T) {
 
 // c1: the token client allows one operation only.
 func TestTokenClientRefusesOtherHostsPathsMethodsAndRedirects(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	p := env.oc.Providers[IntegrationGoogleMail]
 	c := env.oc.tokenClient(p)
@@ -220,6 +224,7 @@ func TestTokenClientRefusesOtherHostsPathsMethodsAndRedirects(t *testing.T) {
 }
 
 func TestTokenAnswerOverOneMebibyteIsRefused(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	state, p := env.start(t, IntegrationGoogleMail, LabelMain)
 	env.idp.codes["c-1"] = addrA
@@ -234,6 +239,7 @@ func TestTokenAnswerOverOneMebibyteIsRefused(t *testing.T) {
 
 // c1 callback refusals: nothing is stored.
 func TestCallbackRefusalsStoreNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := []struct {
 		name  string
@@ -297,6 +303,7 @@ func TestCallbackRefusalsStoreNothing(t *testing.T) {
 
 // c2: two accounts on one integration, and the duplicate check runs first.
 func TestTwoAccountsAndTheDuplicateCheckRunsFirst(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	if err := env.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); err != nil {
 		t.Fatal(err)
@@ -363,6 +370,7 @@ func TestTwoAccountsAndTheDuplicateCheckRunsFirst(t *testing.T) {
 
 // c2: callbacks for two labels with one identity at once: exactly one connects.
 func TestOneIdentityOnTwoLabelsAtOnceConnectsOnce(t *testing.T) {
+	t.Parallel()
 	for round := 0; round < 10; round++ {
 		env := newOAuthEnv(t)
 		ctx := context.Background()
@@ -404,6 +412,7 @@ func TestOneIdentityOnTwoLabelsAtOnceConnectsOnce(t *testing.T) {
 
 // rule (d): the match file.
 func TestMatchFileIsMadeOnceSurvivesRevokeAndDisconnectAndIsChecked(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	ctx := context.Background()
 	if err := env.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); err != nil {
@@ -493,6 +502,7 @@ func make32() []byte { return []byte("0123456789abcdef0123456789abcdef") }
 
 // rule (a), reviewer test 1: Grant off, Turn on, reconnect keeps the ref.
 func TestGrantOffTurnOnReconnectKeepsTheRef(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	ctx := context.Background()
 	if err := env.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); err != nil {
@@ -534,6 +544,7 @@ func TestGrantOffTurnOnReconnectKeepsTheRef(t *testing.T) {
 // rule (a): reconnect on a live row, same and different identity, and a
 // Disconnect then a new connect makes a new ref.
 func TestReconnectReusesTheRefAndDisconnectMakesANewOne(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	ctx := context.Background()
 	for _, who := range []string{addrA} {
@@ -594,6 +605,7 @@ func TestReconnectReusesTheRefAndDisconnectMakesANewOne(t *testing.T) {
 
 // Reviewer test 2: a failed save after a new account row is created.
 func TestFailedStoreAfterTheNewRowLeavesNotConnectedAndTheNextConnectReusesTheRef(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	ctx := context.Background()
 	// The credential folder turns loose between the row insert and the Store.
@@ -636,6 +648,7 @@ func TestFailedStoreAfterTheNewRowLeavesNotConnectedAndTheNextConnectReusesTheRe
 
 // Reviewer test 3: Disconnect and reconnect together leave no orphan rows.
 func TestDisconnectAndReconnectTogetherLeaveNoOrphanRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for round := 0; round < 15; round++ {
 		env := newOAuthEnv(t)
@@ -675,6 +688,7 @@ func TestDisconnectAndReconnectTogetherLeaveNoOrphanRows(t *testing.T) {
 
 // Disconnect ends one account only, and its next request fails.
 func TestDisconnectEndsOneAccountAndItsNextRequestFails(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	ctx := context.Background()
 	if err := env.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); err != nil {
@@ -713,6 +727,7 @@ func TestDisconnectEndsOneAccountAndItsNextRequestFails(t *testing.T) {
 // Refresh: invalid_grant is "Reconnect" with one refresh row and one call; a 5xx
 // is provider_unreachable on that account only; rotation is committed first.
 func TestRefreshInvalidGrantUnreachableAndRotation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := newOAuthEnv(t)
 	if err := env.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); err != nil {
@@ -785,6 +800,7 @@ func TestRefreshInvalidGrantUnreachableAndRotation(t *testing.T) {
 // Nothing a provider echoes reaches a log line or a returned error: only the
 // RetrieveError's code, and only from a fixed list.
 func TestTokenCallErrorsNeverLogOrReturnTheProvidersText(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := newOAuthEnv(t)
 	if err := env.connectAs(t, IntegrationGoogleMail, LabelMain, addrA); err != nil {
@@ -835,6 +851,7 @@ func tokenErrorCodeFor(t *testing.T, env *oauthEnv, code string) string {
 
 // Rule (d): the planted address goes through every path and reaches no sink.
 func TestPlantedAddressReachesNoSink(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := newOAuthEnv(t)
 	env.idp.echo = planted()
@@ -944,6 +961,7 @@ func TestPlantedAddressReachesNoSink(t *testing.T) {
 // GYST-291: Zoho's token answer may leave the scope field out. It is accepted
 // only when every condition holds; the page says so in fixed words.
 func TestZohoMissingScopeFieldConnectsAndIsAuditedAsUnreported(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	env.idp.omitScope = true
 	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
@@ -975,6 +993,7 @@ func TestZohoMissingScopeFieldConnectsAndIsAuditedAsUnreported(t *testing.T) {
 
 // A base URL that still ends in "/" gives one slash in the callback address.
 func TestRedirectURIHasOneSlashWhateverTheBaseEndsWith(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	for _, base := range []string{env.oc.BaseURL, env.oc.BaseURL + "/"} {
 		env.oc.BaseURL = base
@@ -991,6 +1010,7 @@ func TestRedirectURIHasOneSlashWhateverTheBaseEndsWith(t *testing.T) {
 // apart), so Zoho with every other condition connects with the note and Google
 // is refused. Pinned so a library change shows up here.
 func TestNullScopeCountsAsAbsent(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	env.idp.nullScope = true
 	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
@@ -1010,6 +1030,7 @@ func TestNullScopeCountsAsAbsent(t *testing.T) {
 // says nothing about the permissions Zoho did not list. A failing test replaces
 // it, and a new connect whose answer lists the scope clears it.
 func TestUnreportedNoteSurvivesAPassingTestAndYieldsToAFailure(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	env.idp.omitScope = true
 	if err := env.connectAs(t, IntegrationZohoMail, LabelCompany, addrA); err != nil {
@@ -1048,6 +1069,7 @@ func TestUnreportedNoteSurvivesAPassingTestAndYieldsToAFailure(t *testing.T) {
 // scope_unreported" succeed, denied is denied, all the rest failed. (On 49642a5
 // the Zoho exception was audited as failed.)
 func TestEveryConnectAuditWordHasItsOutcome(t *testing.T) {
+	t.Parallel()
 	want := map[string]string{
 		CodeOK: AuditOutcomeSuccess, CodeOK + " scope_unreported": AuditOutcomeSuccess,
 		CodeDenied:       AuditOutcomeDenied,
@@ -1083,6 +1105,7 @@ func TestEveryConnectAuditWordHasItsOutcome(t *testing.T) {
 // A backup of a database that holds connected accounts has no refresh or
 // access credential, no client secret, no key bytes and no account address.
 func TestBackupOfAConnectedDatabaseHoldsNoSecretOrAddress(t *testing.T) {
+	t.Parallel()
 	env := newOAuthEnv(t)
 	for _, c := range []struct{ grant, label string }{{IntegrationGoogleMail, LabelMain}, {IntegrationZohoMail, LabelCompany}} {
 		if err := env.connectAs(t, c.grant, c.label, planted()); err != nil {

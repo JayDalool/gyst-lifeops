@@ -1,5 +1,5 @@
 {{define "content"}}
-<div class="gyst-scope today-page">
+<div class="gyst-scope today-page" data-day-page="{{.Today}}" data-day-tz="{{appTimezone}}" data-day-ends="{{appDayEnds .Today}}">
   <header class="gyst-header today-heading">
     <div><p class="gyst-caption">{{if .Greeting}}{{.Greeting}}{{else}}Your day, at a glance{{end}}</p><h1 class="gyst-page-title">Today</h1><p class="gyst-caption">{{niceDate .Today}}</p></div>
     <a class="gyst-button" href="/tasks/new">{{template "gyst.icon" "plus"}} Add task</a>

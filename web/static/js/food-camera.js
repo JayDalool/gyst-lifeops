@@ -154,7 +154,7 @@
   var num = M.num; // pure maths, shared with the Go golden-table test
   var FIELDS = [['kcal', 'kcal'], ['protein_g', 'Protein g'], ['carbs_g', 'Carbs g'], ['fat_g', 'Fat g'], ['fiber_g', 'Fiber g']];
   var AI_FIELDS = ['kcal', 'protein_g', 'carbs_g', 'fat_g'];
-  var STEP = 10, MAX_GRAMS = 100000;
+  var STEP = 10, SERVING_STEP = 0.25, MAX_GRAMS = 100000;
   function round1(v) { return Math.round(v * 10) / 10; }
   var parseNum = M.parseAmount;
 
@@ -193,6 +193,7 @@
     var match = match0 || (it && it.match ? it.match : null);
     var base = null;               // grams at x1
     var ratio = {};                // free-form: nutrient per gram when last set
+    var anchors = {};              // GYST-193: the text typed and the grams it was typed at, per ratio field
     // GYST-180: the AI's own nutrition for this food at `est` grams, only for a
     // food with no database match. aiKeys marks the fields still showing it.
     // Typing in a field hands it to the owner, except that a field which shows
@@ -224,20 +225,30 @@
     gl.appendChild(glText);
     step.appendChild(less); step.appendChild(gl); step.appendChild(gi); step.appendChild(more);
     var gramsWrap = el('div', 'hv3-cam-gramsrow');
-    gramsWrap.appendChild(el('span', 'hv3-cam-gramslabel', 'Grams'));
+    var unitLabel = el('span', 'hv3-cam-gramslabel', 'Grams');
+    gramsWrap.appendChild(unitLabel);
     gramsWrap.appendChild(step);
 
     var macroBox = el('div', 'hv3-cam-macrobox');
     var nut = {};
     var dl = null, dd = {};
 
+    var gramsKept = null;          // grams base kept while a serving food is shown (GYST-181)
+    // A My food with no weight is offered by the serving: the same field holds
+    // servings (to 0.01), never grams, so "0 g" can not appear for it.
+    function isServing() { return !!(match && match.unit === 'serving'); }
+    function stepSize() { return isServing() ? SERVING_STEP : STEP; }
+    function round2(v) { return Math.round(v * 100) / 100; }
+    function shownText(v) { return isServing() ? M.num2(v) : num(v); }
     function label() { return name.input.value.trim() || 'this food'; }
     function relabel() {
       var n = label();
-      step.setAttribute('aria-label', 'Grams of ' + n);
-      glText.nodeValue = 'Grams of ' + n;
-      less.setAttribute('aria-label', n + ', 10 grams less');
-      more.setAttribute('aria-label', n + ', 10 grams more');
+      var sv = isServing();
+      unitLabel.textContent = sv ? 'Servings' : 'Grams';
+      step.setAttribute('aria-label', (sv ? 'Servings of ' : 'Grams of ') + n);
+      glText.nodeValue = (sv ? 'Servings of ' : 'Grams of ') + n;
+      less.setAttribute('aria-label', n + (sv ? ', a quarter serving less' : ', 10 grams less'));
+      more.setAttribute('aria-label', n + (sv ? ', a quarter serving more' : ', 10 grams more'));
       swapBtn.lastChild.textContent = ' ' + n;
       rm.lastChild.textContent = ' ' + n;
     }
@@ -256,6 +267,8 @@
           dl.appendChild(box);
         });
         macroBox.appendChild(dl);
+        // What is missing, said plainly under the serving row (spec b2-3 section 6).
+        if (isServing() && match.note) macroBox.appendChild(el('p', 'hv3-s hv3-cam-note', match.note));
       } else {
         var g2 = el('div', 'hv3-cam-grid');
         FIELDS.forEach(function (f) {
@@ -270,10 +283,13 @@
             // AI's again (a value typed back), so it keeps following the estimate
             // instead of a ratio rounded from one-decimal text. Typing on past it
             // hands the field to the owner at the next keystroke.
-            if (aiField(f[0])) { aiKeys[f[0]] = true; delete ratio[f[0]]; refreshTags(); updateTotal(); return; }
+            if (aiField(f[0])) { aiKeys[f[0]] = true; delete ratio[f[0]]; delete anchors[f[0]]; refreshTags(); updateTotal(); return; }
             delete aiKeys[f[0]];
             var r = M.typedRatio(x.input.value, gramsNow());
-            if (r != null) ratio[f[0]] = r; else delete ratio[f[0]];
+            // GYST-193: remember the text with the grams it was typed at, so the
+            // field shows exactly this again when the grams come back.
+            if (r != null) { ratio[f[0]] = r; anchors[f[0]] = {text: x.input.value, g: gramsNow()}; }
+            else { delete ratio[f[0]]; delete anchors[f[0]]; }
             refreshTags(); updateTotal();
           });
           g2.appendChild(x.label);
@@ -289,7 +305,9 @@
       FIELDS.forEach(function (f) {
         var k = f[0];
         if (match) {
-          var v = g > 0 ? M.prefill(match.per_100g[k], g) : '';
+          var v;
+          if (isServing()) v = g > 0 && match.per_serving ? M.servingMacro(match.per_serving[k], g) : '';
+          else v = g > 0 ? M.prefill(match.per_100g[k], g) : '';
           dd[k].textContent = v === '' ? '—' : v;
           dd[k]._v = v;
         } else if (aiKeys[k]) {
@@ -297,7 +315,7 @@
           // owner's own typing stays (they left aiKeys when typed).
           nut[k].value = M.followAI(aiKeys, aiEst, est, g)[k];
         } else if (g > 0 && ratio[k] != null) {
-          nut[k].value = M.followValues(ratio, g)[k];
+          nut[k].value = M.followTyped(ratio, anchors, g)[k];
         }
       });
     }
@@ -322,13 +340,18 @@
       var texts = {};
       // A field still showing the AI estimate follows the estimate, not a ratio.
       FIELDS.forEach(function (f) { if (!aiKeys[f[0]]) texts[f[0]] = nut[f[0]].value; });
+      var before = ratio;
       ratio = M.captureRatios(ratio, texts, gramsNow());
+      for (var k in ratio) if (before[k] == null) anchors[k] = {text: texts[k], g: gramsNow()};
     }
     function macroVal(k) {
       if (match) return dd[k]._v === '' || dd[k]._v == null ? null : parseFloat(dd[k]._v);
       var t = nut[k].value.trim();
       return t === '' ? null : parseNum(t);
     }
+    // GYST-193: read-only view of the remembered typed state, so a test can prove
+    // Swap clears it (a swapped row never reads it, so nothing visible shows it).
+    li._typedState = function () { return {ratio: Object.keys(ratio), anchors: Object.keys(anchors)}; };
     li._macro = macroVal;
     // aiField: this field still shows the AI's number for the grams now (the
     // server's rule for "still an estimate", so a partial edit keeps the other
@@ -378,7 +401,8 @@
         if (it.confidence < 0.5 || it.visible === false) tags.appendChild(tag('Uncertain', true));
       }
       var g = gramsNow();
-      if (!(g > 0)) tags.appendChild(tag('Enter grams', true));
+      if (isServing()) tags.appendChild(g > 0 ? tag('You chose servings') : tag('Enter servings', true));
+      else if (!(g > 0)) tags.appendChild(tag('Enter grams', true));
       else if (est != null && portion === 1 && g === round1(est)) tags.appendChild(tag('AI estimate'));
       else tags.appendChild(tag('You confirmed grams'));
       if (match) tags.appendChild(tag('Nutrition from ' + match.source + ': ' + match.name + partNote()));
@@ -391,8 +415,9 @@
     }
     function updateSteppers() {
       var g = gramsNow();
-      var lessOff = g > 0 ? g - STEP <= 0 : true;
-      var moreOff = g > 0 ? g + STEP > MAX_GRAMS : false;
+      var sz = stepSize();
+      var lessOff = g > 0 ? round2(g - sz) <= 0 : true;
+      var moreOff = g > 0 ? g + sz > MAX_GRAMS : false;
       [[less, lessOff], [more, moreOff]].forEach(function (p) {
         if (p[1] && document.activeElement === p[0]) gi.focus(); // a disabled button would drop focus
         p[0].disabled = p[1];
@@ -405,19 +430,20 @@
     function speak() {
       // GYST-180: the label is decided from the same field value that is spoken
       // (followGrams has already run in refresh), never from an earlier state.
-      var t = M.spokenFood(label(), gramsNow(), macroVal('kcal'), aiField('kcal'));
+      var t = isServing() ? M.spokenServing(label(), gramsNow(), macroVal('kcal'))
+        : M.spokenFood(label(), gramsNow(), macroVal('kcal'), aiField('kcal'));
       if (t) announce(t);
     }
     // setShown writes grams the user (or the slider) chose and keeps base in step.
     function setShown(g, fromSlider) {
       if (!(g > 0)) { gi.value = ''; if (!fromSlider) base = null; return; }
-      gi.value = num(g);
+      gi.value = shownText(g);
       if (!fromSlider) base = g / portion;
     }
     li._applyPortion = function () {
       if (base == null) return;
       captureNow();
-      gi.value = num(round1(base * portion));
+      gi.value = isServing() ? M.num2(base * portion) : num(round1(base * portion));
       refresh(true);
     };
     function typed(g) { base = g > 0 ? g / portion : null; }
@@ -428,19 +454,19 @@
     gi.addEventListener('keydown', function (ev) {
       if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
       ev.preventDefault();
-      nudge(ev.key === 'ArrowUp' ? STEP : -STEP);
+      nudge(ev.key === 'ArrowUp' ? stepSize() : -stepSize());
     });
     function nudge(d) {
       var g = gramsNow();
       if (!(g > 0)) return;
-      var n = round1(g + d);
+      var n = isServing() ? round2(g + d) : round1(g + d);
       if (n <= 0 || n > MAX_GRAMS) return;
       captureNow();
       setShown(n, false);
       refresh(false);
     }
-    less.addEventListener('click', function () { nudge(-STEP); });
-    more.addEventListener('click', function () { nudge(STEP); });
+    less.addEventListener('click', function () { nudge(-stepSize()); });
+    more.addEventListener('click', function () { nudge(stepSize()); });
     name.input.addEventListener('input', relabel);
 
     var actions = el('div', 'hv3-cam-actions');
@@ -463,13 +489,19 @@
     // swapTo replaces the food, keeping the grams and the photo item (idx), so
     // the AI's own grams estimate stays attached to this row.
     li._swapTo = function (m) {
-      match = m; ratio = {}; aiEst = null; aiKeys = {}; // a database food replaces the estimate
+      var wasServing = isServing();
+      match = m; ratio = {}; anchors = {}; aiEst = null; aiKeys = {}; // a database food replaces the estimate
+      // A serving food starts at 1 serving and keeps the grams base aside, so a swap
+      // back to a gram food restores the grams; the AI's grams stay with idx.
+      if (isServing() && !wasServing) { gramsKept = base; base = 1; gi.value = M.num2(portion); }
+      else if (!isServing() && wasServing) { base = gramsKept; gramsKept = null; gi.value = base != null ? num(round1(base * portion)) : ''; }
       name.input.value = m.name;
       buildMacros(); relabel(); refresh(true);
       announce('Swapped to ' + m.name + (aiAny() ? ', AI estimate' : ''));
     };
     li._read = function () {
       var out = {idx: li._idx, food_ref: match ? match.food_ref : '', name: name.input.value.trim(), grams: parseNum(gi.value)};
+      if (isServing()) { out.unit = 'serving'; out.servings = out.grams; out.grams = null; }
       FIELDS.forEach(function (f) { var v = macroVal(f[0]); out[f[0]] = v; });
       return out;
     };
@@ -477,8 +509,9 @@
 
     li.appendChild(tags); li.appendChild(grid); li.appendChild(gramsWrap); li.appendChild(macroBox); li.appendChild(actions);
     gi.value = it && it.ask_grams ? '' : num(est);
+    if (isServing()) gi.value = M.num2(portion); // a serving food added by hand starts at 1 serving
     base = gramsNow() > 0 ? gramsNow() / portion : null;
-    if (base != null && portion !== 1) { gi.value = num(round1(base * portion)); }
+    if (base != null && portion !== 1 && !isServing()) { gi.value = num(round1(base * portion)); }
     buildMacros(); relabel(); refresh(true);
     list.appendChild(li);
     updateTotal();
@@ -486,18 +519,20 @@
   }
 
   function updateTotal() {
-    var kcal = 0, prot = 0, anyK = false, anyP = false, missK = false;
+    var kcal = 0, prot = 0, anyK = false, anyP = false, missK = false, missP = false;
     var aiItems = 0, aiKcal = 0, aiAnyK = false;
     rowEls().forEach(function (li) {
       var a = li._aiShare();
       if (a !== undefined) { aiItems++; if (a != null) { aiKcal += a; aiAnyK = true; } }
       var k = li._macro('kcal'), p = li._macro('protein_g');
       if (k == null || isNaN(k)) missK = true; else { kcal += k; anyK = true; }
-      if (p != null && !isNaN(p)) { prot += p; anyP = true; }
+      if (p != null && !isNaN(p)) { prot += p; anyP = true; } else missP = true;
     });
     var t = 'Meal: ' + (anyK ? Math.round(kcal) + ' kcal' : 'no kcal yet');
-    if (anyP) t += ', ' + num(prot) + ' g protein';
+    // GYST-193: each note follows its own figure; a missing value is never
+    // added as 0, and a small protein sum is not shown as 0.
     if (anyK && missK) t += ' (plus foods with no kcal)';
+    if (anyP) t += ', ' + M.showTyped(prot) + ' g protein' + (missP ? ' (plus foods with no protein)' : '');
     // GYST-180: same sentence, same rounding, as the day total after saving.
     if (aiItems > 0) t += ' · ' + M.estimateNote(aiItems, aiAnyK ? aiKcal : null);
     totalEl.textContent = t;
@@ -567,7 +602,7 @@
         if (tile) b.appendChild(tile);
         var copy = el('span', 'hv3-cam-copy');
         copy.appendChild(el('span', 'hv3-strong', m.name));
-        copy.appendChild(el('span', 'hv3-s', m.source));
+        copy.appendChild(el('span', 'hv3-s', m.unit === 'serving' ? m.source + ' · by the serving, no weight yet' : m.source));
         b.appendChild(copy);
         b.addEventListener('click', function () { choose(m); });
         li.appendChild(b); findList.appendChild(li);
@@ -629,7 +664,8 @@
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       if (!r.name) return setError('Every food needs a name.');
-      if (!(r.grams > 0)) return setError('Enter grams for ' + r.name + '.');
+      if (r.unit === 'serving') { if (!(r.servings > 0)) return setError('Enter servings for ' + r.name + '.'); }
+      else if (!(r.grams > 0)) return setError('Enter grams for ' + r.name + '.');
       for (var f = 0; f < FIELDS.length; f++) {
         if (r[FIELDS[f][0]] !== null && isNaN(r[FIELDS[f][0]])) return setError('Nutrition for ' + r.name + ' must be a number, or left blank.');
       }

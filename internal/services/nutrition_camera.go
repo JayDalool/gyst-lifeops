@@ -37,6 +37,13 @@ type CameraItem struct {
 	// untouched data of that catalogue row; otherwise the item is Jay's own.
 	FoodID, FoodVersion *int64
 	NutritionProv       string
+	// Unit is "g" (or empty) or "serving". A serving row has Servings and no
+	// grams, and is only for a My food with no weight (GYST-181).
+	Unit     string
+	Servings float64
+	// MyFood is the live My food the handler checked this row against. Its
+	// catalogue mirror version is written in the meal's own transaction.
+	MyFood *models.HealthFood
 }
 
 // CameraMeal is the input of AddCameraMeal.
@@ -153,21 +160,46 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 		if name == "" || utf8.RuneCountInString(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 			return DiaryResult{}, healthInvalid("each food needs a name of 1 to 120 characters")
 		}
+		serving := it.Unit == "serving"
+		if serving && (it.MyFood == nil || it.MyFood.ServingGrams != nil) {
+			return DiaryResult{}, healthInvalid("servings are only for a My food with no weight")
+		}
 		// Grams are stored to 0.1, the precision the review shows; a value that
 		// rounds to 0 is refused with the rest of the non-positive ones.
 		grams := round1(it.Grams)
-		if !validDiaryAmount(grams) {
-			return DiaryResult{}, healthInvalid("grams must be more than 0 and at most 100,000")
-		}
-		if err := checkScaled(it.Nutrients, &grams); err != nil {
-			return DiaryResult{}, err
-		}
-		row := repository.DiaryItemInsert{
-			Name: name, Unit: "g", Amount: grams, Grams: &grams,
-			QuantityProvenance: "user_confirmed", NutritionProv: "user", Nutrients: it.Nutrients,
+		var row repository.DiaryItemInsert
+		if serving {
+			servings := round2(it.Servings)
+			if !validDiaryAmount(servings) {
+				return DiaryResult{}, healthInvalid("servings must be more than 0 and at most 100,000")
+			}
+			if err := checkScaled(it.Nutrients, nil); err != nil {
+				return DiaryResult{}, err
+			}
+			row = repository.DiaryItemInsert{
+				Name: name, Unit: "serving", Amount: servings,
+				QuantityProvenance: "user_confirmed", NutritionProv: "user", Nutrients: it.Nutrients,
+			}
+		} else {
+			if !validDiaryAmount(grams) {
+				return DiaryResult{}, healthInvalid("grams must be more than 0 and at most 100,000")
+			}
+			if err := checkScaled(it.Nutrients, &grams); err != nil {
+				return DiaryResult{}, err
+			}
+			row = repository.DiaryItemInsert{
+				Name: name, Unit: "g", Amount: grams, Grams: &grams,
+				QuantityProvenance: "user_confirmed", NutritionProv: "user", Nutrients: it.Nutrients,
+			}
 		}
 		matched := it.FoodID != nil && it.FoodVersion != nil && it.NutritionProv != ""
-		if matched {
+		if it.MyFood != nil {
+			// A My food's nutrition is the owner's own (provenance user), never an AI
+			// figure; its mirror version is written with the meal.
+			mirror := healthFoodAsCatalogue(*it.MyFood)
+			row.Mirror = &mirror
+			matched = true
+		} else if matched {
 			row.FoodID, row.FoodVersion, row.NutritionProv = it.FoodID, it.FoodVersion, it.NutritionProv
 		}
 		if e := it.AIEstGrams; e != nil && !math.IsNaN(*e) && *e >= 0 && *e <= diaryMaxAmount {
@@ -176,7 +208,7 @@ func (s *Service) AddCameraMeal(ctx context.Context, actor DiaryActor, in Camera
 			// The review shows the estimate to 0.1 g; accepting that number
 			// counts as accepting the estimate. Moving the whole-meal slider is
 			// Jay's change even when rounding lands on the estimate again.
-			if portion == 1 && round1(est) == round1(grams) {
+			if !serving && portion == 1 && round1(est) == round1(grams) {
 				row.QuantityProvenance = "ai_estimate"
 			}
 			if n := it.AIEstNutrients; n != nil && n.Any() && est > 0 && checkScaled(*n, nil) == nil {

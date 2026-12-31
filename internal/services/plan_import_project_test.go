@@ -11,6 +11,7 @@ import (
 // Repo.CreateProject; they land in the dashboard roadmap. The project form
 // now refuses unknown links, and this pins that import is unchanged.
 func TestImportAIPlanProjectKeepsDashboardRoadmap(t *testing.T) {
+	t.Parallel()
 	svc, _ := testServiceDB(t)
 	rm := models.Roadmap{Name: "Fictional Dashboard Roadmap", Status: "active", Privacy: "private", Featured: true}
 	if err := svc.Repo.CreateRoadmap(&rm); err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -153,6 +154,14 @@ type photoMatch struct {
 	Source string           `json:"source"` // "My foods" or "database"
 	Per100 models.Nutrients `json:"per_100g"`
 	AI     map[string]bool  `json:"ai,omitempty"` // values the AI gave, by name
+	// Unit is "serving" for a My food with no weight (PerServing x servings;
+	// Per100 is empty); absent means grams, scaled from Per100, so a gram row's
+	// JSON is the page it was before GYST-181. Serving and Note are set only for
+	// the serving unit; Note says what is missing.
+	Unit       string            `json:"unit,omitempty"`
+	PerServing *models.Nutrients `json:"per_serving,omitempty"`
+	Serving    string            `json:"serving,omitempty"`
+	Note       string            `json:"note,omitempty"`
 	// Picture is set only in the find list (GYST-243, GYST-242 contract item 4):
 	// the review JSON keeps its bytes. food-camera.js clones the tile for Icon.
 	Picture *foodPicture `json:"picture,omitempty"`
@@ -298,6 +307,14 @@ func (h *Handler) matchFood(r *http.Request, name string) *photoMatch {
 	if len(names) == 0 {
 		return nil
 	}
+	// A gram-eligible My food on the item's own name comes first (GYST-181).
+	if mine, err := h.Service.MyFoodsByName(name); err == nil {
+		for _, f := range mine {
+			if m, ok := matchOfMyFood(f); ok && m.Unit == "" {
+				return &m
+			}
+		}
+	}
 	foods, err := h.Service.CatalogueFoodsByName(r.Context(), names)
 	if err != nil {
 		return nil
@@ -364,7 +381,27 @@ func aiPartNote(f models.NutritionFood) string {
 	return " (AI: " + strings.Join(ai, ", ") + ")"
 }
 
+// missingWeightNote is the line under a serving row of a My food with no weight.
+const missingWeightNote = "No serving weight yet. A meal photo can only match foods with a weight in grams. You can still log this one by the serving."
+
+// matchOfMyFood offers a My food by grams when it has a weight and calories,
+// else by the serving with the missing-weight line (GYST-181).
+func matchOfMyFood(f services.FoodChoice) (photoMatch, bool) {
+	hf := models.HealthFood{Active: true, ServingGrams: f.ServingGrams, Kcal: f.Kcal, ProteinG: f.ProteinG, CarbsG: f.CarbsG, FatG: f.FatG, FiberG: f.FiberG}
+	if per, ok := services.MyFoodPer100(hf); ok {
+		return photoMatch{Ref: f.Ref, Name: f.Name, Source: "My foods", Per100: per}, true
+	}
+	if services.MyFoodServingOnly(hf) {
+		n := f.Nutrients
+		return photoMatch{Ref: f.Ref, Name: f.Name, Source: "My foods", Unit: "serving", PerServing: &n, Serving: f.ServingLabel, Note: missingWeightNote}, true
+	}
+	return photoMatch{}, false
+}
+
 func matchOf(f services.FoodChoice) (photoMatch, bool) {
+	if strings.HasPrefix(f.Ref, "hf:") {
+		return matchOfMyFood(f)
+	}
 	per, ok := per100Of(f.NutritionFood)
 	if !ok {
 		return photoMatch{}, false
@@ -398,6 +435,10 @@ type cameraConfirmItem struct {
 	C       *float64 `json:"carbs_g"`
 	F       *float64 `json:"fat_g"`
 	Fib     *float64 `json:"fiber_g"`
+	// Unit is absent or "g" for a gram row (an older cached script posts none),
+	// or "serving" for a My food with no weight, with Servings (GYST-181).
+	Unit     string   `json:"unit"`
+	Servings *float64 `json:"servings"`
 }
 
 type cameraConfirm struct {
@@ -474,6 +515,10 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
+		if it.Unit != "" && it.Unit != "g" && it.Unit != "serving" {
+			writeJSONError(w, http.StatusBadRequest, "Check the review: unknown unit.")
+			return
+		}
 		ci := services.CameraItem{Name: it.Name, Grams: it.Grams,
 			Nutrients: models.Nutrients{Kcal: it.Kcal, ProteinG: it.P, CarbsG: it.C, FatG: it.F, FiberG: it.Fib}}
 		if it.Idx != nil && *it.Idx >= 0 && *it.Idx < len(n.est) {
@@ -482,17 +527,17 @@ func (h *Handler) healthFoodPhotoConfirm(w http.ResponseWriter, r *http.Request)
 				ci.AIEstNutrients = n.estNut[*it.Idx]
 			}
 		}
-		if err := h.linkPrefill(&ci, it.FoodRef); err != nil {
+		if err := h.linkPrefill(&ci, it.FoodRef, it.Unit, it.Servings); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "Check the review: "+err.Error()+".")
 			return
 		}
-		if it.Idx != nil && ci.FoodID == nil && *it.Idx < len(n.aiFood) && n.aiFood[*it.Idx] {
+		if it.Idx != nil && ci.FoodID == nil && ci.MyFood == nil && *it.Idx < len(n.aiFood) && n.aiFood[*it.Idx] {
 			writeJSONError(w, http.StatusBadRequest, "Check the review: pick this food again with Swap.")
 			return
 		}
 		// GYST-241 P2: a saved AI food that did not link (swapped or added, or its
 		// link lost) would store the owner's numbers without the AI label.
-		if ci.FoodID == nil && h.aiSavedFoodItem(r, it.FoodRef, it.Name) {
+		if ci.FoodID == nil && ci.MyFood == nil && h.aiSavedFoodItem(r, it.FoodRef, it.Name) {
 			writeJSONError(w, http.StatusBadRequest, "Check the review: pick this food again with Swap.")
 			return
 		}
@@ -547,9 +592,61 @@ func (h *Handler) aiSavedFoodItem(r *http.Request, ref, name string) bool {
 	return m != nil && m.AI != nil
 }
 
-func (h *Handler) linkPrefill(ci *services.CameraItem, ref string) error {
+// errMyFoodChanged is the refusal for a My food that no longer fits the row the
+// review showed (edited, weight added or cleared, switched off, deleted).
+var errMyFoodChanged = errors.New("this food changed. Pick it again with Swap")
+
+// linkMyFood links a row to the live My food it names. The server computes the
+// figure from the live row (per 100 g at the grams, or per serving at the
+// servings) and refuses a posted nutrient that is off by more than the review's
+// rounding, so a stale or forged value is never saved as the owner's numbers.
+// The mirror version itself is written with the meal, in one transaction.
+func (h *Handler) linkMyFood(ci *services.CameraItem, id int64, unit string, servings *float64) error {
+	hf, err := h.Service.Repo.GetHealthFood(id)
+	if err != nil || !hf.Active {
+		return errMyFoodChanged
+	}
+	if unit == "serving" {
+		if !services.MyFoodServingOnly(hf) {
+			return errMyFoodChanged
+		}
+		if servings == nil || math.IsNaN(*servings) || math.IsInf(*servings, 0) || *servings <= 0 {
+			return errors.New("servings must be more than 0")
+		}
+		sv := math.Round(*servings*100) / 100
+		if sv <= 0 {
+			return errors.New("servings must be more than 0")
+		}
+		per := models.Nutrients{Kcal: hf.Kcal, ProteinG: hf.ProteinG, CarbsG: hf.CarbsG, FatG: hf.FatG, FiberG: hf.FiberG}
+		if services.NutrientsContradict(ci.Nutrients, services.CameraScale(per, *servings, 1)) {
+			return errMyFoodChanged
+		}
+		ci.Unit, ci.Servings = "serving", sv
+		ci.Nutrients = services.RoundNutrients(services.CameraScale(per, sv, 1))
+		ci.MyFood = &hf
+		return nil
+	}
+	per, ok := services.MyFoodPer100(hf)
+	if !ok {
+		return errMyFoodChanged
+	}
+	if services.NutrientsContradict(ci.Nutrients, services.CameraScale(per, ci.Grams, 100)) {
+		return errMyFoodChanged
+	}
+	ci.Nutrients = services.RoundNutrients(services.CameraScale(per, services.Round1(ci.Grams), 100))
+	ci.MyFood = &hf
+	return nil
+}
+
+func (h *Handler) linkPrefill(ci *services.CameraItem, ref, unit string, servings *float64) error {
 	kind, raw, _ := strings.Cut(ref, ":")
 	id, err := strconv.ParseInt(raw, 10, 64)
+	if unit == "serving" && (kind != "hf" || err != nil || id <= 0) {
+		return errors.New("servings are only for a My food with no weight")
+	}
+	if kind == "hf" && err == nil && id > 0 {
+		return h.linkMyFood(ci, id, unit, servings)
+	}
 	if kind != "nf" || err != nil || id <= 0 {
 		return nil
 	}
@@ -609,7 +706,7 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "That search could not be read.")
 		return
 	}
-	found, err := h.Service.SearchCatalogueFoods(r.Context(), in.Q)
+	found, err := h.Service.SearchPhotoFoods(r.Context(), in.Q)
 	var invalid *services.HealthValidationError
 	switch {
 	case errors.As(err, &invalid):
@@ -628,7 +725,7 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		matched = append(matched, f)
-		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok && !strings.HasPrefix(f.Ref, "hf:") {
 			keys = append(keys, k)
 		}
 		if len(matched) == photoFoodsResults {
@@ -639,7 +736,7 @@ func (h *Handler) healthFoodPhotoFoods(w http.ResponseWriter, r *http.Request) {
 	for _, f := range matched {
 		m, _ := matchOf(f)
 		pic := otherPicture()
-		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok {
+		if k, ok := foodKeyOf(f.Provider, f.ProviderID); ok && !strings.HasPrefix(f.Ref, "hf:") {
 			pic = pics.of(k)
 		}
 		m.Picture = &pic

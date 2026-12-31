@@ -299,6 +299,9 @@ button.hv3-check::after { content: ""; position: absolute; inset: -8px; }
 /* At 200 % zoom the copy column shrank to a sliver beside the nowrap Remove button; the row wraps so the button drops under the text instead. */
 .hv3-row:has(> .hv3-row-copy .hv3-chip) { flex-wrap: wrap; }
 .hv3-row-copy:has(.hv3-chip) { flex: 1 1 7rem; }
+/* GYST-331: at 188 px the diary row (picture, copy, nowrap Remove) left the copy column a sliver, so the name broke one letter per line and Remove ran past the edge. Every diary row now wraps like the chip row above: Remove drops under the text. */
+#diary .hv3-row { flex-wrap: wrap; }
+#diary .hv3-row-copy { flex: 1 1 7rem; }
 .hv3-row.inactive .hv3-strong { color: var(--vn-ink-3); }
 .hv3-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: var(--vn-s3); align-items: end; margin: var(--vn-s3) 0; }
 .hv3-field { display: grid; gap: 6px; min-width: 0; font-size: var(--vn-t-foot); color: var(--vn-ink-2); font-weight: 550; }

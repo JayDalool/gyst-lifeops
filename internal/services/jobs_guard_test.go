@@ -60,6 +60,7 @@ func scanPermitMint(fset *gotoken.FileSet, name string, src any) []guardHit {
 }
 
 func TestOnlyTheEngineMintsPermits(t *testing.T) {
+	t.Parallel()
 	fset := gotoken.NewFileSet()
 	var hits []guardHit
 	roots := []string{"../../internal", "../../cmd", "../../main.go"}

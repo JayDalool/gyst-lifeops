@@ -586,6 +586,13 @@ var laterMigrations = map[string]struct {
 		newObjects: []string{"table mail_send_addresses", "index mail_send_addresses_first"},
 		newColumns: map[string][]string{"approval_requests": {"send_after", "attempt_at"}},
 	},
+	"20261226100000_assistant_turn_tainted.sql": {
+		newColumns: map[string][]string{"assistant_turns": {"tainted"}},
+	},
+	// GYST-181: the optional serving weight of a My food.
+	"20261226110000_health_food_serving_grams.sql": {
+		newColumns: map[string][]string{"health_foods": {"serving_grams"}},
+	},
 	// GYST-245: a new table and one trigger on health_foods; no column added.
 	"20261226120000_nutrition_food_photos.sql": {
 		newObjects: []string{"table nutrition_food_photos", "trigger trg_health_foods_delete_photo"},
@@ -712,5 +719,53 @@ func TestLaterMigrationsAreAdditive(t *testing.T) {
 	}
 	if !covered {
 		t.Fatal("the send-hold migration was not applied by this test")
+	}
+}
+
+// GYST-337: the rollback in the header of 20261226100000_assistant_turn_tainted.sql,
+// run for real. An older binary ignores the column, but the documented undo
+// must also work and leave the migration free to apply again.
+func TestAssistantTurnTaintedRollback(t *testing.T) {
+	const name = "20261226100000_assistant_turn_tainted.sql"
+	body, err := os.ReadFile(filepath.Join("../../migrations", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drop string
+	for _, l := range strings.Split(string(body), "\n") {
+		l = strings.TrimSpace(strings.TrimPrefix(l, "--"))
+		if strings.HasPrefix(l, "ALTER TABLE assistant_turns DROP COLUMN") {
+			drop = strings.TrimSuffix(l, ";")
+		}
+	}
+	if drop == "" {
+		t.Fatal("the rollback statement is missing from the migration header")
+	}
+	d := openAt(t, filepath.Join(t.TempDir(), "taint.db"))
+	if err := Migrate(d, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	hasCol := func() bool {
+		var n int
+		d.QueryRow(`SELECT count(*) FROM pragma_table_info('assistant_turns') WHERE name = 'tainted'`).Scan(&n)
+		return n == 1
+	}
+	if !hasCol() {
+		t.Fatal("the column is missing after the migration")
+	}
+	if _, err := d.Exec(drop); err != nil {
+		t.Fatalf("%s: %v", drop, err)
+	}
+	if _, err := d.Exec(`DELETE FROM schema_migrations WHERE filename = ?`, name); err != nil {
+		t.Fatal(err)
+	}
+	if hasCol() {
+		t.Fatal("the column remains after the rollback")
+	}
+	if err := Migrate(d, "../../migrations"); err != nil {
+		t.Fatalf("re-applying after the rollback: %v", err)
+	}
+	if !hasCol() {
+		t.Fatal("the column is missing after re-applying")
 	}
 }

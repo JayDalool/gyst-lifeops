@@ -9,6 +9,21 @@
   function num(v) {
     return v == null || !isFinite(v) ? '' : String(Math.round(v * 10) / 10);
   }
+  // num2 shows servings to 0.01, what the server stores for a serving row (GYST-181).
+  function num2(v) {
+    return v == null || !isFinite(v) ? '' : String(Math.round(v * 100) / 100);
+  }
+  // servingMacro is a My food's nutrient at `s` servings: per serving x servings to
+  // 0.1, the server's own order (services.CameraScale with grams = servings, per = 1).
+  function servingMacro(per, s) {
+    return per == null || !(s > 0) ? '' : num(per * s);
+  }
+  // spokenServing is the sentence after a servings change: "Protein bar: 1.5 servings, 300 kcal".
+  function spokenServing(name, s, kcal) {
+    if (!(s > 0)) return '';
+    var has = kcal != null && !isNaN(kcal);
+    return name + ': ' + num2(s) + (s === 1 ? ' serving' : ' servings') + (has ? ', ' + num(kcal) + ' kcal' : '');
+  }
   // prefill is the nutrient shown for a food with `per` per 100 g at the grams
   // as typed (not rounded). Same operation order as the Go side: (per*g)/100.
   function prefill(per, g) {
@@ -99,13 +114,39 @@
     for (var k in ratio) if (ratio[k] != null) out[k] = num(ratio[k] * g);
     return out;
   }
+  // showTyped is what a field the owner typed shows for a value: the same
+  // 0.1 rounding as num, except that a small positive value keeps two
+  // significant digits in plain decimal (0.028, never "0" and never an
+  // exponent), so a typed 0.04 g is not turned into 0 by the portion (GYST-193).
+  // Zero stays "0" and missing stays blank, so NULL and 0 remain different.
+  function showTyped(v) {
+    if (v == null || !isFinite(v)) return '';
+    if (v === 0 || v >= 0.1) return num(v);
+    if (!(v > 0)) return num(v);
+    var s = v.toFixed(1 - Math.floor(Math.log10(v)));
+    return s.indexOf('.') >= 0 ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
+  }
+  // followTyped is what the typed (ratio) fields show at grams `g`. A field
+  // whose grams equal the grams it was typed at shows the owner's own text
+  // again (anchors[k] = {text, g}), so moving the portion away and back never
+  // rewrites 1.25 as 1.3 or 0.04 as 0 (GYST-193). Other grams: ratio * g.
+  function followTyped(ratio, anchors, g) {
+    var out = {};
+    if (!(g > 0)) return out;
+    for (var k in ratio) {
+      if (ratio[k] == null) continue;
+      var a = anchors && anchors[k];
+      out[k] = a && num(a.g) === num(g) ? a.text : showTyped(ratio[k] * g);
+    }
+    return out;
+  }
   // latest hands out request ids so only the newest answer is used; invalidate
   // drops every answer still in flight.
   function latest() {
     var n = 0;
     return {next: function () { return ++n; }, invalidate: function () { n++; }, isCurrent: function (id) { return id === n; }};
   }
-  var api = {num: num, prefill: prefill, prefillEst: prefillEst, followAI: followAI, estimateHolds: estimateHolds, whole: whole, estimateNote: estimateNote, spokenFood: spokenFood, parseAmount: parseAmount, typedRatio: typedRatio, captureRatios: captureRatios, followValues: followValues, latest: latest};
+  var api = {num: num, num2: num2, servingMacro: servingMacro, spokenServing: spokenServing, prefill: prefill, prefillEst: prefillEst, followAI: followAI, estimateHolds: estimateHolds, whole: whole, estimateNote: estimateNote, spokenFood: spokenFood, parseAmount: parseAmount, typedRatio: typedRatio, captureRatios: captureRatios, followValues: followValues, showTyped: showTyped, followTyped: followTyped, latest: latest};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FoodCameraMath = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -148,6 +148,7 @@ func TestSilentDeviceDoesNotDelayTheNextDevice(t *testing.T) {
 // c2: for each ambiguous failure at most two attempts, the same tag, and no
 // more on later ticks of the window.
 func TestAmbiguousFailureIsRepeatedOnceAndNeverAgain(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(done <-chan struct{}) func(http.ResponseWriter, *http.Request){
 		"500":     func(<-chan struct{}) func(http.ResponseWriter, *http.Request) { return status(500) },
 		"429":     func(<-chan struct{}) func(http.ResponseWriter, *http.Request) { return status(429) },
@@ -188,6 +189,7 @@ func TestAmbiguousFailureIsRepeatedOnceAndNeverAgain(t *testing.T) {
 // c2: the repeat succeeds; a 429 that asks to wait past the window is not
 // repeated; a refusal is not repeated.
 func TestRepeatSucceedsAndOtherAnswersAreNotRepeated(t *testing.T) {
+	t.Parallel()
 	s, _ := testServiceDB(t)
 	s.pushRepeatAfter = time.Millisecond
 	var n atomic.Int64
@@ -217,6 +219,7 @@ func TestRepeatSucceedsAndOtherAnswersAreNotRepeated(t *testing.T) {
 
 // c7: stopping the app ends a send in progress, starts no repeat and no new send.
 func TestShutdownStopsASendInProgress(t *testing.T) {
+	t.Parallel()
 	s, _ := testServiceDB(t)
 	s.pushRepeatAfter = time.Millisecond // the default 10 s deadline must not be what ends it
 	done := make(chan struct{})
@@ -249,6 +252,7 @@ func TestShutdownStopsASendInProgress(t *testing.T) {
 // c3 and c4: a redirect is the answer and its target is never contacted; only
 // a direct 404 or 410 deletes the device.
 func TestRedirectIsNotFollowedAndOnlyGoneDevicesAreDeleted(t *testing.T) {
+	t.Parallel()
 	var targetHits atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		targetHits.Add(1)
@@ -339,6 +343,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 // c6: a device that answers normally gets one send, the exact payload, the
 // headers the send had before GYST-216 and one delivery row with no repeat row.
 func TestNormalSendIsUnchanged(t *testing.T) {
+	t.Parallel()
 	s, database := testServiceDB(t)
 	d := addBoundDevice(t, s, "normal", status(http.StatusCreated))
 	s.sendDuePrayerPushes(context.Background(), boundConfig(t), isha(t))
@@ -379,6 +384,7 @@ func TestNormalSendIsUnchanged(t *testing.T) {
 // attempt and its one repeat must end the wait and send no repeat. The test sets
 // a one-hour wait, so only the shutdown branch of that wait can end it in time.
 func TestShutdownBetweenAttemptsSendsNoRepeat(t *testing.T) {
+	t.Parallel()
 	s, database := testServiceDB(t)
 	s.pushRepeatAfter = time.Hour
 	d := addBoundDevice(t, s, "between", status(500))
@@ -412,6 +418,7 @@ func TestShutdownBetweenAttemptsSendsNoRepeat(t *testing.T) {
 // c2 (GYST-216): overlapping ticks racing for the same device and occurrence
 // admit one first attempt and at most one repeat in total, never one each.
 func TestConcurrentTicksAdmitAtMostOneRepeat(t *testing.T) {
+	t.Parallel()
 	s, database := testServiceDB(t)
 	s.pushRepeatAfter = 20 * time.Millisecond
 	d := addBoundDevice(t, s, "racing", status(500))

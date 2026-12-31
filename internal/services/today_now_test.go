@@ -171,6 +171,7 @@ func TestSelectNowTimedTieOrder(t *testing.T) {
 }
 
 func TestSelectNowMidnight(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	late, early := winnipegTime(t, "2026-09-11 23:59"), winnipegTime(t, "2026-09-11 00:01")
 	latePrayer, err := svc.NextPrayer(late)
@@ -196,6 +197,7 @@ func TestSelectNowMidnight(t *testing.T) {
 }
 
 func TestTodayNowPrayerBoundary(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	schedule, err := svc.PrayerTimes(winnipegTime(t, "2026-09-11 12:00"))
 	if err != nil {
@@ -229,6 +231,7 @@ func TestTodayNowPrayerBoundary(t *testing.T) {
 }
 
 func TestTodayNowGathersFromDatabase(t *testing.T) {
+	t.Parallel()
 	svc := testService(t)
 	pinUTC(t, svc, "2026-09-11T14:00:00Z") // 09:00 CDT
 	for _, task := range []models.Task{

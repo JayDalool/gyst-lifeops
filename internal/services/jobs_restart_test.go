@@ -20,6 +20,8 @@ import (
 // six-hour slot. The slot job and its steps are already done and the clock is
 // one minute past the send; a tick must make the query job.
 func TestJobUnknownRecheckRunsOnTheTickNotTheSlot(t *testing.T) {
+	// GYST-329: self-contained (own DB and dirs); parallel so the wait-bound job tests overlap and the -race run fits CI's budget.
+	t.Parallel()
 	f, loc, _ := newSlotFixture(t)
 	f.P.status.Store(500)
 	f.E.RegisterAdapter(&fakeAdapter{url: f.P.srv.URL, query: func(repository.Effect) (QueryAnswer, error) { return QueryFound, nil }})
@@ -58,6 +60,7 @@ func TestJobUnknownRecheckRunsOnTheTickNotTheSlot(t *testing.T) {
 // Item 5: a panic that is caught in the scheduler or in a worker does not end
 // it. The scheduler panics once, then the six-hour job still runs; a worker
 // panics once in every lane, then a job of each lane still runs.
+// Not parallel (GYST-329): sets the package global PanicRestartDelay.
 func TestJobSchedulerAndWorkersRestartAfterPanic(t *testing.T) {
 	old := PanicRestartDelay
 	PanicRestartDelay = 5 * time.Millisecond
@@ -119,6 +122,7 @@ func TestJobSchedulerAndWorkersRestartAfterPanic(t *testing.T) {
 // renewals fail. The effect is sent once, nothing doubles, and no job stays
 // open once the lock is back.
 func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("long")
 	}
@@ -154,11 +158,13 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	}
 	t.Cleanup(func() { side.Close() })
 	var once atomic.Bool
+	hooked := make(chan struct{}) // closed when the first send has committed 'sending'
 	released := make(chan struct{})
 	var heldID int64
 	var heldToken, proof string
 	env.Repo.SetJobsHook(func(p string) {
 		if p == "after_sending_commit" && once.CompareAndSwap(false, true) {
+			close(hooked)
 			// the job whose effect was just committed 'sending', and its claim
 			side.QueryRow(`SELECT j.id, j.claim_token FROM job_effects e JOIN jobs j ON j.id = e.job_id
  WHERE e.state = 'sending' AND j.state = 'running' ORDER BY e.id LIMIT 1`).Scan(&heldID, &heldToken)
@@ -193,18 +199,24 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 			}
 		}()
 	}
-	if !once.Load() && !pollUntil(5*time.Second, once.Load) {
+	// GYST-352: wait on the hook's own signals. The bounds are only a hang guard
+	// (under -race and a loaded CI box the first send can take well over the
+	// old 5 s); the pass condition is the signal, never the elapsed time.
+	select {
+	case <-hooked:
+	case <-time.After(2 * time.Minute):
 		t.Fatal("VACUOUS: no send in flight")
 	}
 	select {
 	case <-released:
-	case <-time.After(15 * time.Second):
+	case <-time.After(2 * time.Minute):
 		t.Fatal("the lock was never released")
 	}
 	if proof != "" {
 		t.Fatalf("VACUOUS: the lease did not run out while the owner still held the job: %s", proof)
 	}
-	end := time.Now().Add(40 * time.Second)
+	// Generous hang guard only: the loop ends as soon as no job is open.
+	end := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(end) && n1(env.DB, `SELECT count(*) FROM jobs WHERE state IN ('ready','running')`) > 0 {
 		skew.Add(int64(3 * time.Minute)) // retries wait 1, 5, 30 min: every pass makes the next due
 		time.Sleep(300 * time.Millisecond)
@@ -236,6 +248,7 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 // every minute for ever. 120 fake minutes of ticks with an unknown effect
 // whose adapter has no query: no recheck job.
 func TestJobNoQueryAdapterMakesNoRecheckJobs(t *testing.T) {
+	t.Parallel()
 	f, loc, _ := newSlotFixture(t)
 	f.P.status.Store(500) // fakeAdapter without a query function, as the fixture registers it
 	f.Clk.Set(time.Date(2026, 12, 1, 7, 0, 0, 0, loc))
@@ -262,6 +275,7 @@ func TestJobNoQueryAdapterMakesNoRecheckJobs(t *testing.T) {
 // Security LOW 2: two callers at the same moment (the six-hour step and a
 // recheck job) ask the provider once and count the check once.
 func TestJobConcurrentReconcileCountsOneCheck(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.P.status.Store(500)
 	var asked atomic.Int32
@@ -293,6 +307,7 @@ func TestJobConcurrentReconcileCountsOneCheck(t *testing.T) {
 
 // The claim itself: two callers that read the same check count get one claim.
 func TestJobEffectCheckIsClaimedOnce(t *testing.T) {
+	t.Parallel()
 	f := newEngineFixture(t)
 	f.P.status.Store(500)
 	id := f.effectJob(t, 1)

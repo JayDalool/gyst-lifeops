@@ -50,6 +50,7 @@ func keepAlive(t *testing.T, svc *Service, now *time.Time, token string) {
 }
 
 func TestCreateSessionWritesCreatedAtFromServiceClock(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := capFixture(t)
 	token, expires, err := svc.CreateSession()
 	if err != nil {
@@ -68,6 +69,7 @@ func TestCreateSessionWritesCreatedAtFromServiceClock(t *testing.T) {
 }
 
 func TestIdleSessionLapsesAtThirtyDays(t *testing.T) {
+	t.Parallel()
 	svc, _, now := capFixture(t)
 	kept, _, _ := svc.CreateSession()
 	lapsed, _, _ := svc.CreateSession()
@@ -86,6 +88,7 @@ func TestIdleSessionLapsesAtThirtyDays(t *testing.T) {
 }
 
 func TestActiveSessionRollsButIsCappedAtNinetyDays(t *testing.T) {
+	t.Parallel()
 	svc, _, now := capFixture(t)
 	token, _, _ := svc.CreateSession()
 	hash := hashSessionToken(token)
@@ -133,6 +136,7 @@ func TestActiveSessionRollsButIsCappedAtNinetyDays(t *testing.T) {
 }
 
 func TestRenewalIsClampedAtTheCap(t *testing.T) {
+	t.Parallel()
 	svc, _, now := capFixture(t)
 	token, _, _ := svc.CreateSession()
 	hash := hashSessionToken(token)
@@ -153,6 +157,7 @@ func TestRenewalIsClampedAtTheCap(t *testing.T) {
 }
 
 func TestCapBoundaryExactAndPlusMinusOneSecond(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		at   time.Duration
@@ -188,6 +193,7 @@ func TestCapBoundaryExactAndPlusMinusOneSecond(t *testing.T) {
 // Durations are absolute, so a zone change between creation and use (clock
 // reported in a DST-observing zone) must not move the cap by an hour.
 func TestCapIsAbsoluteAcrossDST(t *testing.T) {
+	t.Parallel()
 	toronto, err := time.LoadLocation("America/Toronto")
 	if err != nil {
 		t.Skipf("tz data unavailable: %v", err)
@@ -219,6 +225,7 @@ func TestCapIsAbsoluteAcrossDST(t *testing.T) {
 }
 
 func TestLegacyDefaultFormatRowIsCappedFromRealCreation(t *testing.T) {
+	t.Parallel()
 	svc, database, now := capFixture(t)
 	// Written as the old schema DEFAULT did: UTC, 'YYYY-MM-DD HH:MM:SS'.
 	insert := func(name string) string {
@@ -252,6 +259,7 @@ func TestLegacyDefaultFormatRowIsCappedFromRealCreation(t *testing.T) {
 }
 
 func TestUnparseableCreatedAtFailsClosed(t *testing.T) {
+	t.Parallel()
 	svc, database, _ := capFixture(t)
 	for i, bad := range []string{"not a time", "", "2026-01-05", "0000-00-00 00:00:00"} {
 		name := "bad-" + string(rune('a'+i))
@@ -270,6 +278,7 @@ func TestUnparseableCreatedAtFailsClosed(t *testing.T) {
 }
 
 func TestSweepRemovesAClampedRow(t *testing.T) {
+	t.Parallel()
 	svc, _, now := capFixture(t)
 	token, _, _ := svc.CreateSession()
 	keepAlive(t, svc, now, token)

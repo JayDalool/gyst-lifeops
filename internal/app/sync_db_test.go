@@ -346,7 +346,10 @@ func TestMailSyncJobNamesItsIntegration(t *testing.T) {
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := services.EnqueueMailSync(ctx, a.service.Repo, time.Now()); err != nil {
+	// GYST-327: due an hour ahead (as GYST-320 did for the calendar job), so the
+	// running job runner cannot claim and finish the job before the revoke; a
+	// 'done' job is rightly not held, which made this test fail at random.
+	if err := services.EnqueueMailSync(ctx, a.service.Repo, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	state := func() string {

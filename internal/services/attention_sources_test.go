@@ -32,6 +32,7 @@ func produce(t *testing.T, svc *Service, p AttentionProducer) []AttentionItem {
 }
 
 func TestAttentionOverdueTasks(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z") // Thu 2026-11-05 13:00 UTC-05
 	for _, task := range []models.Task{
@@ -83,6 +84,7 @@ func TestAttentionOverdueTasks(t *testing.T) {
 // The same local-midnight rule across Manitoba's last real fall-back,
 // 2025-11-02 (02:00 CDT -> 01:00 CST): the offset changes at that midnight.
 func TestAttentionOverdueTasksAcrossLastFallBack(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2025-11-05T18:00:00Z") // Wed 2025-11-05 12:00 CST
 	for _, task := range []models.Task{
@@ -113,6 +115,7 @@ func TestAttentionOverdueTasksAcrossLastFallBack(t *testing.T) {
 }
 
 func TestAttentionTaskFingerprintIgnoresTitle(t *testing.T) {
+	t.Parallel()
 	svc, database := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	task := models.Task{Title: "Old name", DueDate: "2026-11-01"}
@@ -136,6 +139,7 @@ func TestAttentionTaskFingerprintIgnoresTitle(t *testing.T) {
 }
 
 func TestAttentionOverdueRemindersExcludeTaskLinked(t *testing.T) {
+	t.Parallel()
 	svc, database := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	for _, r := range []struct{ title, date string }{
@@ -177,6 +181,7 @@ func TestAttentionOverdueRemindersExcludeTaskLinked(t *testing.T) {
 }
 
 func TestAttentionLearning(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	course := models.Course{Name: "Fictional Course"}
@@ -214,6 +219,7 @@ func TestAttentionLearning(t *testing.T) {
 }
 
 func TestAttentionHealthSync(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	if got := produce(t, svc, healthSyncAttention{svc}); len(got) != 0 {
@@ -280,6 +286,7 @@ func backupJSON(finished, result string, verified bool) string {
 }
 
 func TestAttentionBackup(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	now := svc.Now()
@@ -319,6 +326,7 @@ func TestAttentionBackup(t *testing.T) {
 }
 
 func TestAttentionBackupUnavailable(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	future := svc.Now().Add(time.Hour).UTC().Format(time.RFC3339)
@@ -358,6 +366,7 @@ func contains(list []string, want string) bool {
 // GYST-184: Settings and Attention read the status file through one reader, so
 // the same input gets the same band and result in both.
 func TestReadBackupStatusSharedWithAttention(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	now := svc.Now()
@@ -405,6 +414,7 @@ func TestReadBackupStatusSharedWithAttention(t *testing.T) {
 // error in the shared reader (Settings: Unknown, Attention: unavailable), and a
 // valid record padded to exactly the cap still reads.
 func TestReadBackupStatusRejects(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	now := svc.Now()
@@ -450,6 +460,7 @@ func TestReadBackupStatusRejects(t *testing.T) {
 }
 
 func TestReadBackupStatusNonRegular(t *testing.T) {
+	t.Parallel()
 	svc, _ := attentionService(t)
 	pinUTC(t, svc, "2026-11-05T18:00:00Z")
 	now := svc.Now()
