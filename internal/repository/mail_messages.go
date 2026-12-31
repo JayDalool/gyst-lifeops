@@ -248,33 +248,52 @@ func (s *MailStore) ReplaceSnapshot(ctx context.Context, integration, ref string
 }
 
 // ListHeaders returns the account's stored headers, newest first, up to limit,
-// optionally only the unread ones. Callers other than the Secretary's list_mail
-// adapter are refused by a guard test (GYST-323): no job, brief, export or log
-// path may read them.
-func (s *MailStore) ListHeaders(ctx context.Context, integration, ref string, limit int, unreadOnly bool) ([]MailHeader, error) {
+// optionally only the unread ones, and the time of the sync they came from. Both
+// are read in one read transaction, so they always belong together (GYST-321);
+// ok is false before the first sync. Callers other than the Secretary's
+// list_mail adapter are refused by a guard test (GYST-323): no job, brief,
+// export or log path may read them.
+func (s *MailStore) ListHeaders(ctx context.Context, integration, ref string, limit int, unreadOnly bool) (out []MailHeader, at time.Time, ok bool, err error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, time.Time{}, false, err
+	}
+	defer tx.Rollback()
+	var syncedAt string
+	switch err := tx.QueryRowContext(ctx, `SELECT synced_at FROM mail_sync WHERE integration = ? AND account_ref = ?`, integration, ref).Scan(&syncedAt); {
+	case err == sql.ErrNoRows:
+		return nil, time.Time{}, false, nil
+	case err != nil:
+		return nil, time.Time{}, false, err
+	}
+	if at, err = clock.ParseInstant(syncedAt); err != nil {
+		return nil, time.Time{}, false, err
+	}
 	q := `SELECT received_at, sender, subject, unread FROM mail_headers WHERE integration = ? AND account_ref = ?`
 	if unreadOnly {
 		q += ` AND unread = 1`
 	}
 	q += ` ORDER BY position LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, q, integration, ref, limit)
+	rows, err := tx.QueryContext(ctx, q, integration, ref, limit)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, false, err
 	}
 	defer rows.Close()
-	var out []MailHeader
 	for rows.Next() {
 		var h MailHeader
-		var at string
+		var recv string
 		var u int
-		if err := rows.Scan(&at, &h.Sender, &h.Subject, &u); err != nil {
-			return nil, err
+		if err := rows.Scan(&recv, &h.Sender, &h.Subject, &u); err != nil {
+			return nil, time.Time{}, false, err
 		}
-		if h.Received, err = clock.ParseInstant(at); err != nil {
-			return nil, err
+		if h.Received, err = clock.ParseInstant(recv); err != nil {
+			return nil, time.Time{}, false, err
 		}
 		h.Unread = u == 1
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, time.Time{}, false, err
+	}
+	return out, at, true, nil
 }

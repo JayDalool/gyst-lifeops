@@ -224,7 +224,7 @@ func TestMailSwitchEndpoint(t *testing.T) {
 	if rec := post("off", testPassword); rec.Code != http.StatusSeeOther || syncer.MailSwitch(ctx) {
 		t.Fatalf("off: %d", rec.Code)
 	}
-	if rows, err := syncer.Store.ListHeaders(ctx, services.IntegrationZohoMail, f.mailRef(t), 10, false); err != nil || len(rows) != 0 {
+	if rows, _, _, err := syncer.Store.ListHeaders(ctx, services.IntegrationZohoMail, f.mailRef(t), 10, false); err != nil || len(rows) != 0 {
 		t.Errorf("headers after Off: %d %v", len(rows), err)
 	}
 	if rec := post("on", testPassword); rec.Code != http.StatusSeeOther || !syncer.MailSwitch(ctx) {
