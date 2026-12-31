@@ -59,6 +59,9 @@ type HealthMacroView struct {
 	Partial bool
 	// Gaps is how many logged items have no value for this nutrient.
 	Gaps int
+	// AI: this macro's own total still includes an AI estimate (GYST-357), so
+	// the tile labels it and a protein-only AI food leaves carbs and fat bare.
+	AI bool
 }
 
 // HealthTodayView is everything the Day view renders.
@@ -321,6 +324,14 @@ func buildHealthTodayView(today models.HealthTodayResponse, now time.Time) Healt
 	limits := map[string]bool{"Calories": true, "Carbohydrates": true, "Fat": true}
 	for i := range view.Macros {
 		m := &view.Macros[i]
+		switch m.Label {
+		case "Protein":
+			m.AI = view.Estimated.ProteinG.Present
+		case "Carbohydrates":
+			m.AI = view.Estimated.CarbsG
+		case "Fat":
+			m.AI = view.Estimated.FatG
+		}
 		if !m.HasBar {
 			continue
 		}
