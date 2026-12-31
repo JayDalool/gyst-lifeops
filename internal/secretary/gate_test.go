@@ -547,3 +547,26 @@ func TestWithheldNamesTheRowKindNotItsText(t *testing.T) {
 		check(t, err, "day brief")
 	})
 }
+
+// GYST-342: the real list_mail tool, with a made-up message whose subject holds a
+// planted key, answers "Withheld by tool list_mail: <kind>." and nothing of the row.
+func TestListMailWithheldNamesToolAndKind(t *testing.T) {
+	e := secretarytest.New(t)
+	secret := planted()["api_token"]
+	l := &fakeLister{
+		rows: []secretary.MailHeader{{Sender: "Synthetic Sender", Subject: "Synthetic subject " + secret, Received: e.Svc.Now(), Unread: true}},
+		at:   e.Svc.Now(),
+	}
+	cat := listCatalogue(t, e, l, func() bool { return true }, nil)
+	out, err := toolOf(t, cat, "list_mail").Run(context.Background(), json.RawMessage(`{}`))
+	if out != "" || !errors.Is(err, secretary.ErrWithheld) {
+		t.Fatalf("want '' and ErrWithheld, got %q %v", out, err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "Withheld by tool list_mail: api_token.") {
+		t.Errorf("the sentence must name the tool and the kind: %q", msg)
+	}
+	if strings.Contains(msg, secret) || strings.Contains(msg, "Synthetic") {
+		t.Errorf("the row text came back: %q", msg)
+	}
+}
