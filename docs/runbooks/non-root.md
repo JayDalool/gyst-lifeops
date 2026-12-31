@@ -30,7 +30,8 @@ cannot be written by 10001). It never falls back to root.
 2. `sudo chown -R 0:0 data`. Root can read 10001-owned files, but the key and
    credential files must belong to the process user (GYST-201), so a root image
    on 10001-owned files loses the AI key, mail key and connection credentials.
-3. Start the recorded image: `img=$(docker compose config --images)`, then
+3. Start the recorded image: `img=$(docker compose config --images gyst-lifeops)`
+   (name the service: without it the command also prints the caddy image), then
    `docker tag gyst-lifeops:rollback-<sha> "$img"` and
    `docker compose up -d --no-build gyst-lifeops`. (Or rebuild the old commit as
    in `deploy.md` step 5.)

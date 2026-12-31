@@ -265,7 +265,12 @@ jobs:
             -v "$PWD/smoke-root-data:/app/data" gyst-smoke 2>&1) || rc=$?
           echo "$out"
           echo "exit code: $rc"
-          [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]
+          # An explicit exit: set -e ignores a failing test inside an && list,
+          # so `[ "$rc" -ne 0 ] && ...` let rc 0 through (GYST-111 review).
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+            echo "expected a non-zero, non-timeout exit; got $rc"
+            exit 1
+          fi
           echo "$out" | grep -iF "permission denied"
 
       - name: Remove the container
