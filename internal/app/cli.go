@@ -90,7 +90,11 @@ func Run() {
 
 	lifeOps, err := New(cfg)
 	if err != nil {
-		log.Fatal(err)
+		// GYST-111: log.Fatal goes through the default slog handler at INFO, so
+		// a startup failure such as an unwritable data directory read like an
+		// ordinary event. It is logged at ERROR before the same exit 1.
+		slog.Error("startup failed", "error", err.Error())
+		os.Exit(1)
 	}
 	defer lifeOps.Close()
 
