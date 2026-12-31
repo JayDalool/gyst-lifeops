@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -113,6 +115,18 @@ func composePorts(t *testing.T, text, service string) []composePort {
 	return out
 }
 
+// bindsEveryInterface is true for an empty host IP and for every spelling of
+// the unspecified address. A literal list missed ::0, 0 and the long IPv6 zero
+// form (GYST-345), so the address is parsed and not string-matched.
+func bindsEveryInterface(ip string) bool {
+	ip = strings.TrimSuffix(strings.TrimPrefix(ip, "["), "]")
+	if ip == "" || ip == "0" {
+		return true
+	}
+	a, err := netip.ParseAddr(ip)
+	return err == nil && a.IsUnspecified()
+}
+
 // portProblems names every bind on all interfaces (no IP, 0.0.0.0, [::] or ::)
 // and any count of 8082 publishes other than two.
 func portProblems(ports []composePort) []string {
@@ -122,8 +136,7 @@ func portProblems(ports []composePort) []string {
 		if p.Target == "8082" || p.Published == "8082" {
 			published8082++
 		}
-		switch p.IP {
-		case "", "0.0.0.0", "[::]", "::":
+		if bindsEveryInterface(p.IP) {
 			problems = append(problems, fmt.Sprintf("port published on every interface: %q", p.String()))
 		}
 	}
@@ -148,6 +161,20 @@ func TestPublicAddressCheckSeesEveryPortForm(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := portProblems(composePorts(t, head+entry, "gyst-lifeops")); len(got) == 0 {
 				t.Errorf("%s: no problem reported", name)
+			}
+		})
+	}
+	for name, ip := range map[string]string{
+		"::0":                   "'[::0]'",
+		"bare zero":             "0",
+		"long IPv6 zero":        "'[0:0:0:0:0:0:0:0]'",
+		"long IPv6 zero (bare)": "'0:0:0:0:0:0:0:0'",
+		"::":                    "'::'",
+	} {
+		t.Run("host_ip "+name, func(t *testing.T) {
+			entry := "      - target: 8082\n        published: 8082\n        host_ip: " + ip + "\n"
+			if got := portProblems(composePorts(t, head+entry, "gyst-lifeops")); len(got) == 0 {
+				t.Errorf("host_ip %s: no problem reported", ip)
 			}
 		})
 	}
@@ -214,5 +241,51 @@ func TestRecoveryBoundaryIsPinned(t *testing.T) {
 		if p[1] != "gyst-lifeops:8080" {
 			t.Errorf("Caddyfile proxies to %s; only gyst-lifeops:8080, never the recovery port", p[1])
 		}
+	}
+}
+
+// GYST-345: 8082 may be published only by gyst-lifeops. Every service of the
+// compose file and of any override file next to it is checked, so a new service
+// that publishes it in long form fails here.
+func TestNoOtherServicePublishes8082(t *testing.T) {
+	files, err := filepath.Glob("../../*compose*.y*ml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no compose files found: %v", err)
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Services map[string]struct {
+				Ports []any `yaml:"ports"`
+			} `yaml:"services"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		for name, svc := range doc.Services {
+			if name == "gyst-lifeops" && filepath.Base(f) == "docker-compose.yml" {
+				continue
+			}
+			for _, e := range svc.Ports {
+				p, err := parsePortEntry(e)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.Target == "8082" || p.Published == "8082" {
+					t.Errorf("%s: service %s publishes 8082 (%q)", filepath.Base(f), name, p.String())
+				}
+			}
+		}
+	}
+}
+
+func TestOtherServiceCheckSeesLongForm(t *testing.T) {
+	doc := "services:\n  extra:\n    ports:\n      - target: 8082\n        published: 8082\n        host_ip: 127.0.0.1\n"
+	ports := composePorts(t, doc, "extra")
+	if len(ports) != 1 || ports[0].Published != "8082" || ports[0].Target != "8082" {
+		t.Errorf("long form not read: %v", ports)
 	}
 }
