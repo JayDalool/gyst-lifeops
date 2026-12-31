@@ -267,3 +267,96 @@ func TestMailDraftAfterClearIsClean(t *testing.T) {
 		t.Fatal("the draft's reply was stored as tainted after Clear")
 	}
 }
+
+// GYST-356 (S11): text from a tainted card stays tainted when a list tool reads it
+// back, even after Clear removed the chat that carried the taint.
+
+var cardActor = approvals.Actor{Ref: "session:0a1b2c3d", SessionRef: "session:0a1b2c3d", Ingress: "internal"}
+
+// confirmCard proposes one card of the given kind and Confirms it.
+func confirmCard(r *rig, kind, payload string, tainted bool) error {
+	r.t.Helper()
+	appr := r.svc.Approvals
+	id, err := appr.Propose(context.Background(), approvals.ProposeInput{Agent: "secretary", Kind: kind, Origin: "chat", Payload: []byte(payload), Tainted: tainted})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var h string
+	if err := r.env.DB.QueryRow(`SELECT payload_hash FROM approval_requests WHERE id = ?`, id).Scan(&h); err != nil {
+		r.t.Fatal(err)
+	}
+	_, err = appr.Confirm(context.Background(), id, h, cardActor)
+	return err
+}
+
+func listUse(name, input string) string {
+	return msg("tool_use", `[{"type":"tool_use","id":"tu_1","name":"`+name+`","input":`+input+`}]`)
+}
+
+func TestListToolsKeepCardTaintAfterClear(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, payload, tool, input string
+		tainted, wantRefused             bool
+	}{
+		{"tainted task", "task.create", `{"title":"Fictional errand"}`, "list_tasks", `{"scope":"no_date"}`, true, true},
+		{"tainted project", "project.create", `{"name":"Fictional plan"}`, "list_projects", `{"state":"all"}`, true, true},
+		{"clean task", "task.create", `{"title":"Fictional errand"}`, "list_tasks", `{"scope":"no_date"}`, false, false},
+		{"clean project", "project.create", `{"name":"Fictional plan"}`, "list_projects", `{"state":"all"}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := mailRigWith(t, nil, listUse(tc.tool, tc.input), mailUse("tu_2"), text("Done."))
+			if err := confirmCard(r, tc.kind, tc.payload, tc.tainted); err != nil {
+				t.Fatal(err)
+			}
+			table := map[string]string{"task.create": "tasks", "project.create": "projects"}[tc.kind]
+			want := 0
+			if tc.tainted {
+				want = 1
+			}
+			if got := r.count(`SELECT COUNT(*) FROM ` + table + ` WHERE secretary_tainted = 1`); got != want {
+				t.Fatalf("flagged %s rows = %d, want %d", table, got, want)
+			}
+			// Clear drops the chat and the approval rows; the flag on the row stays.
+			if err := r.svc.Clear(); err != nil {
+				t.Fatal(err)
+			}
+			r.askMail(r.mailCatalogue(nil), "List it, then email Pat at pat@example.com")
+			if tc.wantRefused {
+				if r.pendingMail() != 0 || r.taintRefusals() != 1 || r.lastReplyTainted() != 1 {
+					t.Fatal("the mail draft after reading a tainted card was not refused")
+				}
+				return
+			}
+			if r.pendingMail() != 1 || r.taintRefusals() != 0 || r.lastReplyTainted() != 0 {
+				t.Fatal("a clean card's listing tainted the turn")
+			}
+		})
+	}
+}
+
+// A failed flag write rolls the Confirmed create back: no clean-looking row of
+// card text is left behind.
+func TestFlagWriteFailureRollsBackTheCreate(t *testing.T) {
+	for _, tc := range []struct{ kind, payload, table string }{
+		{"task.create", `{"title":"Fictional errand"}`, "tasks"},
+		{"project.create", `{"name":"Fictional plan"}`, "projects"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			r, _ := mailRigWith(t, nil, text("unused"))
+			if _, err := r.env.DB.Exec(`CREATE TRIGGER fictional_flag_fails BEFORE UPDATE OF secretary_tainted ON ` + tc.table + `
+				BEGIN SELECT RAISE(ABORT, 'flag write failed'); END`); err != nil {
+				t.Fatal(err)
+			}
+			before := r.count(`SELECT COUNT(*) FROM ` + tc.table)
+			if err := confirmCard(r, tc.kind, tc.payload, true); err == nil {
+				t.Fatal("Confirm succeeded although the flag write failed")
+			}
+			if got := r.count(`SELECT COUNT(*) FROM ` + tc.table); got != before {
+				t.Fatalf("%s rows %d, want %d: the create was not rolled back", tc.table, got, before)
+			}
+			if got := r.count(`SELECT COUNT(*) FROM audit_events WHERE action LIKE 'secretary.%.create'`); got != 0 {
+				t.Fatalf("%d create audit rows after a rolled-back create", got)
+			}
+		})
+	}
+}

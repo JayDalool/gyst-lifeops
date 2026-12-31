@@ -155,6 +155,11 @@ jobs:
             exit 1
           fi
 
+      # GYST-219: .gitignore stops a plain git add; this fails on a force-added
+      # data-folder or key-like file. Names only, never file contents.
+      - name: no data-folder or key files committed
+        run: bash scripts/check-no-key-files.sh
+
   # GYST-171: browser-cache checks for /static. Kept apart from the Go job so a
   # missing Docker image or a shallow clone cannot hide behind the long test run.
   # The Caddy check runs the repo Caddyfile in the pinned caddy image here in CI

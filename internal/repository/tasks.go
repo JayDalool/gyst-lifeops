@@ -565,3 +565,46 @@ func syncTaskReminderTx(tx *sql.Tx, taskID int64) error {
 	}
 	return nil
 }
+
+// MarkTaskSecretaryTaintedTx flags a task created from a tainted Secretary card
+// (GYST-356, S11). It runs on the Confirm transaction, so a failed flag write
+// rolls the create back instead of leaving an unflagged task.
+func (r *Repository) MarkTaskSecretaryTaintedTx(tx *sql.Tx, id int64) error {
+	return markSecretaryTainted(tx, "tasks", id)
+}
+
+// SecretaryTaintedTaskIDs is the set of task ids carrying the flag. It is a
+// separate read so taskColumns and scanTask, which feed many screens, stay as
+// they are.
+func (r *Repository) SecretaryTaintedTaskIDs() (map[int64]bool, error) {
+	return r.secretaryTaintedIDs("tasks")
+}
+
+func markSecretaryTainted(tx *sql.Tx, table string, id int64) error {
+	// table is one of two literals from this package, never caller input.
+	res, err := tx.Exec(`UPDATE `+table+` SET secretary_tainted = 1 WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("flag %s row %d: %d rows, %v", table, id, n, err)
+	}
+	return nil
+}
+
+func (r *Repository) secretaryTaintedIDs(table string) (map[int64]bool, error) {
+	rows, err := r.db.Query(`SELECT id FROM ` + table + ` WHERE secretary_tainted = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}

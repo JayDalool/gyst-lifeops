@@ -170,6 +170,14 @@ func (a *taskCreate) Apply(ctx context.Context, tx *sql.Tx, p approvals.Proposal
 	if err := a.s.Repo.CreateTaskTx(tx, &task); err != nil {
 		return approvals.Ref{}, err
 	}
+	// The card's taint must outlive Clear and the history window, so it is kept on
+	// the row; list_tasks reads it back (GYST-356). On the Confirm tx: a failed
+	// flag write rolls the create back rather than leaving clean-looking card text.
+	if p.Tainted {
+		if err := a.s.Repo.MarkTaskSecretaryTaintedTx(tx, task.ID); err != nil {
+			return approvals.Ref{}, err
+		}
+	}
 	if err := a.s.recordCreate(ctx, tx, p, AuditActionSecretaryTask, "task", task.ID); err != nil {
 		return approvals.Ref{}, err
 	}
@@ -250,6 +258,12 @@ func (a *projectCreate) Apply(ctx context.Context, tx *sql.Tx, p approvals.Propo
 		Status: "active", ProjectKind: "main", StartDate: in.StartDate, TargetDate: in.TargetDate}
 	if err := a.s.Repo.CreateProjectTx(tx, &project); err != nil {
 		return approvals.Ref{}, err
+	}
+	// Same as taskCreate.Apply: kept on the row, rolled back with the create (GYST-356).
+	if p.Tainted {
+		if err := a.s.Repo.MarkProjectSecretaryTaintedTx(tx, project.ID); err != nil {
+			return approvals.Ref{}, err
+		}
 	}
 	if err := a.s.recordCreate(ctx, tx, p, AuditActionSecretaryProj, "project", project.ID); err != nil {
 		return approvals.Ref{}, err
