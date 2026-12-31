@@ -27,6 +27,11 @@
     var img = event.target;
     if (img && img.tagName === "IMG" && img.closest && img.closest(".hv3-food-pic")) img.remove();
   }, true);
+  // app.js is deferred, so a server-rendered tile photo may have failed before the
+  // listener above existed; sweep those once at start (complete with no width = failed).
+  Array.prototype.forEach.call(document.querySelectorAll(".hv3-food-pic img"), function (img) {
+    if (img.complete && img.naturalWidth === 0) img.remove();
+  });
   document.addEventListener("submit", function (event) {
     var form = event.target;
     if (form && form.matches && form.matches("form[data-confirm]") && !window.confirm(form.dataset.confirm)) {
