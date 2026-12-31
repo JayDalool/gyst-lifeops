@@ -1,17 +1,28 @@
 package services
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"strings"
 	"time"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 )
 
-// calendarTokenKey is the app_settings key holding the private feed secret.
-const calendarTokenKey = "calendar_token"
+// calendarFeedDigestKey is the app_settings key holding the hex SHA-256 of the
+// private feed token. The token itself is never stored (GYST-220 c1, Jay's
+// answer 378: hash it, show it once).
+const calendarFeedDigestKey = "calendar_feed_sha256"
+
+// legacyCalendarTokenKey is where builds before GYST-220 kept the token itself.
+// Nothing reads it any more, so a row left there opens no feed (c3). Its
+// removal from the file is the second GYST-220 PR's startup step and scrub.
+const legacyCalendarTokenKey = "calendar_token"
 
 // CalendarEvent is one exportable dated item, source-agnostic so courses,
 // projects, and tasks all flow through the same ICS writer.
@@ -318,28 +329,84 @@ func (s *Service) projectTaskEvents() ([]CalendarEvent, error) {
 
 // --- private feed token ----------------------------------------------------
 
-// CalendarToken returns the configured feed token, or "" when none is set.
-func (s *Service) CalendarToken() (string, error) {
-	return s.Repo.GetSetting(calendarTokenKey)
+// calendarFeedDigest is the stored form of a feed token: lowercase hex SHA-256.
+// The token is 32 random bytes, so a plain hash is enough; there is nothing to
+// guess that a slow hash would protect.
+func calendarFeedDigest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
-// GenerateCalendarToken creates (or rotates) a long random feed token and
-// persists it. Returns the new token.
-func (s *Service) GenerateCalendarToken() (string, error) {
+// CalendarFeedOn reports whether a feed digest is stored. Settings shows on or
+// off from this; it has no token to show (GYST-220 c1).
+func (s *Service) CalendarFeedOn() (bool, error) {
+	digest, err := s.Repo.GetSetting(calendarFeedDigestKey)
+	return digest != "", err
+}
+
+// ValidCalendarFeedToken hashes the token from the feed URL and compares the
+// two digests in constant time. Empty, unset, unreadable or wrong-length
+// digests never match (GYST-220 c6), and the legacy plaintext row is never read.
+func (s *Service) ValidCalendarFeedToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	stored, err := s.Repo.GetSetting(calendarFeedDigestKey)
+	if err != nil || len(stored) != sha256.Size*2 {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(calendarFeedDigest(token))) == 1
+}
+
+// GenerateCalendarToken makes a new feed token and stores only its digest,
+// with its create or replace audit row in the same transaction. The token is
+// returned once, for the one page that shows the links, and is kept nowhere.
+// who carries the actor, ingress, target and request id of the row; the action,
+// outcome and detail are set here.
+func (s *Service) GenerateCalendarToken(ctx context.Context, who repository.AuditEvent) (string, repository.CalendarFeedChange, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		return "", err
+		return "", "", err
 	}
 	token := hex.EncodeToString(buf)
-	if err := s.Repo.SetSetting(calendarTokenKey, token); err != nil {
-		return "", err
+	change, err := s.changeCalendarFeed(ctx, calendarFeedDigest(token), who, map[repository.CalendarFeedChange]string{
+		repository.CalendarFeedCreated:  AuditActionCalendarFeedCreate,
+		repository.CalendarFeedReplaced: AuditActionCalendarFeedReplace,
+	})
+	if err != nil {
+		return "", "", err
 	}
-	return token, nil
+	return token, change, nil
 }
 
-// RevokeCalendarToken removes the feed token, disabling all tokenized feed URLs.
-func (s *Service) RevokeCalendarToken() error {
-	return s.Repo.DeleteSetting(calendarTokenKey)
+// RevokeCalendarToken deletes the feed digest, so every old link 404s, with its
+// revoke row in the same transaction. A revoke when the feed is already off
+// changes nothing and writes one revoke row with detail "already off".
+func (s *Service) RevokeCalendarToken(ctx context.Context, who repository.AuditEvent) (repository.CalendarFeedChange, error) {
+	return s.changeCalendarFeed(ctx, "", who, map[repository.CalendarFeedChange]string{
+		repository.CalendarFeedRevoked:    AuditActionCalendarFeedRevoke,
+		repository.CalendarFeedAlreadyOff: AuditActionCalendarFeedRevoke,
+	})
+}
+
+// changeCalendarFeed validates the audit row of each possible result before
+// the transaction starts, so a bad row is refused without taking the write
+// lock, then hands them to the one transaction that picks the right one.
+func (s *Service) changeCalendarFeed(ctx context.Context, digest string, who repository.AuditEvent, actions map[repository.CalendarFeedChange]string) (repository.CalendarFeedChange, error) {
+	rows := make(map[repository.CalendarFeedChange]repository.AuditEvent, len(actions))
+	for change, action := range actions {
+		e := who
+		e.Action, e.Outcome, e.Detail = action, AuditOutcomeSuccess, ""
+		if change == repository.CalendarFeedAlreadyOff {
+			e.Detail = "already off"
+		}
+		row, err := s.preparedAudit(e)
+		if err != nil {
+			return "", err
+		}
+		rows[change] = row
+	}
+	return s.Repo.ChangeCalendarFeed(ctx, calendarFeedDigestKey, digest, rows)
 }
 
 // ProjectsICS exports project target dates and task deadlines.

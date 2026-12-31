@@ -324,8 +324,23 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Permissions-Policy", permissionsPolicy)
+		// GYST-220 c6: a feed URL holds its token, so no answer on a feed path
+		// (200, 404, 405, 500) may send it on as a referrer or be cached. Only
+		// here: no-referrer on Settings would make its forms post Origin: null,
+		// which requireSameOrigin refuses with 403.
+		if feedPath(r.URL.Path) {
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// feedPath reports whether a path is under /calendar/feed in any spelling
+// (doubled or trailing slashes), so a near miss can only gain the headers.
+func feedPath(path string) bool {
+	parts := strings.FieldsFunc(path, func(c rune) bool { return c == '/' })
+	return len(parts) >= 2 && parts[0] == "calendar" && parts[1] == "feed"
 }
 
 // isOAuthCallbackPath reports whether path is exactly one of the registry's

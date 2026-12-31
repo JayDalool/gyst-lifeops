@@ -1,3 +1,4 @@
+- [ ] GYST-220 · Cloudflare: logs, Logpush, WAF, tunnel level keep no feed URLs · docs/google-calendar-plan.md
 - [ ] GYST-337 · Clear the Secretary chat once before the Zoho test · https://github.com/JayDalool/gyst-lifeops/pull/415
 - [ ] GYST-230 · before ever turning sign-in off: run the deploy check, incl. 3444 from another home machine · docs/runbooks/auth-disabled-recovery.md
 - [ ] GYST-171 · after deploy: no stale CSS/JS; repeat load fetches nothing new · https://github.com/JayDalool/gyst-lifeops/pull/413

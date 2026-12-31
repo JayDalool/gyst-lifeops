@@ -1,3 +1,4 @@
+- [ ] GYST-220 · Settings feed: password, links shown once, forms still submit · /settings#calendar-feed
 - [ ] GYST-181 · My foods weight, per 100 g; photo Swap serving row, never 0 g; 390/1280, light, dark · /health/foods
 - [ ] GYST-189 · Expired session form save shows "You were signed out" page
 - [ ] GYST-190 · Galaxy at largest text: Projects bar labels whole, zoom and Reset view visible; 390 and 1280 · /galaxy

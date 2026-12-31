@@ -34,7 +34,8 @@ type aiSettingsData struct {
 }
 
 // aiForm carries the values to redraw after a refused submit, plus the
-// message. It never has a key or a password.
+// message. It never has a key or a password; FeedLinks is set only on the one
+// answer that made the feed links (GYST-220).
 type aiForm struct {
 	Provider, ChatModel, PhotoModel string
 	Notice, Error                   string
@@ -44,6 +45,9 @@ type aiForm struct {
 	SecretaryNotice, SecretaryError string
 	// IntegrationsNotice and IntegrationsError belong to the Integrations card.
 	IntegrationsNotice, IntegrationsError string
+	// FeedNotice, FeedError and FeedLinks belong to the Calendar feed card.
+	FeedNotice, FeedError string
+	FeedLinks             *calendarFeedLinks
 }
 
 // aiNotice maps the ?ai= redirect marker to fixed text; anything else is "".
@@ -126,7 +130,8 @@ func (h *Handler) secretaryProvider() assistant.Provider {
 }
 
 func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status int, form aiForm) {
-	token, err := h.Service.CalendarToken()
+	// GYST-220: only on or off is read; there is no stored token to show.
+	feedOn, err := h.Service.CalendarFeedOn()
 	if err != nil {
 		serverError(w, err)
 		return
@@ -154,7 +159,7 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 		serverError(w, err)
 		return
 	}
-	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarToken: token, BaseURL: requestBaseURL(r), Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Integrations: h.integrationsCard(r, form.IntegrationsNotice, form.IntegrationsError), Backup: h.backupView(), Jobs: h.jobsRowFor(r.Context())})
+	h.render(w, "settings.html", SettingsData{Page: "settings", CalendarFeed: calendarFeedView{On: feedOn, Links: form.FeedLinks, Notice: form.FeedNotice, Error: form.FeedError}, Prayer: prayer, AI: ai, Spend: spend, Secretary: card, Integrations: h.integrationsCard(r, form.IntegrationsNotice, form.IntegrationsError), Backup: h.backupView(), Jobs: h.jobsRowFor(r.Context())})
 }
 
 // aiAudit writes one settings.ai_key.* row. It has no detail, and a failure

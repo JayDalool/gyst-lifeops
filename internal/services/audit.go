@@ -42,6 +42,12 @@ const (
 	// The mail switch (GYST-323). Detail is empty: never a sender or a subject.
 	AuditActionSecretaryMailOn  = "secretary.mail_on"
 	AuditActionSecretaryMailOff = "secretary.mail_off"
+	// The private calendar feed (GYST-220). One row per change, written in the
+	// same transaction as the digest. Detail is empty, or "already off" for a
+	// revoke that found no feed: never the token or its digest.
+	AuditActionCalendarFeedCreate  = "settings.calendar_feed.create"
+	AuditActionCalendarFeedReplace = "settings.calendar_feed.replace"
+	AuditActionCalendarFeedRevoke  = "settings.calendar_feed.revoke"
 
 	// Secretary proposals (GYST-269). Detail is a fixed word or a code, never a
 	// title, name or description.
@@ -115,6 +121,7 @@ var auditActions = map[string]bool{
 	AuditActionAIKeySet: true, AuditActionAIKeyRemove: true, AuditActionAIUsageCorrect: true,
 	AuditActionSecretaryOn: true, AuditActionSecretaryOff: true,
 	AuditActionSecretaryMailOn: true, AuditActionSecretaryMailOff: true,
+	AuditActionCalendarFeedCreate: true, AuditActionCalendarFeedReplace: true, AuditActionCalendarFeedRevoke: true,
 	AuditActionCredentialCreated: true, AuditActionCredentialRotated: true,
 	AuditActionCredentialRevoked: true, AuditActionCredentialDenied: true,
 	AuditActionIntegrationConnect: true, AuditActionIntegrationRefresh: true,
@@ -272,6 +279,20 @@ func (s *Service) RecordAuditTx(ctx context.Context, tx *sql.Tx, e repository.Au
 	e.Detail = sanitizeAuditDetail(e.Detail)
 	e.At = clock.FormatInstant(s.Now())
 	return s.Repo.InsertAuditEventTx(tx, e)
+}
+
+// preparedAudit is the validated, sanitised and stamped row RecordAudit would
+// write, for a caller that inserts it on its own connection (GYST-220: the feed
+// change validates its row before BEGIN, so a bad row never opens a
+// transaction).
+func (s *Service) preparedAudit(e repository.AuditEvent) (repository.AuditEvent, error) {
+	if err := validateAudit(e); err != nil {
+		return repository.AuditEvent{}, err
+	}
+	e.ID = 0
+	e.Detail = sanitizeAuditDetail(e.Detail)
+	e.At = clock.FormatInstant(s.Now())
+	return e, nil
 }
 
 // Retention (GYST-VN-084). Security rows (everything not listed in

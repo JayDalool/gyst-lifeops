@@ -134,6 +134,9 @@ type Handler struct {
 	secretaryMu       sync.Mutex
 	secretaryKey      string
 	secretaryBuilt    assistant.Provider
+	// feedService replaces the service for the feed form; tests set it to
+	// make a change fail (GYST-220 c2). Nil means Service.
+	feedService calendarFeedChanger
 }
 
 type TodayData struct {
@@ -378,16 +381,15 @@ type ArchiveData struct {
 }
 
 type SettingsData struct {
-	Page          string
-	CalendarToken string
-	BaseURL       string
-	Prayer        models.PrayerConfig
-	AI            aiSettingsData
-	Backup        backupView
-	Spend         spendView
-	Secretary     secretaryCard
-	Integrations  integrationsCard
-	Jobs          jobsRow
+	Page         string
+	CalendarFeed calendarFeedView
+	Prayer       models.PrayerConfig
+	AI           aiSettingsData
+	Backup       backupView
+	Spend        spendView
+	Secretary    secretaryCard
+	Integrations integrationsCard
+	Jobs         jobsRow
 }
 
 // backupView is the Data card's backup line (GYST-184). It holds fixed words
@@ -2576,22 +2578,10 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		h.revokeAllSessions(w, r)
 		return
 	}
-	// POST /settings/calendar-token — generate/rotate or revoke the feed token.
+	// POST /settings/calendar-token: make, replace or turn off the feed
+	// (GYST-220). Needs the password on that request.
 	if len(segments) == 2 && segments[1] == "calendar-token" {
-		if r.Method != http.MethodPost {
-			methodNotAllowed(w)
-			return
-		}
-		if r.FormValue("action") == "revoke" {
-			if err := h.Service.RevokeCalendarToken(); err != nil {
-				serverError(w, err)
-				return
-			}
-		} else if _, err := h.Service.GenerateCalendarToken(); err != nil {
-			serverError(w, err)
-			return
-		}
-		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		h.calendarFeedPost(w, r)
 		return
 	}
 
@@ -2603,7 +2593,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, segments []st
 		methodNotAllowed(w)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary")), IntegrationsNotice: integrationsNotice(r.URL.Query().Get("integrations"))})
+	h.renderSettings(w, r, http.StatusOK, aiForm{Notice: aiNotice(r.URL.Query().Get("ai")), SpendNotice: spendNotice(r.URL.Query().Get("spend")), SecretaryNotice: secretaryNotice(r.URL.Query().Get("secretary")), IntegrationsNotice: integrationsNotice(r.URL.Query().Get("integrations")), FeedNotice: feedNotice(r.URL.Query().Get("feed"))})
 }
 
 // roadmaps handles the multiple-roadmaps entity: create, edit, set-as-dashboard.

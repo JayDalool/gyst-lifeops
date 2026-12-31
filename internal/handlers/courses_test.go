@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"io/fs"
 	"net/http/httptest"
 	"os"
@@ -8,8 +9,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -139,9 +143,9 @@ func TestTokenizedCalendarFeed(t *testing.T) {
 		t.Fatalf("feed before token = %d, want 404", rec.Code)
 	}
 
-	token, err := h.Service.GenerateCalendarToken()
-	if err != nil || len(token) < 32 {
-		t.Fatalf("generate token: %q err %v", token, err)
+	token := newFeedToken(t, h)
+	if len(token) < 32 {
+		t.Fatalf("generate token: length %d", len(token))
 	}
 
 	for _, p := range []string{
@@ -176,11 +180,73 @@ func TestTokenizedCalendarFeed(t *testing.T) {
 	}
 
 	// Revoke disables the feed again.
-	if err := h.Service.RevokeCalendarToken(); err != nil {
+	if _, err := h.Service.RevokeCalendarToken(context.Background(), repository.AuditEvent{
+		ActorType: services.AuditActorHuman, ActorRef: "session:test", Ingress: services.AuditIngressTailnet, TargetRef: "settings:calendar_feed",
+	}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	if rec := get("/calendar/feed/" + token + ".ics"); rec.Code != 404 {
 		t.Fatalf("feed after revoke = %d, want 404", rec.Code)
+	}
+}
+
+// GYST-220 c7: what the feed holds does not change (#141 and #183 own that).
+// With fixed fictional data and a fixed clock, each tokenized feed is
+// byte-equal to its plain route and to the service output it is built from.
+func TestTokenizedFeedBytesEqualPlainFeeds(t *testing.T) {
+	database := migratedTestDB(t)
+	if _, err := database.Exec(`UPDATE roadmaps SET privacy = 'public'`); err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.New(database)
+	h := New(services.New(repo), "../../web/templates")
+	h.AllowPublicFeeds = true
+	fixed := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	h.Service.Clock = clock.Clock{Now: func() time.Time { return fixed }, Loc: time.UTC}
+
+	course := models.Course{Name: "Fictional Pottery Course", Status: "active"}
+	if err := repo.CreateCourse(&course); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateLearningBlock(&models.LearningBlock{CourseID: course.ID, Title: "Glaze quiz", BlockType: "assignment", DueDate: "2026-07-05", StartTime: "09:00", EndTime: "10:00"}); err != nil {
+		t.Fatal(err)
+	}
+	project := models.Project{Name: "Fictional Kite Shop", Status: "active", TargetDate: "2026-08-01"}
+	if err := repo.CreateProject(&project); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CreateProjectItem(&models.ProjectItem{ProjectID: project.ID, Title: "Order string", DueDate: "2026-07-12"}); err != nil {
+		t.Fatal(err)
+	}
+
+	token := newFeedToken(t, h)
+	get := func(path string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s = %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	base := "http://example.com" // httptest's default Host
+	all, _ := h.Service.AllICS(base)
+	courses, _ := h.Service.CoursesICS(0, base)
+	projects, _ := h.Service.ProjectsICS(base)
+	for feed, want := range map[string]struct{ plain, svc string }{
+		"/calendar/feed/" + token + ".ics":          {"/calendar.ics", all},
+		"/calendar/feed/" + token + "/courses.ics":  {"/courses/calendar.ics", courses},
+		"/calendar/feed/" + token + "/projects.ics": {"/projects/calendar.ics", projects},
+	} {
+		got := get(feed)
+		if got != get(want.plain) || got != want.svc {
+			t.Errorf("%s differs from %s or from the service output", want.plain+" feed", want.plain)
+		}
+		if !strings.Contains(got, "BEGIN:VEVENT") {
+			t.Errorf("%s feed has no events", want.plain)
+		}
+	}
+	if !strings.Contains(all, "Glaze quiz") || !strings.Contains(all, "Fictional Kite Shop") {
+		t.Fatal("fixture events missing from the unified feed")
 	}
 }
 
@@ -207,7 +273,7 @@ func TestPublicFeedsGated(t *testing.T) {
 	}
 
 	// Tokenized feeds remain available.
-	token, _ := h.Service.GenerateCalendarToken()
+	token := newFeedToken(t, h)
 	for _, p := range []string{
 		"/calendar/feed/" + token + ".ics",
 		"/calendar/feed/" + token + "/courses.ics",
@@ -241,47 +307,55 @@ func TestCoursesListHidesPlainFeedWhenGated(t *testing.T) {
 	}
 }
 
-// Settings POST generates then revokes the token.
+// Settings POST makes then turns off the feed. Since GYST-220 it needs the
+// password and answers the make with the links (TestCalendarFeedFormLifecycle
+// covers the rest).
 func TestSettingsCalendarTokenManagement(t *testing.T) {
-	h := testHandler(t)
-
-	post := func(action string) {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/settings/calendar-token", strings.NewReader("action="+action))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		h.ServeHTTP(rec, req)
-		if rec.Code != 303 {
-			t.Fatalf("settings token %s = %d, want 303", action, rec.Code)
-		}
+	f := newFeedFixture(t)
+	if rec := f.post(t, "generate", testPassword); rec.Code != 200 {
+		t.Fatalf("settings token generate = %d, want 200", rec.Code)
 	}
-
-	post("generate")
-	tok, _ := h.Service.CalendarToken()
-	if len(tok) < 32 {
-		t.Fatalf("token not generated: %q", tok)
+	if on, _ := f.h.Service.CalendarFeedOn(); !on {
+		t.Fatal("token not generated")
 	}
-	post("revoke")
-	if tok, _ := h.Service.CalendarToken(); tok != "" {
-		t.Fatalf("token not revoked: %q", tok)
+	if rec := f.post(t, "revoke", testPassword); rec.Code != 303 {
+		t.Fatalf("settings token revoke = %d, want 303", rec.Code)
+	}
+	if on, _ := f.h.Service.CalendarFeedOn(); on {
+		t.Fatal("token not revoked")
 	}
 }
 
 func TestRenderSettingsFeed(t *testing.T) {
-	// With a token: feed URLs + warning render.
-	body := renderBody(t, "settings.html", SettingsData{Page: "settings", BaseURL: "https://gyst.example", CalendarToken: "abc123token"})
-	if !strings.Contains(body, "https://gyst.example/calendar/feed/abc123token.ics") {
+	// The one answer that made the links: links and the warning render.
+	links := &calendarFeedLinks{All: "https://gyst.example/calendar/feed/LINK.ics", Courses: "https://gyst.example/calendar/feed/LINK/courses.ics", Projects: "https://gyst.example/calendar/feed/LINK/projects.ics"}
+	body := renderBody(t, "settings.html", SettingsData{Page: "settings", CalendarFeed: calendarFeedView{On: true, Links: links}})
+	if !strings.Contains(body, links.All) || !strings.Contains(body, links.Projects) {
 		t.Fatal("feed URL not rendered")
 	}
-	if !strings.Contains(body, "like passwords") {
-		t.Fatal("missing leak warning")
+	if !strings.Contains(body, "like passwords") || !strings.Contains(body, "shown only now") {
+		t.Fatal("missing leak or shown-once warning")
 	}
-	// Without a token: generate button, no feed URL.
-	body = renderBody(t, "settings.html", SettingsData{Page: "settings", BaseURL: "https://gyst.example"})
+	// On, any later page: no link, New links and Turn the feed off, with the password.
+	body = renderBody(t, "settings.html", SettingsData{Page: "settings", CalendarFeed: calendarFeedView{On: true}})
 	if strings.Contains(body, "/calendar/feed/") {
-		t.Fatal("feed URL shown without a token")
+		t.Fatal("feed URL shown after the reveal")
 	}
-	if !strings.Contains(body, "Generate feed URL") {
-		t.Fatal("missing generate button")
+	for _, want := range []string{"New links", "Turn the feed off", `action="/settings/calendar-token"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("on: missing %q", want)
+		}
+	}
+	// Off: make button, no feed URL.
+	body = renderBody(t, "settings.html", SettingsData{Page: "settings"})
+	if strings.Contains(body, "/calendar/feed/") || strings.Contains(body, "Turn the feed off") {
+		t.Fatal("feed URL or off button shown without a feed")
+	}
+	if !strings.Contains(body, "Make feed links") {
+		t.Fatal("missing make button")
+	}
+	if !regexp.MustCompile(`(?s)id="calendar-feed".*?name="password" type="password"`).MatchString(body) {
+		t.Fatal("the feed form has no password field")
 	}
 }
 
