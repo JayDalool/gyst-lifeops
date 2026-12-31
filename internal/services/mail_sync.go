@@ -16,8 +16,10 @@ import (
 // reads the company mailbox's Inbox through GYST-306's scoped client and stores
 // the unread count in data/sync.db. Since GYST-323 (ADR 0017 section 9) it also
 // stores the sender, subject, received time and read state of the latest 50 Inbox
-// messages, but only while the Settings mail switch is On, and nothing else: no
-// body, snippet, recipient or message id is read, stored or logged. It never runs inside an assistant turn, holds no credential (the connector's
+// messages, but only while the Settings mail switch is On, and nothing else. The
+// bytes of a list page pass through memory, but no body, snippet, recipient or
+// message id is decoded, stored or logged. It never runs inside an assistant
+// turn, holds no credential (the connector's
 // token source hands one to each request) and logs and audits fixed words and
 // counts only. The pattern is calendar_sync.go.
 
@@ -83,21 +85,32 @@ func (s *ZohoMailSyncer) account(ctx context.Context) *repository.ConnectionAcco
 // lacks. The brief then says connected:true; otherwise it says false and shows no
 // count, so a refused mailbox never reads as an empty one.
 func (s *ZohoMailSyncer) Connected(ctx context.Context) bool {
+	return s.connectedAccount(ctx) != nil
+}
+
+// connectedAccount is the company account when Connected would be true, else nil.
+// Stored and StoredHeaders use it once and pass the ref on: two lookups around a
+// Disconnect could see the account and then nothing (GYST-321).
+func (s *ZohoMailSyncer) connectedAccount(ctx context.Context) *repository.ConnectionAccount {
 	if s.Conn.Svc.Gate.Allowed(ctx, IntegrationZohoMail) != nil {
-		return false
+		return nil
 	}
 	a := s.account(ctx)
-	return a != nil && a.LastTestOutcome != testReconnect && a.LastTestOutcome != testScope
+	if a == nil || a.LastTestOutcome == testReconnect || a.LastTestOutcome == testScope {
+		return nil
+	}
+	return a
 }
 
 // Stored returns the company account's stored count; ok is false when it never
 // synced. The account_ref is looked up now, so a row of any other ref (an old
 // account, a restore) is never returned.
 func (s *ZohoMailSyncer) Stored(ctx context.Context) (c repository.MailCount, ok bool, err error) {
-	if !s.Connected(ctx) {
+	a := s.connectedAccount(ctx)
+	if a == nil {
 		return repository.MailCount{}, false, ErrMailNotConnected
 	}
-	return s.Store.Count(ctx, IntegrationZohoMail, s.account(ctx).AccountRef)
+	return s.Store.Count(ctx, IntegrationZohoMail, a.AccountRef)
 }
 
 // Sync counts the Inbox's unread messages and replaces the stored count. A
@@ -340,19 +353,14 @@ var ErrMailOff = errors.New("mail switch is off")
 // callers): it refuses unless the mail is connected and the switch is On, before
 // any store read. at is when the copy was made; ok is false before the first sync.
 func (s *ZohoMailSyncer) StoredHeaders(ctx context.Context, limit int, unreadOnly bool) (rows []repository.MailHeader, at time.Time, ok bool, err error) {
-	if !s.Connected(ctx) {
+	a := s.connectedAccount(ctx)
+	if a == nil {
 		return nil, time.Time{}, false, ErrMailNotConnected
 	}
 	if !s.MailSwitch(ctx) {
 		return nil, time.Time{}, false, ErrMailOff
 	}
-	ref := s.account(ctx).AccountRef
-	c, ok, err := s.Store.Count(ctx, IntegrationZohoMail, ref)
-	if err != nil || !ok {
-		return nil, time.Time{}, false, err
-	}
-	rows, err = s.Store.ListHeaders(ctx, IntegrationZohoMail, ref, limit, unreadOnly)
-	return rows, c.At, err == nil, err
+	return s.Store.ListHeaders(ctx, IntegrationZohoMail, a.AccountRef, limit, unreadOnly)
 }
 
 // OnAccount is the hook app wiring gives the connector (through the fan-out):

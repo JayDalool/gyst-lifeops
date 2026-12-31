@@ -137,7 +137,9 @@ func (m *Mail) Folders(ctx context.Context, accountID string) (Folders, error) {
 
 // Count returns how many messages one list page holds: status is "unread" or
 // "all", start is Zoho's 1-based offset, limit is at most PageSize. Only the
-// number leaves this package; no field of a message is decoded.
+// number leaves this package. The page streams past BodyLimit (up to
+// CountStreamLimit), one message's bytes at a time, and no field of a message is
+// decoded.
 func (m *Mail) Count(ctx context.Context, accountID, folderID, status string, start, limit int) (int, error) {
 	if !idPattern.MatchString(accountID) || !idPattern.MatchString(folderID) || start < 1 || limit < 1 || limit > PageSize {
 		return 0, ErrBadAnswer
@@ -147,17 +149,7 @@ func (m *Mail) Count(ctx context.Context, accountID, folderID, status string, st
 	q.Set("start", strconv.Itoa(start))
 	q.Set("limit", strconv.Itoa(limit))
 	q.Set("status", status)
-	env, err := m.get(ctx, base+"/api/accounts/"+accountID+"/messages/view?"+q.Encode())
-	if err != nil {
-		return 0, err
-	}
-	var rows []json.RawMessage
-	if len(env.Data) > 0 && string(env.Data) != "null" {
-		if json.Unmarshal(env.Data, &rows) != nil {
-			return 0, ErrBadAnswer
-		}
-	}
-	return len(rows), nil
+	return m.getCount(ctx, base+"/api/accounts/"+accountID+"/messages/view?"+q.Encode())
 }
 
 // Header is the four fields the owner allowed (GYST-323). The field list is
@@ -284,13 +276,50 @@ func idOf(raw json.RawMessage) (string, error) {
 }
 
 func (m *Mail) get(ctx context.Context, u string) (*envelope, error) {
+	var env *envelope
+	err := m.fetch(ctx, u, func(r io.Reader) error {
+		body, err := io.ReadAll(io.LimitReader(r, BodyLimit+1))
+		if err != nil {
+			return ErrUnreachable
+		}
+		if len(body) > BodyLimit {
+			return ErrBadAnswer
+		}
+		var e envelope
+		if json.Unmarshal(body, &e) != nil {
+			return ErrBadAnswer
+		}
+		if err := e.check(); err != nil {
+			return err
+		}
+		env = &e
+		return nil
+	})
+	return env, err
+}
+
+// check: a 200 whose own status says otherwise is not an answer to use.
+func (e *envelope) check() error {
+	if e.Status.Code != http.StatusOK {
+		if e.Status.Code >= 500 {
+			return ErrServer
+		}
+		return ErrBadAnswer
+	}
+	return nil
+}
+
+// fetch sends one plain GET and maps every non-200 status. The body of a 200 is
+// handed to read, which owns its size limit; any other body is read up to
+// BodyLimit, only to look for a refused scope.
+func (m *Mail) fetch(ctx context.Context, u string, read func(io.Reader) error) error {
 	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
 	// A plain GET: the scoped transport allows, gates and signs it, so nothing
 	// built here can reach another host or method.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, ErrBadAnswer
+		return ErrBadAnswer
 	}
 	resp, err := m.http.Do(req)
 	if err != nil {
@@ -298,48 +327,159 @@ func (m *Mail) get(ctx context.Context, u string) (*envelope, error) {
 		if errors.As(err, &ue) {
 			err = ue.Err // the *url.Error carries the URL
 		}
-		return nil, &transportError{cause: err}
+		return &transportError{cause: err}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return read(resp.Body)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, BodyLimit+1))
 	if err != nil {
-		return nil, ErrUnreachable
+		return ErrUnreachable
 	}
 	if len(body) > BodyLimit {
-		return nil, ErrBadAnswer
+		return ErrBadAnswer
 	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		// Zoho words a missing permission as a 401 with INVALID_OAUTHSCOPE (forum
 		// reports only; its docs name no scope error), so look for it.
 		if scopeRefused(body) {
-			return nil, ErrScopeRefused
+			return ErrScopeRefused
 		}
-		return nil, ErrUnauthorized
+		return ErrUnauthorized
 	case resp.StatusCode == http.StatusForbidden:
-		return nil, ErrScopeRefused
+		return ErrScopeRefused
 	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusNotFound:
-		return nil, ErrBadAnswer
+		return ErrBadAnswer
 	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 400 && resp.StatusCode < 500:
 		// Zoho documents no 429, so any other 4xx counts as a limit: it passes.
-		return nil, ErrRateLimited
+		return ErrRateLimited
 	case resp.StatusCode >= 500:
-		return nil, ErrServer
-	case resp.StatusCode != http.StatusOK:
-		return nil, ErrBadAnswer
+		return ErrServer
 	}
-	var env envelope
-	if json.Unmarshal(body, &env) != nil {
-		return nil, ErrBadAnswer
-	}
-	// A 200 whose own status says otherwise is not an answer to use.
-	if env.Status.Code != http.StatusOK {
-		if env.Status.Code >= 500 {
-			return nil, ErrServer
+	return ErrBadAnswer
+}
+
+// CountStreamLimit is the fixed ceiling of one unread list page that Count
+// streams (a page of 200 full rows runs past BodyLimit); a longer stream is
+// ErrBadAnswer.
+const CountStreamLimit = 16 << 20
+
+var errOverCeiling = errors.New("over ceiling")
+
+// ceilingReader passes bytes through and remembers why it stopped: a read error
+// of the body (the link broke) or the ceiling.
+type ceilingReader struct {
+	r     io.Reader
+	left  int64
+	ioErr error
+	over  bool
+}
+
+func (c *ceilingReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		// One more byte decides between "exactly at the ceiling" and "over".
+		var one [1]byte
+		n, err := c.r.Read(one[:])
+		if n > 0 {
+			c.over = true
+			return 0, errOverCeiling
 		}
-		return nil, ErrBadAnswer
+		if err != nil && err != io.EOF {
+			c.ioErr = err
+		}
+		return 0, err
 	}
-	return &env, nil
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	if err != nil && err != io.EOF {
+		c.ioErr = err
+	}
+	return n, err
+}
+
+// getCount streams one list answer and returns only the number of elements of
+// its data array. Memory holds one message's JSON at a time and none of it is
+// decoded into a field. The error mapping is get's: a read error is
+// ErrUnreachable, bad or trailing JSON ErrBadAnswer, a status in the body is
+// applied after the whole stream parsed.
+func (m *Mail) getCount(ctx context.Context, u string) (int, error) {
+	n := 0
+	err := m.fetch(ctx, u, func(r io.Reader) error {
+		cr := &ceilingReader{r: r, left: CountStreamLimit}
+		var st envelope
+		var perr error
+		n, st, perr = countStream(json.NewDecoder(cr))
+		switch {
+		case cr.ioErr != nil:
+			return ErrUnreachable
+		case cr.over || perr != nil:
+			return ErrBadAnswer
+		}
+		return st.check()
+	})
+	return n, err
+}
+
+// countStream walks the top-level object: status is decoded, data is counted one
+// raw element at a time and dropped, any other key is skipped.
+func countStream(dec *json.Decoder) (int, envelope, error) {
+	var env envelope
+	n := 0
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return 0, env, ErrBadAnswer
+	}
+	for dec.More() {
+		kt, err := dec.Token()
+		key, isStr := kt.(string)
+		if err != nil || !isStr {
+			return 0, env, ErrBadAnswer
+		}
+		switch key {
+		case "status":
+			if dec.Decode(&env.Status) != nil {
+				return 0, env, ErrBadAnswer
+			}
+		case "data":
+			n = 0
+			t, err := dec.Token()
+			if err != nil {
+				return 0, env, ErrBadAnswer
+			}
+			switch t {
+			case nil: // data: null
+			case json.Delim('['):
+				for dec.More() {
+					var skip json.RawMessage
+					if dec.Decode(&skip) != nil {
+						return 0, env, ErrBadAnswer
+					}
+					n++
+				}
+				if t, err := dec.Token(); err != nil || t != json.Delim(']') {
+					return 0, env, ErrBadAnswer
+				}
+			default:
+				return 0, env, ErrBadAnswer
+			}
+		default:
+			var skip json.RawMessage
+			if dec.Decode(&skip) != nil {
+				return 0, env, ErrBadAnswer
+			}
+		}
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return 0, env, ErrBadAnswer
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return 0, env, ErrBadAnswer // trailing bytes after the JSON
+	}
+	return n, env, nil
 }
 
 // scopeRefused is true when a 401 body names INVALID_OAUTHSCOPE in

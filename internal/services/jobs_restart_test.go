@@ -158,11 +158,13 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 	}
 	t.Cleanup(func() { side.Close() })
 	var once atomic.Bool
+	hooked := make(chan struct{}) // closed when the first send has committed 'sending'
 	released := make(chan struct{})
 	var heldID int64
 	var heldToken, proof string
 	env.Repo.SetJobsHook(func(p string) {
 		if p == "after_sending_commit" && once.CompareAndSwap(false, true) {
+			close(hooked)
 			// the job whose effect was just committed 'sending', and its claim
 			side.QueryRow(`SELECT j.id, j.claim_token FROM job_effects e JOIN jobs j ON j.id = e.job_id
  WHERE e.state = 'sending' AND j.state = 'running' ORDER BY e.id LIMIT 1`).Scan(&heldID, &heldToken)
@@ -197,18 +199,24 @@ func TestJobsRenewalsFailWhileTheLockIsBusy(t *testing.T) {
 			}
 		}()
 	}
-	if !once.Load() && !pollUntil(5*time.Second, once.Load) {
+	// GYST-352: wait on the hook's own signals. The bounds are only a hang guard
+	// (under -race and a loaded CI box the first send can take well over the
+	// old 5 s); the pass condition is the signal, never the elapsed time.
+	select {
+	case <-hooked:
+	case <-time.After(2 * time.Minute):
 		t.Fatal("VACUOUS: no send in flight")
 	}
 	select {
 	case <-released:
-	case <-time.After(15 * time.Second):
+	case <-time.After(2 * time.Minute):
 		t.Fatal("the lock was never released")
 	}
 	if proof != "" {
 		t.Fatalf("VACUOUS: the lease did not run out while the owner still held the job: %s", proof)
 	}
-	end := time.Now().Add(40 * time.Second)
+	// Generous hang guard only: the loop ends as soon as no job is open.
+	end := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(end) && n1(env.DB, `SELECT count(*) FROM jobs WHERE state IN ('ready','running')`) > 0 {
 		skew.Add(int64(3 * time.Minute)) // retries wait 1, 5, 30 min: every pass makes the next due
 		time.Sleep(300 * time.Millisecond)

@@ -76,11 +76,11 @@ func (r *Repository) HasActiveProteinItem() (bool, error) {
 	return n > 0, err
 }
 
-const healthFoodColumns = `id, name, serving, kcal, protein_g, carbs_g, fat_g, fiber_g, notes, active`
+const healthFoodColumns = `id, name, serving, kcal, protein_g, carbs_g, fat_g, fiber_g, notes, active, serving_grams`
 
 func scanHealthFood(row scanner) (models.HealthFood, error) {
 	var f models.HealthFood
-	err := row.Scan(&f.ID, &f.Name, &f.Serving, &f.Kcal, &f.ProteinG, &f.CarbsG, &f.FatG, &f.FiberG, &f.Notes, &f.Active)
+	err := row.Scan(&f.ID, &f.Name, &f.Serving, &f.Kcal, &f.ProteinG, &f.CarbsG, &f.FatG, &f.FiberG, &f.Notes, &f.Active, &f.ServingGrams)
 	return f, err
 }
 
@@ -111,8 +111,8 @@ func (r *Repository) GetHealthFood(id int64) (models.HealthFood, error) {
 }
 
 func (r *Repository) CreateHealthFood(f *models.HealthFood) error {
-	result, err := r.db.Exec(`INSERT INTO health_foods (name, serving, kcal, protein_g, carbs_g, fat_g, fiber_g, notes, active)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active)
+	result, err := r.db.Exec(`INSERT INTO health_foods (name, serving, kcal, protein_g, carbs_g, fat_g, fiber_g, notes, active, serving_grams)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ServingGrams)
 	if err != nil {
 		return err
 	}
@@ -121,8 +121,8 @@ func (r *Repository) CreateHealthFood(f *models.HealthFood) error {
 }
 
 func (r *Repository) UpdateHealthFood(f models.HealthFood) error {
-	return affectedOne(r.db.Exec(`UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-		f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ID))
+	return affectedOne(r.db.Exec(`UPDATE health_foods SET name = ?, serving = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?, notes = ?, active = ?, serving_grams = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		f.Name, f.Serving, f.Kcal, f.ProteinG, f.CarbsG, f.FatG, f.FiberG, f.Notes, f.Active, f.ServingGrams, f.ID))
 }
 
 // affectedOne turns "no row matched" into sql.ErrNoRows.

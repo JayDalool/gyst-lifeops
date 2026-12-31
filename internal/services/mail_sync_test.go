@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,11 +16,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"lifeops-tracker/internal/clock"
 	"lifeops-tracker/internal/db"
+	"lifeops-tracker/internal/providers/zoho"
 	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/sealbox"
 )
@@ -462,7 +467,7 @@ func TestMissingInboxOrSentFolderIsBadAnswerAndKeepsTheOldCount(t *testing.T) {
 func TestMailSyncFailuresKeepTheCountAndDoNotLoop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	huge := `{"status":{"code":200},"data":"` + strings.Repeat("a", 2<<20) + `"}`
+	huge := `{"status":{"code":200},"data":"` + strings.Repeat("a", zoho.CountStreamLimit+1) + `"}`
 	for _, tc := range []struct {
 		name   string
 		kind   string
@@ -475,7 +480,7 @@ func TestMailSyncFailuresKeepTheCountAndDoNotLoop(t *testing.T) {
 		{"500", "list", fakeAnswer{status: 500, body: `{}`}, "server", "unreachable"},
 		{"503 on folders", "folders", fakeAnswer{status: 503, body: `{}`}, "server", "unreachable"},
 		{"200 with status 500", "list", fakeAnswer{body: `{"status":{"code":500},"data":[]}`}, "server", "unreachable"},
-		{"1 MiB body", "list", fakeAnswer{body: huge}, "bad_answer", "unreachable"},
+		{"over the stream ceiling", "list", fakeAnswer{body: huge}, "bad_answer", "unreachable"},
 		{"not json", "list", fakeAnswer{body: `<html>`}, "bad_answer", "unreachable"},
 		{"timeout", "list", fakeAnswer{err: &url.Error{Op: "Get", URL: "https://mail.zohocloud.ca/api/accounts?x=" + plantedAddr, Err: errors.New("timeout")}}, "unreachable", "unreachable"},
 	} {
@@ -1095,5 +1100,143 @@ func TestMailSwitchOnSurvivesAFailedSyncQueue(t *testing.T) {
 	}
 	if !m.syncer.MailSwitch(context.Background()) {
 		t.Fatal("the switch is not On")
+	}
+}
+
+// GYST-321: a valid unread page over 1 MiB (long made-up recipient lists) is
+// counted; the card does not turn Unreachable.
+func TestMailSyncCountsAnUnreadPageOverOneMiB(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
+	ctx := context.Background()
+	m := newMailEnv(t)
+	m.connectOff(t)
+	var rows []string
+	for i := 0; i < zoho.PageSize; i++ {
+		rows = append(rows, fmt.Sprintf(`{"messageId":"%d","toAddress":%q,"summary":"fictional"}`, i+1, strings.Repeat("fictional@example.invalid,", 250)))
+	}
+	body := `{"status":{"code":200},"data":[` + strings.Join(rows, ",") + `]}`
+	if len(body) <= zoho.BodyLimit {
+		t.Fatalf("fixture is %d bytes, not over 1 MiB", len(body))
+	}
+	m.fake.force("list", fakeAnswer{body: body})
+	m.syncer.Sync(ctx)
+	if o, code := m.status(t); o == "unreachable" || code == "provider_unreachable" {
+		t.Errorf("status %q %q", o, code)
+	}
+	c, ok := m.stored(t)
+	if !ok || c.Unread != MailCountCap || !c.More {
+		t.Errorf("stored %+v %v", c, ok)
+	}
+}
+
+// GYST-321: Stored and StoredHeaders race a Disconnect and a reconnect. Each call
+// returns a result or ErrMailNotConnected; none may panic.
+func TestMailStoredAndStoredHeadersSurviveDisconnect(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
+	ctx := context.Background()
+	m := newMailEnv(t)
+	m.connect(t)
+	m.fake.set(func(f *mailFake) { f.unread = 4 })
+	m.syncer.Sync(ctx)
+	var panics, calls atomic.Int64
+	call := func(f func()) {
+		defer func() {
+			if recover() != nil {
+				panics.Add(1)
+			}
+		}()
+		calls.Add(1)
+		f()
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(headers bool) {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				call(func() {
+					var err error
+					if headers {
+						_, _, _, err = m.syncer.StoredHeaders(ctx, 10, false)
+					} else {
+						_, _, err = m.syncer.Stored(ctx)
+					}
+					if err != nil && !errors.Is(err, ErrMailNotConnected) {
+						t.Errorf("unexpected error: %v", err)
+					}
+				})
+			}
+		}(i%2 == 0)
+	}
+	// Each cycle waits until the readers have made more calls, so every
+	// disconnect window has readers in flight and a pass is not luck.
+	const cycles = 40
+	for i := 0; i < cycles; i++ {
+		before := calls.Load()
+		if err := m.oc.Disconnect(ctx, IntegrationZohoMail, LabelCompany, actorFor()); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.connectAs(t, IntegrationZohoMail, LabelCompany, "acct-mail-1"); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for calls.Load() < before+8 && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Microsecond)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if n := panics.Load(); n != 0 {
+		t.Errorf("%d panics in %d calls", n, calls.Load())
+	}
+}
+
+// GYST-321: Stored and StoredHeaders look up the company account once and pass
+// the ref on. A second lookup after the Connected check is the nil dereference
+// a Disconnect in between turns into a panic. Read from the source so the check
+// has no timing in it.
+func TestStoredReadersLookUpTheAccountOnce(t *testing.T) {
+	// GYST-329: own DB, dirs and fake servers per test; parallel to keep the -race run inside CI's budget.
+	t.Parallel()
+	fset := gotoken.NewFileSet()
+	f, err := parser.ParseFile(fset, "mail_sync.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil || fn.Body == nil || (fn.Name.Name != "Stored" && fn.Name.Name != "StoredHeaders") {
+			continue
+		}
+		seen[fn.Name.Name] = true
+		calls := map[string]int{}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok {
+					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "s" {
+						calls[sel.Sel.Name]++
+					}
+				}
+			}
+			return true
+		})
+		if calls["connectedAccount"] != 1 {
+			t.Errorf("%s calls connectedAccount %d times, want 1", fn.Name.Name, calls["connectedAccount"])
+		}
+		if calls["account"] != 0 || calls["Connected"] != 0 {
+			t.Errorf("%s calls account %d and Connected %d times, want 0 and 0", fn.Name.Name, calls["account"], calls["Connected"])
+		}
+	}
+	if !seen["Stored"] || !seen["StoredHeaders"] {
+		t.Fatalf("readers not found: %v", seen)
 	}
 }

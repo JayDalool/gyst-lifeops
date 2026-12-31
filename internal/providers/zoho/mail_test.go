@@ -213,3 +213,53 @@ func TestHeadersDecodeOnlyTheFourFields(t *testing.T) {
 		}
 	}
 }
+
+// GYST-321: Count streams a page past BodyLimit and keeps get's error mapping.
+func TestCountStreamsAPageOverBodyLimitAndMapsErrors(t *testing.T) {
+	row := `{"messageId":"1","toAddress":"` + strings.Repeat("fictional@example.invalid,", 300) + `"}`
+	rows := make([]string, 200)
+	for i := range rows {
+		rows[i] = row
+	}
+	big := `{"status":{"code":200},"data":[` + strings.Join(rows, ",") + `]}`
+	if len(big) <= BodyLimit {
+		t.Fatalf("fixture %d bytes", len(big))
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+		want error
+		n    int
+	}{
+		{"over 1 MiB", big, nil, 200},
+		{"status 500 before data", `{"status":{"code":500},"data":[{"a":1}]}`, ErrServer, 0},
+		{"status 500 after data", `{"data":[{"a":1}],"status":{"code":500}}`, ErrServer, 0},
+		{"no status", `{"data":[{"a":1}]}`, ErrBadAnswer, 0},
+		{"data not an array", `{"status":{"code":200},"data":{"a":1}}`, ErrBadAnswer, 0},
+		{"truncated", `{"status":{"code":200},"data":[{"a":1},{"a"`, ErrBadAnswer, 0},
+		{"trailing bytes", `{"status":{"code":200},"data":[]} PLANTED`, ErrBadAnswer, 0},
+		{"not json", `<html>PLANTED`, ErrBadAnswer, 0},
+		{"over the ceiling", `{"status":{"code":200},"data":"` + strings.Repeat("a", CountStreamLimit) + `"}`, ErrBadAnswer, 0},
+	} {
+		m := reader(func(r *http.Request) (*http.Response, error) { return answer(r, 200, tc.body) })
+		n, err := m.Count(context.Background(), "1", "2", "unread", 1, 200)
+		if !errors.Is(err, tc.want) || n != tc.n && tc.want == nil {
+			t.Errorf("%s: %d %v", tc.name, n, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "PLANTED") {
+			t.Errorf("%s: body text in the error", tc.name)
+		}
+	}
+	// A read error mid-stream is Unreachable, not a bad answer.
+	m := reader(func(r *http.Request) (*http.Response, error) {
+		body := io.MultiReader(strings.NewReader(`{"status":{"code":200},"data":[{"a":1},`), errReader{})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(body), Header: http.Header{}, Request: r}, nil
+	})
+	if _, err := m.Count(context.Background(), "1", "2", "unread", 1, 200); !errors.Is(err, ErrUnreachable) {
+		t.Errorf("mid-stream read error: %v", err)
+	}
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("link broke") }

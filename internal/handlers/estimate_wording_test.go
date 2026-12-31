@@ -192,3 +192,35 @@ func TestSavedFromPhotosRowNamesAlreadyEstimatedNutrients(t *testing.T) {
 		}
 	}
 }
+
+// GYST-357: the Macros tiles label only the macro whose own value is AI; a
+// protein-only AI food leaves carbs and fat bare, an owner-typed food nothing.
+func TestMacroTilesLabelOnlyAIMacros(t *testing.T) {
+	const tag = "(AI estimate)"
+	for _, tc := range []struct {
+		mask                string
+		protein, carbs, fat bool
+	}{{zAllMask, true, true, true}, {"ai:protein_g", true, false, false}, {"ai:kcal", false, false, false}, {"", false, false, false}} {
+		h := estimateWordingFixture(t, tc.mask, true)
+		nut := estGetPage(t, h, "/health/nutrition")
+		hp := estGetPage(t, h, "/health")
+		for _, pg := range []struct{ name, page string }{
+			{"/health/nutrition", betweenOn(t, "/health/nutrition", nut, `class="hv3-grid4"`, "</section>")},
+			{"/health", betweenOn(t, "/health", hp, `aria-labelledby="macros-title"`, "</section>")},
+		} {
+			for _, m := range []struct {
+				label string
+				want  bool
+			}{{"Protein", tc.protein}, {"Carbs", tc.carbs}, {"Fat", tc.fat}} {
+				i := strings.Index(pg.page, ">"+m.label)
+				if i < 0 {
+					t.Fatalf("%s mask %q: no %s tile", pg.name, tc.mask, m.label)
+				}
+				tile := pg.page[i : i+1+len(m.label)+len(" <small>"+tag+"</small>")]
+				if got := strings.Contains(tile, tag); got != m.want {
+					t.Errorf("%s mask %q: %s labelled = %v, want %v", pg.name, tc.mask, m.label, got, m.want)
+				}
+			}
+		}
+	}
+}

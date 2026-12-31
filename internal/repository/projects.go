@@ -782,3 +782,13 @@ func cleanProjectColor(color string) string {
 		return "cyan"
 	}
 }
+
+// MarkProjectSecretaryTaintedTx is MarkTaskSecretaryTaintedTx for a project (GYST-356).
+func (r *Repository) MarkProjectSecretaryTaintedTx(tx *sql.Tx, id int64) error {
+	return markSecretaryTainted(tx, "projects", id)
+}
+
+// SecretaryTaintedProjectIDs is the set of project ids carrying the flag.
+func (r *Repository) SecretaryTaintedProjectIDs() (map[int64]bool, error) {
+	return r.secretaryTaintedIDs("projects")
+}
