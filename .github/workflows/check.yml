@@ -223,9 +223,9 @@ jobs:
         run: |
           set -eu
           timeout 60 docker run --rm --network none --entrypoint stat gyst-smoke \
-            -c '%u:%g %n' /app/lifeops /app/migrations /app/migrations_sync /app/seeds
+            -c '%u:%g %n' /app/lifeops /app/web /app/migrations /app/migrations_sync /app/seeds
           bad=$(timeout 60 docker run --rm --network none --entrypoint find gyst-smoke \
-            /app/lifeops /app/migrations /app/migrations_sync /app/seeds -not -uid 0)
+            /app/lifeops /app/web /app/migrations /app/migrations_sync /app/seeds -not -uid 0)
           [ -z "$bad" ] || { echo "not owned by uid 0:"; echo "$bad"; exit 1; }
 
       - name: Start as UID 10001 on an empty data dir
