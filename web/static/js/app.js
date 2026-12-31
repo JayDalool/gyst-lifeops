@@ -19,6 +19,21 @@
     if (el.dataset.autosubmit === "plain") el.form.submit();
     else el.form.requestSubmit();
   });
+  // GYST-242 (c1): a food tile's own or product photo can 404; the browser then
+  // draws a broken-image glyph over the category icon. An image error does not
+  // bubble, so listen in the capture phase and drop only the failed tile image,
+  // which leaves the 40x40 tile with its icon. No inline onerror (CSP).
+  document.addEventListener("error", function (event) {
+    var img = event.target;
+    if (img && img.tagName === "IMG" && img.closest && img.closest(".hv3-food-pic")) img.remove();
+  }, true);
+  // app.js is deferred, so a server-rendered tile photo may have failed before the
+  // listener above existed; sweep those once at start (has a source, complete, no width = failed).
+  Array.prototype.forEach.call(document.querySelectorAll(".hv3-food-pic img"), function (img) {
+    // currentSrc is required: a lazy photo that has not started loading is also
+    // complete with width 0 in some browsers, but has no currentSrc; a failed request does.
+    if (img.currentSrc && img.complete && img.naturalWidth === 0) img.remove();
+  });
   document.addEventListener("submit", function (event) {
     var form = event.target;
     if (form && form.matches && form.matches("form[data-confirm]") && !window.confirm(form.dataset.confirm)) {

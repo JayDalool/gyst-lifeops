@@ -1,5 +1,6 @@
 - [ ] GYST-357 · Protein-only AI food: only Protein tile says AI estimate; 390/1280 · /health/nutrition
 - [ ] GYST-181 · My foods weight, per 100 g; photo Swap serving row, never 0 g; 390/1280, light, dark · /health/foods
+- [ ] GYST-242 · Food rows: own photo over icon, same size, none broken · /health/nutrition
 - [ ] GYST-189 · Expired session form save shows "You were signed out" page
 - [ ] GYST-190 · Galaxy at largest text: Projects bar labels whole, zoom and Reset view visible; 390 and 1280 · /galaxy
 - [ ] GYST-248 · Past midnight: Today refreshes; quick add Today/Tomorrow; Training tick says refresh · /today

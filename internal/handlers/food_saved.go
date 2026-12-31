@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"lifeops-tracker/internal/models"
+	"lifeops-tracker/internal/repository"
 	"lifeops-tracker/internal/services"
 )
 
@@ -29,9 +30,10 @@ type savedFoodRow struct {
 	Name   string
 	Meta   string
 	Active bool
-	// Picture is the "other" icon: a saved photo food has no catalogue group
-	// (GYST-243); its own photo arrives with GYST-245.
+	// Picture is filled by the page's one foodPictures call from key.
 	Picture foodPicture
+	key     repository.FoodKey
+	hasKey  bool
 }
 
 // savedFoodRows reads the list. The label comes from the same rule as every
@@ -56,7 +58,9 @@ func (h *Handler) savedFoodRows() ([]savedFoodRow, error) {
 		if f.ArchivedAt != "" {
 			meta += " · inactive"
 		}
-		out = append(out, savedFoodRow{ID: f.ID, Name: f.Name, Meta: meta, Active: f.ArchivedAt == "", Picture: otherPicture()})
+		row := savedFoodRow{ID: f.ID, Name: f.Name, Meta: meta, Active: f.ArchivedAt == "", Picture: otherPicture()}
+		row.key, row.hasKey = foodKeyOf(f.Provider, f.ProviderID)
+		out = append(out, row)
 	}
 	return out, nil
 }
