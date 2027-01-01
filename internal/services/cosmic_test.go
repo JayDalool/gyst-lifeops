@@ -1,11 +1,13 @@
 package services
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"lifeops-tracker/internal/models"
 	"lifeops-tracker/internal/repository"
@@ -21,7 +23,13 @@ func testServiceDB(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
 	database := migratedDBAt(t, filepath.Join(t.TempDir(), "lifeops.db"))
 	t.Cleanup(func() { database.Close() })
-	return New(repository.New(database)), database
+	svc := New(repository.New(database))
+	// GYST-202 R0: the prune tests are about wall age; the counter has its own
+	// tests (run_clock_test.go), so here every row counts as seen long ago.
+	svc.pruneSeen = func(context.Context, *sql.Conn, string, time.Duration) (int64, int64, error) {
+		return 0, 1 << 60, nil
+	}
+	return svc, database
 }
 
 func TestRocketRouteForRoadmapExcludesSubprojects(t *testing.T) {

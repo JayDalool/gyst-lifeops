@@ -1,3 +1,4 @@
+- [ ] GYST-202 · Settings > Data: Running time row; 390 and 1280, light and dark · /settings#run-clock-status
 - [ ] GYST-357 · Protein-only AI food: only Protein tile says AI estimate; 390/1280 · /health/nutrition
 - [ ] GYST-181 · My foods weight, per 100 g; photo Swap serving row, never 0 g; 390/1280, light, dark · /health/foods
 - [ ] GYST-242 · Food rows: own photo over icon, same size, none broken · /health/nutrition

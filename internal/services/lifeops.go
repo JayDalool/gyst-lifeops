@@ -72,6 +72,14 @@ type Service struct {
 	// production: the constants in push.go.
 	pushAttemptTimeout time.Duration
 	pushRepeatAfter    time.Duration
+
+	// RunClock counts how long the app has run (GYST-202 R0). app.New sets it;
+	// nil means no ticks, and then the audit prune finds no counter and deletes
+	// nothing.
+	RunClock *repository.RunClock
+	// pruneSeen is a test seam: tests about age alone hand in "seen long ago".
+	// Nil in production: the real counter.
+	pruneSeen repository.RunBounds
 }
 
 type DailyStat struct {
