@@ -11,6 +11,14 @@ data/*.db-wal
 backups/
 *.exe
 .env
+# GYST-378: key, env and database file names are ignored wherever they sit.
+id_rsa*
+.env.*
+!.env.example
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/backups/
 # GYST-194: downloaded public food datasets are never committed (docs/DATA_SOURCES.md)
 FoodData_Central_*
 surveyDownload.json
