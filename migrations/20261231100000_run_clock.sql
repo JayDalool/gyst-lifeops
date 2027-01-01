@@ -2,7 +2,8 @@
 -- Rollback: no down migration. An older binary ignores both tables; the triggers stay in force and keep refusing
 -- what they refuse (docs/ARCHITECTURE.md, Audit retention). Never delete rows of run_clock or run_marks by hand: a missing
 -- counter row is repaired by the app's next tick, a missing run_marks table makes every audit insert fail (the audit
--- triggers below read it), so restore the table from the backup before anything else.
+-- triggers below read it). Repair it with docs/runbooks/run-marks-repair.sql, not from a backup: a backup's marks fit
+-- only that file's own ids, so after a restore that reuses ids they could delete audit rows early (GYST-369 L3).
 -- Rows hold counters, ids and code words only; no SQL clock is used anywhere.
 -- PART R0 (running-time counter) -------------------------------------------------------------------------------------
 -- seconds: how long the app has run, summed from monotonic differences inside one process. Never the wall clock.

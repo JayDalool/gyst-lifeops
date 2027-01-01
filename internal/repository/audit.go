@@ -134,12 +134,19 @@ type AuditEvent struct {
 
 // InsertAuditEvent stores exactly one row. The SQL CHECKs are the backstop
 // behind the service-layer validation.
+//
+// It takes its turn in the write queue like the prune's batches do (GYST-369 L5).
+// A bare insert waits on SQLite's busy timer, which polls with growing sleeps and
+// has no order, so it can miss every 10 ms gap between two prune batches for the
+// whole 5 s and lose a sign-in row with SQLITE_BUSY.
 func (r *Repository) InsertAuditEvent(ctx context.Context, e AuditEvent) error {
-	_, err := r.db.ExecContext(ctx, `INSERT INTO audit_events
+	return r.immediateTx(ctx, func(c *sql.Conn) error {
+		_, err := c.ExecContext(ctx, `INSERT INTO audit_events
 		(at, actor_type, actor_ref, ingress, action, target_ref, outcome, detail, request_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.At, e.ActorType, e.ActorRef, e.Ingress, e.Action, e.TargetRef, e.Outcome, e.Detail, e.RequestID)
-	return err
+			e.At, e.ActorType, e.ActorRef, e.Ingress, e.Action, e.TargetRef, e.Outcome, e.Detail, e.RequestID)
+		return err
+	})
 }
 
 // InsertAuditEventTx is InsertAuditEvent on the caller's transaction, so the

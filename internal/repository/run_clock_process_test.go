@@ -360,7 +360,8 @@ INSERT INTO audit_events (at, actor_type, actor_ref, ingress, action, outcome) S
 		t.Fatalf("prune err %v, queued writer err %v", err, errs["queued"])
 	}
 	if errs["plain"] != nil {
-		t.Logf("plain writer: %v (the busy wait limit above)", errs["plain"])
+		// GYST-369 L5: a lost sign-in audit row during the prune is a failure, not a log line.
+		t.Fatalf("plain writer failed an audit insert during the prune: %v", errs["plain"])
 	}
 	if n != 200000 {
 		t.Fatalf("deleted %d rows, want 200000", n)

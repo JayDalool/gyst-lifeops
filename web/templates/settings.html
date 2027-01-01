@@ -366,7 +366,7 @@
   <div class="setting mt-8" id="run-clock-status">
     <div>
       <b>Running time</b>
-      {{if not .RunClock.Known}}<p><strong>Not readable.</strong> No audit history is deleted until the count can be read again.</p>
+      {{if not .RunClock.Known}}<p><strong>Not readable.</strong> The count could not be read at the last check.</p>
       {{else}}<p>Counted: <strong>{{.RunClock.Counted}}</strong>. {{if .RunClock.Moved}}Last moved {{.RunClock.Moved}}.{{else}}Not moved yet since the app started.{{end}}{{if .RunClock.Stuck}} <strong>Stopped:</strong> it has not moved for a day, so old audit history is deleted late.{{end}} Old audit history is deleted by this count, not by the date alone.</p>{{end}}
     </div>
   </div>

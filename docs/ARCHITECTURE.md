@@ -553,7 +553,11 @@ GYST-202 R0 (`migrations/20261231100000_run_clock.sql`) the table also carries
 triggers, and they stay in force under any older binary: no audit row can be
 updated, replaced, or stored with an id of 0 or less, and every insert reads
 `run_marks` (so does every Coach message). If `run_marks` is lost, every audit
-insert and every Coach message fails: repair it with
+insert and every Coach message fails. That includes every `RecordAuditTx` action
+(approvals, mail send, Secretary confirm), not only agents: it fails closed
+(GYST-369 L1). The counter's step adds at most 900 s per statement, not per unit
+of time, so code with SQL write access could raise it in a loop; no agent tool
+may run raw SQL (GYST-369 L2). Repair it with
 `docs/runbooks/run-marks-repair.sql` (below). A binary from before R0 does not
 tick the counter and prunes by date alone, as it did; the counter stands still
 while it runs, which only makes deletion later after the next upgrade.
@@ -623,8 +627,7 @@ Repair of a lost or damaged `run_marks`: with the app stopped (restore.md B3),
 then start the app and check the Running time row. The file puts the table back
 empty with the migration's own table, indexes and triggers
 (`TestRunMarksRepairStep` runs it). Empty marks are late, never early. The
-migration's header says to restore the table from the backup; the tested step
-is this file instead, because a backup's marks are right only for that file's
+migration's header points at this file too; the table is not restored from a backup, because a backup's marks are right only for that file's
 own ids. A full restore of the database (restore.md) is also consistent.
 
 ### Sign-in and sign-out rows (GYST-VN-007)

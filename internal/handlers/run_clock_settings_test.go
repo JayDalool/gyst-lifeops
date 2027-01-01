@@ -37,7 +37,11 @@ func TestSettingsRunClockRow(t *testing.T) {
 	}
 
 	// No counter wired: not readable, never shown as healthy.
-	want(row(), "<strong>Not readable.</strong>", "No audit history is deleted until the count can be read again.")
+	want(row(), "<strong>Not readable.</strong>", "The count could not be read at the last check.")
+	// GYST-369 L4: the row comes from the last tick while the prune reads the database itself, so it must not promise what the prune does.
+	if strings.Contains(row(), "No audit history is deleted") {
+		t.Fatal("the not-readable line makes a promise about deletion that the last tick cannot know")
+	}
 
 	var mono time.Duration
 	k := h.Service.Repo.NewRunClock(func() time.Duration { return mono })
