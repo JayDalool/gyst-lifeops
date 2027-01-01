@@ -608,10 +608,14 @@ future) the whole run is skipped before any DELETE and logs one ERROR; an empty
 table is a no-op. A row exactly at the cutoff is kept.
 
 Deletes run in batches of 2,000 ids, one write transaction each. A writer that
-goes through the write queue (GYST-207) gets a turn after a batch or two. A
-writer on its own connection, as the sign-in rows are, has only SQLite's busy
-wait and is not helped by the batches: on 200,000 rows it waited up to about
-0.8 s in the test, bounded by the 5 s busy timeout. Each run logs one INFO line
+goes through the write queue (GYST-207) gets a turn after a batch or two. The
+sign-in and other audit rows (`InsertAuditEvent`) run through that queue too
+(GYST-369 L5): a bare insert waited only on SQLite's unordered busy timer and
+could lose a row to SQLITE_BUSY between two batches. The worst-case audit
+write wait is about 15 s (10 s in the queue plus the 5 s `busy_timeout`); past
+the queue deadline the insert returns `ErrWriteQueueTimeout` and writes
+nothing, and `RecordAudit` logs and carries on by design
+(`internal/services/audit.go:251-252`). Each run logs one INFO line
 with `deleted_security` and `deleted_lifecycle` counts only; a failure logs one
 ERROR line and the next tick retries. Backups include `audit_events`, so pruned
 rows can still exist in older backups until those backups are deleted (nothing

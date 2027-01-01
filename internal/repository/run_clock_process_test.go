@@ -277,17 +277,14 @@ func TestRunClockKilledInTheMiddleOfATick(t *testing.T) {
 }
 
 // 200,000 old rows are pruned in batches of 2,000 while two writers add an
-// audit row every 10 ms: one through the write queue (GYST-207, as the app's own
-// writers do) and one on a plain connection, as sign-in does (InsertAuditEvent).
-// Every old row goes and every row written stays. The queued writer gets a turn
-// after at most a batch or two, so its longest wait is a small part of the run;
-// with one DELETE over all rows it waited for the whole run (mutant run).
-//
-// The plain writer has only SQLite's busy wait, which keeps missing the short
-// gap between two batches, so the batches do not shorten its wait: it is
-// logged, not asserted (up to about 0.8 s measured on 200,000 rows, and one
-// SQLITE_BUSY after the 5 s busy timeout when that writer ran in a tight loop).
-// That is a stated limit of R0's batches, reported on GYST-202, not hidden here.
+// audit row every 10 ms: one through the write queue directly and one through
+// InsertAuditEvent, as sign-in does. InsertAuditEvent also runs through the write
+// queue (GYST-207, GYST-369 L5), so it waits for its turn instead of polling
+// SQLite's unordered busy timer, which kept missing the short gap between two
+// batches and lost a row to SQLITE_BUSY. Every old row goes, every row written
+// stays, and no audit insert fails. Each writer gets a turn after at most a batch
+// or two, so its longest wait is a small part of the run; with one DELETE over
+// all rows it waited for the whole run (mutant run).
 func TestPrune200000RowsInBatchesWithWritersAlongside(t *testing.T) {
 	if testing.Short() {
 		t.Skip("200,000 rows")
