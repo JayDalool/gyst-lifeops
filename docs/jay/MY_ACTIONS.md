@@ -1,3 +1,4 @@
+- [ ] GYST-379 · Settings › Branches: require image-smoke on master · none
 - [ ] GYST-337 · Clear the Secretary chat once before the Zoho test · https://github.com/JayDalool/gyst-lifeops/pull/415
 - [ ] GYST-230 · before ever turning sign-in off: run the deploy check, incl. 3444 from another home machine · docs/runbooks/auth-disabled-recovery.md
 - [ ] GYST-111 · at deploy: backup, stop app, chown data to 10001, start, check id -u · docs/runbooks/non-root.md
