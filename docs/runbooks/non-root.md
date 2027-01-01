@@ -56,6 +56,7 @@ the B4/B5 fallback (`OWN=10001:10001 MODE=600`) follow this.
   and user 10001, `/app/data` owned 10001:10001 mode 700, `USER 10001:10001`)
   and `docker-compose.yml` (bind mount, no `user:`). CI job `image-smoke` builds
   the image and starts it with no `--user`, on a 10001-owned 700 dir. The Docker
-  build runs only in CI.
+  build runs only in CI. `image-smoke` is the CI check that starts the non-root
+  image; it is to be a required check on master (Jay's setting, GYST-379).
 - Live host (PENDING Jay): the `stat` before/after in the steps above on the
   real `data/`, and the roll back / roll forward round trip. Not run by an agent.
